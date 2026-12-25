@@ -636,7 +636,6 @@ let availableStrains = Object.keys(strainDatabase).filter(s => strainDatabase[s]
 let unlockedStrains = ['Northern Lights', 'Sour Diesel', 'Purple Haze']; // Track what player has unlocked
 let selectedStrain = null;
 let growLocation = null; // 'indoor' or 'outdoor'
-let strainListPage = 0; // For pagination in strain list menu
 
 // === UI ELEMENTS ===
 let buttons = [];
@@ -669,6 +668,10 @@ class Plant {
         this.lastWatered = 0;
         this.lastFed = 0;
         this.selected = false;
+        // View-only, set by layoutPlants and never saved
+        this.viewScale = 1;
+        this.slotW = 100;
+        this.labelH = 44;
         this.generateLeaves();
     }
 
@@ -840,16 +843,18 @@ class Plant {
     display() {
         push();
         translate(this.x, this.y);
+        push();
+        scale(this.viewScale);
 
         // Selection highlight with glow
         if (this.selected) {
             noFill();
             stroke(255, 255, 100, 200);
             strokeWeight(4);
-            ellipse(0, 0, this.width * 3.5, this.height * 1.8);
+            ellipse(0, -this.height / 2, this.halfWidth() * 1.8, this.height + 30);
             stroke(255, 255, 100, 100);
             strokeWeight(8);
-            ellipse(0, 0, this.width * 3.7, this.height * 2);
+            ellipse(0, -this.height / 2, this.halfWidth() * 1.9, this.height + 36);
         }
 
         // === POT WITH DETAIL ===
@@ -1149,48 +1154,57 @@ class Plant {
             }
         }
 
-        // Health bar
-        this.drawHealthBar();
+        pop();
 
-        // Stage indicator with better styling
+        // Labels stay at a readable size whatever the plant is scaled to
+        const unit = this.labelH / 44;
+        translate(0, 26 * this.viewScale);
+        this.drawHealthBar(min(60 * unit, this.slotW - 10), 8 * unit);
         fill(255, 255, 255, 230);
+        noStroke();
         textFont('Carter One');
-        textAlign(CENTER);
-        textSize(11);
-        text(this.stage.toUpperCase(), 0, this.height + 40);
-        
-        textSize(10);
+        textAlign(CENTER, CENTER);
+        fitText(this.stage.toUpperCase(), 0, 19 * unit, this.slotW - 6, 11 * unit);
         fill(this.gender === 'female' ? color(255, 150, 200) : color(150, 150, 255));
-        text(`${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`, 0, this.height + 54);
+        fitText(`${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`, 0, 33 * unit, this.slotW - 6, 11 * unit);
 
         pop();
     }
 
-    drawHealthBar() {
-        let barWidth = 60;
-        let barHeight = 8;
-        let barY = 30;
-
+    drawHealthBar(barWidth, barHeight) {
         // Background
         fill(50);
         noStroke();
-        rect(-barWidth / 2, barY, barWidth, barHeight, 2);
+        rect(-barWidth / 2, 2, barWidth, barHeight, 2);
 
         // Health
-        let healthColor = this.health > 70 ? [100, 255, 100] : 
+        let healthColor = this.health > 70 ? [100, 255, 100] :
                          this.health > 40 ? [255, 255, 100] : [255, 100, 100];
         fill(healthColor[0], healthColor[1], healthColor[2]);
-        rect(-barWidth / 2, barY, (barWidth * this.health) / 100, barHeight, 2);
+        rect(-barWidth / 2, 2, (barWidth * this.health) / 100, barHeight, 2);
 
         // Border
         noFill();
         stroke(255);
         strokeWeight(1);
-        rect(-barWidth / 2, barY, barWidth, barHeight, 2);
+        rect(-barWidth / 2, 2, barWidth, barHeight, 2);
+    }
+
+    // Widest reach of pot and leaves either side of the stem, unscaled
+    halfWidth() {
+        return this.width * 1.3 + 17;
+    }
+
+    // On-screen box of the plant and its labels; this is also the hit area
+    bounds() {
+        const w = min(this.slotW, max(48, this.halfWidth() * 2 * this.viewScale));
+        const top = this.y - (this.height + 20) * this.viewScale;
+        return { x: this.x - w / 2, y: top, w, h: this.y + 26 * this.viewScale + this.labelH - top };
     }
 
     isClicked(mx, my) {
-        return dist(mx, my, this.x, this.y) < this.width * 2;
+        const b = this.bounds();
+        return mx > b.x && mx < b.x + b.w && my > b.y && my < b.y + b.h;
     }
 
     addWater(amount) {
@@ -1219,7 +1233,7 @@ class Plant {
 
 // === BUTTON CLASS ===
 class Button {
-    constructor(x, y, w, h, label, action, color = [76, 175, 80]) {
+    constructor(x, y, w, h, label, action, color = [76, 175, 80], id = label) {
         this.x = x;
         this.y = y;
         this.w = w;
@@ -1227,6 +1241,8 @@ class Button {
         this.label = label;
         this.action = action;
         this.color = color;
+        this.id = id; // Stable across frames, for keyboard focus
+        this.selected = false; // Active tab
         this.hovered = false;
         this.enabled = true;
     }
@@ -1247,8 +1263,9 @@ class Button {
         } else {
             fill(this.color[0], this.color[1], this.color[2]);
         }
-        stroke(255, 255, 255, 180);
-        strokeWeight(2);
+        if (this.selected) stroke(255, 215, 0);
+        else stroke(255, 255, 255, 180);
+        strokeWeight(this.selected ? 4 : 2);
         rect(this.x, this.y, this.w, this.h, 8);
 
         // Button highlight
@@ -1260,11 +1277,10 @@ class Button {
 
         // Button text
         textFont('Carter One');
-        fill(255);
+        fill(255, this.enabled ? 255 : 130);
         noStroke();
         textAlign(CENTER, CENTER);
-        textSize(min(this.h * 0.4, 18)); // Slightly better scaling and larger max
-        text(this.label, this.x + this.w / 2, this.y + this.h / 2);
+        fitText(this.label, this.x + this.w / 2, this.y + this.h / 2, this.w - 8, min(this.h * 0.4, 18 * metrics().k));
 
         pop();
     }
@@ -1464,6 +1480,7 @@ function loadGame() {
 
         // Restore plants
         plants = [];
+        selectedPlant = null;
         for (let pData of saveData.plants) {
             let plant = new Plant(pData.strain, pData.location, pData.x, pData.y);
             plant.age = pData.age;
@@ -1499,132 +1516,298 @@ function hasSavedGame() {
     return localStorage.getItem('cannaCultivatorSave') !== null;
 }
 
+// === VIEWPORT LAYOUT ===
+// Every screen is laid out from the live canvas size, and the canvas always matches
+// #game-container (the visible viewport minus safe-area insets).
+let toastZone = null; // Where the current screen lets notifications appear
+let pageAnchors = {}; // First visible item per paged list, so a resize keeps your place
+let shopTab = 'buy';
+
+function viewportSize() {
+    const el = document.getElementById('game-container');
+    return { w: max(1, floor(el.clientWidth)), h: max(1, floor(el.clientHeight)) };
+}
+
+function syncViewport() {
+    const size = viewportSize();
+    // resizeCanvas redraws immediately, which rebuilds the hit targets at the new size
+    if (size.w !== width || size.h !== height) resizeCanvas(size.w, size.h);
+}
+
+function metrics() {
+    const k = constrain(min(max(width, height) / 900, min(width, height) / 560), 1, 1.4);
+    return {
+        k,
+        pad: 8 * k,
+        gap: 8 * k,
+        btn: 44 * k,
+        portrait: height > width,
+        short: height < 520
+    };
+}
+
+// Largest size (down to minSize) at which str fits maxW; truncates as a last resort.
+function fitText(str, x, y, maxW, size, minSize = 9) {
+    str = String(str);
+    textSize(size);
+    const natural = textWidth(str);
+    if (natural > maxW) {
+        textSize(max(minSize, size * maxW / natural * 0.97)); // Margin for glyph rounding
+        if (textWidth(str) > maxW) {
+            let chars = Array.from(str);
+            while (chars.length > 1 && textWidth(chars.join('') + '…') > maxW) chars.pop();
+            str = chars.join('') + '…';
+        }
+    }
+    text(str, x, y);
+}
+
+// Word-wrap centred text inside a box, shrinking until it fits.
+function fitParagraph(str, box, size, minSize = 8) {
+    let lines = [];
+    for (; ; size -= 0.5) {
+        textSize(size);
+        lines = [''];
+        for (let word of str.split(' ')) {
+            let last = lines[lines.length - 1];
+            let next = last ? last + ' ' + word : word;
+            if (last && textWidth(next) > box.w) lines.push(word);
+            else lines[lines.length - 1] = next;
+        }
+        if (lines.length * size * 1.25 <= box.h || size <= minSize) break;
+    }
+    textAlign(CENTER, CENTER);
+    let y = box.y + box.h / 2 - (lines.length - 1) * size * 0.625;
+    for (let line of lines) {
+        text(line, box.x + box.w / 2, y);
+        y += size * 1.25;
+    }
+}
+
+// Title bar shared by the full-screen menus. Returns the free area beneath it.
+function drawHeader(title, info, titleColor = [220, 255, 220], box = null) {
+    const m = metrics();
+    const area = box || { x: m.pad, y: m.pad, w: width - m.pad * 2, h: height - m.pad * 2 };
+    const stacked = info && (m.portrait || !m.short);
+    const titleH = 32 * m.k;
+    const headerH = titleH + (stacked ? 20 * m.k : 0);
+    const titleW = info && !stacked ? area.w * 0.45 : area.w;
+
+    push();
+    noStroke();
+    textStyle(NORMAL);
+    textFont('Bangers');
+    fill(...titleColor);
+    textAlign(info && !stacked ? LEFT : CENTER, CENTER);
+    fitText(title, info && !stacked ? area.x : area.x + area.w / 2, area.y + titleH / 2, titleW, 28 * m.k, 12);
+    if (info) {
+        textFont('Carter One');
+        fill(180, 255, 180);
+        textAlign(stacked ? CENTER : RIGHT, CENTER);
+        fitText(info, stacked ? area.x + area.w / 2 : area.x + area.w,
+            area.y + (stacked ? titleH + 11 * m.k : titleH / 2), stacked ? area.w : area.w * 0.53, 14 * m.k);
+    }
+    pop();
+
+    // Notifications cover the title only, never a control
+    toastZone = { x: area.x, y: area.y, w: titleW, h: titleH, max: 1 };
+    const used = headerH + m.gap;
+    return { x: area.x, y: area.y + used, w: area.w, h: area.h - used };
+}
+
+// Fit cards of at least minW x minH into area; whatever does not fit goes on further pages.
+function gridLayout(area, count, minW, minH, maxW, maxH) {
+    const gap = metrics().gap;
+    const maxCols = max(1, floor((area.w + gap) / (minW + gap)));
+    const maxRows = max(1, floor((area.h + gap) / (minH + gap)));
+    let cols = maxCols, rows = maxRows;
+    if (count <= maxCols * maxRows) {
+        cols = min(maxCols, max(1, count));
+        // Prefer an even grid (6 items as 3x2, not 5+1)
+        for (let c = cols; c >= 1; c--) {
+            if (count % c === 0 && count / c <= maxRows) { cols = c; break; }
+        }
+        rows = max(1, ceil(count / cols));
+    }
+    const w = min(maxW, (area.w - gap * (cols - 1)) / cols);
+    const h = min(maxH, (area.h - gap * (rows - 1)) / rows);
+    const x0 = area.x + (area.w - cols * w - gap * (cols - 1)) / 2;
+    const y0 = area.y + (area.h - rows * h - gap * (rows - 1)) / 2;
+    const perPage = cols * rows;
+    return {
+        perPage,
+        pages: max(1, ceil(count / perPage)),
+        cell: i => ({ x: x0 + (i % cols) * (w + gap), y: y0 + floor(i / cols) * (h + gap), w, h })
+    };
+}
+
+// Items visible on the current page of a list, as {index, cell} pairs.
+function pageOf(key, count, grid) {
+    const page = constrain(floor((pageAnchors[key] || 0) / grid.perPage), 0, grid.pages - 1);
+    const items = [];
+    for (let i = page * grid.perPage; i < min(count, (page + 1) * grid.perPage); i++) {
+        items.push({ index: i, cell: grid.cell(i - page * grid.perPage) });
+    }
+    return { page, items };
+}
+
+function footerArea() {
+    const m = metrics();
+    const w = min(width - m.pad * 2, 720 * m.k);
+    return { x: (width - w) / 2, y: height - m.pad - m.btn, w, h: m.btn };
+}
+
+// Bottom row: PREV / centre buttons / NEXT. PREV and NEXT appear only for paged lists.
+function drawFooter(key, grid, page, centre) {
+    const m = metrics();
+    const f = footerArea();
+    const paged = grid && grid.pages > 1;
+    const sideW = paged ? f.w * 0.24 : 0;
+    if (paged) {
+        const turn = (id, label, x, target, enabled) => {
+            const btn = new Button(x, f.y, sideW, f.h, label, () => {
+                playButtonSFX();
+                pageAnchors[key] = target * grid.perPage;
+            }, [100, 100, 150], id);
+            btn.enabled = enabled;
+            buttons.push(btn);
+        };
+        turn('prev', '◀ PREV', f.x, page - 1, page > 0);
+        turn('next', 'NEXT ▶', f.x + f.w - sideW, page + 1, page < grid.pages - 1);
+    }
+    const innerX = f.x + (paged ? sideW + m.gap : 0);
+    const innerW = f.w - (paged ? (sideW + m.gap) * 2 : 0);
+    const w = min(240 * m.k, (innerW - m.gap * (centre.length - 1)) / max(1, centre.length));
+    const x0 = innerX + (innerW - centre.length * w - m.gap * (centre.length - 1)) / 2;
+    centre.forEach((c, i) => {
+        const btn = new Button(x0 + i * (w + m.gap), f.y, w, f.h, c.label, c.action, c.color, c.id);
+        if (c.enabled === false) btn.enabled = false;
+        buttons.push(btn);
+    });
+}
+
+function pageLabel(page, grid) {
+    return grid.pages > 1 ? ` • Page ${page + 1} / ${grid.pages}` : '';
+}
+
+function drawCard(r, bg, edge, weight = 2) {
+    noStroke();
+    fill(0, 0, 0, 80);
+    rect(r.x + 3, r.y + 3, r.w, r.h, 10);
+    fill(...bg);
+    stroke(...edge);
+    strokeWeight(weight);
+    rect(r.x, r.y, r.w, r.h, 10);
+    noStroke();
+}
+
+// Potted plant, base at (x, y), roughly 60 * s tall.
+function drawMiniPlant(x, y, s, leafColor) {
+    push();
+    translate(x, y);
+    scale(s);
+    fill(139, 90, 43);
+    stroke(101, 67, 33);
+    strokeWeight(1);
+    ellipse(0, -5, 32, 14);
+    rect(-16, -10, 32, 10, 3);
+    stroke(100, 130, 90);
+    strokeWeight(3);
+    line(0, -10, 0, -40);
+    noStroke();
+    fill(...leafColor);
+    translate(0, -18);
+    for (let j = 0; j < 5; j++) {
+        push();
+        rotate(map(j, 0, 4, -PI / 2, PI / 2));
+        beginShape();
+        vertex(0, -38);
+        vertex(6, -31);
+        vertex(7, -24);
+        vertex(4, -18);
+        vertex(0, -12);
+        vertex(-4, -18);
+        vertex(-7, -24);
+        vertex(-6, -31);
+        endShape(CLOSE);
+        pop();
+    }
+    pop();
+}
+
 // === NOTIFICATION SYSTEM ===
 function addNotification(message, type = 'info') {
     notifications.push({
         message: message,
         type: type,
-        time: gameTime,
+        frame: frameCount, // Not gameTime: that stops while paused and the message would never clear
         alpha: 255
     });
     playNotificationSFX();
 }
 
 function displayNotifications() {
-    let isMobile = width < 768;
-    let notifWidth = isMobile ? min(width - 20, 280) : min(320, width * 0.4);
-    let notifHeight = isMobile ? 38 : 38; // Slightly larger on mobile
-    let fontSize = isMobile ? 12 : 12; // More readable size
-    let xOffset, yOffset;
-
-    // Clear notification bounds for new frame
     notificationBounds = [];
+    if (!toastZone) return;
 
-    // On mobile, position at bottom to avoid overlap with UI elements
-    // On desktop, position at top left as before
-    if (isMobile) {
-        xOffset = (width - notifWidth) / 2; // Center horizontally on mobile
-        // Start from above control panel/buttons, work upwards
-        // Different positioning based on game state
-        let bottomMargin = 180; // Default margin for gameplay screen
-        if (gameState === 'locationSelect') {
-            bottomMargin = Math.max(400, height * 0.7); // Dynamic margin to avoid covering location cards on mobile
-        } else if (gameState === 'strainSelect') {
-            bottomMargin = 200; // Margin for strain selection
-        } else if (gameState === 'seedSelect') {
-            bottomMargin = Math.max(280, height * 0.55); // Dynamic margin for seed selection to avoid overlap
-        } else if (gameState === 'shop' || gameState === 'hybridization' || gameState === 'strainList') {
-            bottomMargin = 120; // Margin for menus with bottom buttons
-        }
-        yOffset = height - bottomMargin; // Start above UI elements with margin
-    } else {
-        // Desktop positioning - also consider game state
-        xOffset = 10; // Left margin on desktop
-        if (gameState === 'locationSelect' || gameState === 'seedSelect' || gameState === 'strainSelect') {
-            yOffset = 85; // Start a bit lower on desktop for selection screens to avoid title overlap
-        } else {
-            yOffset = 75; // Start below the top UI bar on desktop
-        }
-    }
-
+    const m = metrics();
+    let shown = 0;
     for (let i = notifications.length - 1; i >= 0; i--) {
         let notif = notifications[i];
-        let age = gameTime - notif.time;
-
-        // MUCH faster clearing on mobile - after 40 frames on mobile, 90 on desktop
-        let clearTime = isMobile ? 40 : 90;
-        if (age > clearTime) {
-            notif.alpha -= (isMobile ? 20 : 8); // Much faster fade on mobile
+        if (frameCount - notif.frame > 180) {
+            notif.alpha -= 12;
             if (notif.alpha <= 0) {
                 notifications.splice(i, 1);
                 continue;
             }
         }
+        if (shown >= toastZone.max) continue;
 
-        let bgColor = notif.type === 'success' ? [76, 175, 80] :
-                     notif.type === 'warning' ? [255, 152, 0] :
-                     notif.type === 'error' ? [244, 67, 54] : [33, 150, 243];
+        let bgColor = notif.type === 'success' ? [46, 125, 50] :
+                     notif.type === 'warning' ? [190, 100, 0] :
+                     notif.type === 'error' ? [200, 45, 40] : [25, 105, 180];
+        let box = {
+            x: toastZone.x,
+            y: toastZone.y + shown * (toastZone.h + 5),
+            w: toastZone.w,
+            h: toastZone.h
+        };
 
         push();
-        // Notification background with hover effect
-        fill(bgColor[0], bgColor[1], bgColor[2], notif.alpha * 0.95);
+        fill(...bgColor, notif.alpha);
         stroke(255, notif.alpha);
         strokeWeight(2);
-        rect(xOffset, yOffset, notifWidth, notifHeight, 8);
-
-        // Add clickable indicator (small X icon on the right)
-        fill(255, notif.alpha * 0.7);
+        rect(box.x, box.y, box.w, box.h, 8);
+        noStroke();
+        fill(255, notif.alpha);
         textFont('Arial');
         textAlign(RIGHT, CENTER);
-        textSize(14);
-        text('✕', xOffset + notifWidth - 10, yOffset + notifHeight / 2);
-
-        // Notification text
+        textSize(14 * m.k);
+        text('✕', box.x + box.w - 10, box.y + box.h / 2);
         textFont('Carter One');
-        fill(255, notif.alpha);
-        noStroke();
-        textAlign(isMobile ? CENTER : LEFT, CENTER);
-        textSize(fontSize);
-        text(notif.message, isMobile ? xOffset + notifWidth / 2 : xOffset + 10, yOffset + notifHeight / 2);
+        textAlign(LEFT, CENTER);
+        fitText(notif.message, box.x + 10, box.y + box.h / 2, box.w - 24 - 14 * m.k, 13 * m.k);
         pop();
 
-        // Store notification bounds for tap detection
-        notificationBounds.push({
-            x: xOffset,
-            y: yOffset,
-            width: notifWidth,
-            height: notifHeight,
-            index: i
-        });
-
-        // Move position for next notification
-        if (isMobile) {
-            yOffset -= (notifHeight + 5); // Stack upwards on mobile
-        } else {
-            yOffset += (notifHeight + 5); // Stack downwards on desktop
-        }
+        notificationBounds.push({ ...box, notif });
+        shown++;
     }
 }
 
 // === P5.JS SETUP ===
 function setup() {
-    // Responsive canvas sizing that works on desktop and mobile
-    let canvasWidth, canvasHeight;
-
-    // Determine canvas dimensions based on device and orientation
-    if (windowWidth < 768) {
-        // Mobile devices - use FULL viewport for better experience
-        canvasWidth = windowWidth;
-        canvasHeight = windowHeight;
-    } else {
-        // Desktop/tablet - keep original behavior
-        canvasWidth = min(800, windowWidth);
-        canvasHeight = min(600, windowHeight);
-    }
-
-    let canvas = createCanvas(canvasWidth, canvasHeight);
+    const size = viewportSize();
+    let canvas = createCanvas(size.w, size.h);
     canvas.parent('game-container');
     textFont('Arial');
+
+    setupInput(canvas.elt);
+
+    // Browser chrome, rotation and split view all end up resizing the container
+    if (window.ResizeObserver) {
+        new ResizeObserver(syncViewport).observe(document.getElementById('game-container'));
+    }
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewport);
 
     // Initialize tap-to-start and video intro handling (HTML-based like CLOSE ENCOUNTER)
     setupIntroVideoHandling();
@@ -1672,9 +1855,10 @@ function draw() {
 
     // Display buttons
     for (let btn of buttons) {
-        btn.checkHover(mouseX, mouseY);
+        btn.checkHover(pointer.x, pointer.y);
         btn.display();
     }
+    drawFocusRing();
 }
 
 // === TITLE SCREEN ===
@@ -1702,110 +1886,75 @@ function drawTitleScreen() {
 
     push();
 
+    const m = metrics();
+
     // Animated background
+    noStroke();
+    fill(100, 255, 100, 30);
     for (let i = 0; i < 20; i++) {
-        let x = (i * 50 + gameTime * 2) % width;
+        let x = (i * width / 16 + gameTime * 2) % width;
         let y = sin(gameTime * 0.05 + i) * 50 + height / 2;
-        fill(100, 255, 100, 30);
-        noStroke();
         ellipse(x, y, 40, 40);
     }
 
-    // Title with glow effect
-    textFont('Bangers');
-
-    // Glow layers
-    fill(100, 255, 100, 50);
-    textAlign(CENTER, CENTER);
-    textSize(min(width * 0.115, 58));
-    text('🌿 CANNA-CULTIVATOR! 🌿', width / 2 + 3, height / 3 + 3);
-
-    fill(150, 255, 150, 100);
-    textSize(min(width * 0.115, 58));
-    text('🌿 CANNA-CULTIVATOR! 🌿', width / 2 + 2, height / 3 + 2);
-
-    // Main title
-    fill(220, 255, 220);
-    textSize(min(width * 0.115, 58));
-    text('🌿 CANNA-CULTIVATOR! 🌿', width / 2, height / 3);
-
-    textFont('Carter One');
-    textSize(min(width * 0.045, 22));
-    fill(180, 255, 180);
-    text('Cannabis Cultivation Simulator', width / 2, height / 3 + 50);
-
-    // Animated plant with more detail
-    push();
-    translate(width / 2, height / 2 + 60);
-    let bounce = sin(gameTime * 0.08) * 8;
-    translate(0, bounce);
-
-    // Pot
-    fill(139, 90, 43);
-    stroke(101, 67, 33);
-    strokeWeight(2);
-    ellipse(0, 15, 50, 20);
-    rect(-25, 10, 50, 20, 5);
-
-    // Main stem
-    stroke(100, 150, 100);
-    strokeWeight(6);
-    line(0, 10, 0, -50);
-
-    // Leaves
-    noStroke();
-    fill(120, 255, 120);
-    for (let i = 0; i < 5; i++) {
-        let angle = map(i, 0, 4, -PI / 2, PI / 2);
-        push();
-        rotate(angle);
-        // Detailed leaf shape
-        beginShape();
-        vertex(0, -45);
-        vertex(8, -35);
-        vertex(10, -25);
-        vertex(5, -20);
-        vertex(0, -15);
-        vertex(-5, -20);
-        vertex(-10, -25);
-        vertex(-8, -35);
-        endShape(CLOSE);
-        pop();
-    }
-    pop();
-
-    pop();
-
-    // Buttons - Responsive sizing for mobile
-    buttons = [];
-    let isMobile = width < 768;
-    let btnWidth = isMobile ? min(width * 0.85, 300) : 240;
-    let btnHeight = isMobile ? 55 : 50;
-    let btnSpacing = 15;
-    let startY = height - 220;
-
-    // New Game button
-    buttons.push(new Button(width / 2 - btnWidth / 2, startY, btnWidth, btnHeight, '🎮 NEW GAME', () => {
+    // Menu buttons: a single row when the window is short, otherwise a column
+    let entries = [{ id: 'new', label: '🎮 NEW GAME', color: [76, 175, 80], action: () => {
         playButtonSFX();
         gameState = 'strainSelect';
         addNotification('👋 Welcome to CANNA-CULTIVATOR!', 'success');
-    }, [76, 175, 80]));
-
-    // Continue Game button (if save exists)
+    } }];
     if (hasSavedGame()) {
-        buttons.push(new Button(width / 2 - btnWidth / 2, startY + btnHeight + btnSpacing, btnWidth, btnHeight, '📂 CONTINUE', () => {
+        entries.push({ id: 'continue', label: '📂 CONTINUE', color: [100, 150, 220], action: () => {
             playButtonSFX();
             loadGame();
-        }, [100, 150, 220]));
+        } });
     }
-
-    // Settings button
-    let settingsY = hasSavedGame() ? startY + (btnHeight + btnSpacing) * 2 : startY + btnHeight + btnSpacing;
-    buttons.push(new Button(width / 2 - btnWidth / 2, settingsY, btnWidth, btnHeight, '⚙️ SETTINGS', () => {
+    entries.push({ id: 'settings', label: '⚙️ SETTINGS', color: [150, 100, 200], action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
-    }, [150, 100, 200]));
+    } });
+
+    const inRow = m.short && !m.portrait;
+    const btnH = m.btn + 4;
+    const gap = m.gap * 1.5;
+    const n = entries.length;
+    const btnW = inRow ? min(220, (width - m.pad * 2 - gap * (n - 1)) / n) : min(width - m.pad * 4, 280 * m.k);
+    const blockH = inRow ? btnH : n * btnH + (n - 1) * gap;
+    const bottom = max(m.pad * 2, height * 0.05);
+    const top = height - bottom - blockH;
+    const rowX = (width - n * btnW - (n - 1) * gap) / 2;
+    buttons = entries.map((e, i) => new Button(
+        inRow ? rowX + i * (btnW + gap) : (width - btnW) / 2,
+        inRow ? top : top + i * (btnH + gap),
+        btnW, btnH, e.label, e.action, e.color, e.id));
+
+    // Title with glow, then subtitle and plant in the space above the buttons
+    const toastH = 34 * m.k;
+    toastZone = { x: (width - min(360 * m.k, width - m.pad * 2)) / 2, y: m.pad, w: min(360 * m.k, width - m.pad * 2), h: toastH, max: 1 };
+    const free = top - toastH - m.pad * 2;
+    const titleY = toastH + m.pad + free * 0.2;
+    textFont('Bangers');
+    textAlign(CENTER, CENTER);
+    const titleSize = min(58 * m.k, free * 0.3);
+    const title = '🌿 CANNA-CULTIVATOR! 🌿';
+    for (let [offset, tint] of [[3, [100, 255, 100, 50]], [2, [150, 255, 150, 100]], [0, [220, 255, 220]]]) {
+        fill(...tint);
+        fitText(title, width / 2 + offset, titleY + offset, width - m.pad * 4, titleSize, 14);
+    }
+    textFont('Carter One');
+    fill(180, 255, 180);
+    const subY = titleY + free * 0.22;
+    fitText('Cannabis Cultivation Simulator', width / 2, subY, width - m.pad * 4, min(22 * m.k, free * 0.12), 10);
+
+    const artTop = subY + free * 0.1;
+    const artH = top - m.pad - artTop;
+    if (artH > 40) {
+        drawMiniPlant(width / 2, top - m.pad - artH * 0.06 + sin(gameTime * 0.08) * artH * 0.04,
+            min(artH * 0.85 / 60, 3.2 * m.k), [120, 255, 120]);
+    }
+
+    pop();
 
     // Fade in from black transition
     if (fadeAlpha > 0) {
@@ -1822,276 +1971,62 @@ function drawStrainSelect() {
     switchToMenuMusic();
 
     push();
-
-    // Title with better font - perfectly centered and responsive
-    let isMobile = width < 768;
-    textFont('Bangers');
-    fill(220, 255, 220);
-    textAlign(CENTER);
-    textSize(isMobile ? min(width * 0.08, 32) : 32);
-    textStyle(NORMAL); // Ensure no italic
-    text('Choose Your Starter Strain', width / 2, 32);
-
-    textFont('Carter One');
-    textSize(isMobile ? min(width * 0.035, 14) : 14);
-    textStyle(NORMAL); // Ensure no italic
-    fill(180, 255, 180);
-    text('Select your first cannabis seed (Like choosing your starter Pokemon!)', width / 2, 58);
-
-    // Strain cards - responsive layout for mobile and desktop
-    let cardWidth = isMobile ? min(width * 0.85, 260) : 240; // Scale down for mobile
-    let cardHeight = isMobile ? min(cardWidth * 1.125, 290) : 270; // Maintain aspect ratio on mobile
-    let spacing = isMobile ? 10 : 20;
-
     buttons = [];
 
+    const m = metrics();
     // Always show the 3 starter strains on first selection
-    let strains = ['Northern Lights', 'Sour Diesel', 'Purple Haze'];
+    const strains = ['Northern Lights', 'Sour Diesel', 'Purple Haze'];
+    const area = drawHeader('Choose Your Starter Strain', 'Select your first cannabis seed (Like choosing your starter Pokemon!)');
 
-    // Mobile: horizontal scrolling for starter strains
-    if (isMobile && width < 600) {
-        // Add scroll position tracking
-        if (typeof window.strainScrollIndex === 'undefined') {
-            window.strainScrollIndex = 0;
-        }
+    const layout = a => gridLayout(a, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
+    let grid = layout(area);
+    if (grid.pages > 1) grid = layout({ ...area, h: area.h - m.btn - m.gap });
+    const { page, items } = pageOf('starter', strains.length, grid);
 
-        let scrollIndex = window.strainScrollIndex || 0;
-        scrollIndex = constrain(scrollIndex, 0, strains.length - 1);
+    for (let { index, cell: r } of items) {
+        const strain = strains[index];
+        const data = strainDatabase[strain];
+        drawCard(r, [25, 50, 35], data.color, 3);
 
-        let strain = strains[scrollIndex];
-        let data = strainDatabase[strain];
-
-        let x = (width - cardWidth) / 2;
-        let titleHeight = 70;
-        let y = (height - cardHeight) / 2 + titleHeight / 2;
-
-        // Card shadow
-        fill(0, 0, 0, 80);
-        noStroke();
-        rect(x + 4, y + 4, cardWidth, cardHeight, 12);
-
-        // Card background with glow
-        fill(25, 50, 35);
-        stroke(data.color[0], data.color[1], data.color[2], 200);
-        strokeWeight(3);
-        rect(x, y, cardWidth, cardHeight, 12);
-
-        // Inner glow
-        noFill();
-        stroke(data.color[0], data.color[1], data.color[2], 80);
-        strokeWeight(1);
-        rect(x + 5, y + 5, cardWidth - 10, cardHeight - 10, 10);
-
-        // Strain name with custom font - responsive text size
+        const inset = 12 * m.k;
+        const btnY = r.y + r.h - m.btn - inset * 0.75;
         textFont('Carter One');
+        textStyle(NORMAL);
         fill(data.color[0] + 30, data.color[1] + 30, data.color[2] + 30);
-        noStroke();
-        textAlign(CENTER);
-        textSize(isMobile ? min(cardWidth * 0.075, 18) : 18);
-        textStyle(NORMAL); // Remove italics
-        text(strain, x + cardWidth / 2, y + 26);
+        textAlign(CENTER, CENTER);
+        fitText(strain, r.x + r.w / 2, r.y + 17 * m.k, r.w - inset * 2, 18 * m.k);
 
-        // Stats with better formatting - responsive text size
-        textFont('Carter One');
-        textSize(isMobile ? min(cardWidth * 0.054, 13) : 13);
-        textStyle(NORMAL); // Remove italics
-        fill(200, 255, 200);
-        textAlign(LEFT);
-        let statY = y + 52;
-        let lineGap = isMobile ? min(cardWidth * 0.0875, 21) : 21;
-        
-        text(`🌱 Growth: ${data.growthRate}x`, x + 15, statY);
-        text(`💪 Potency: ${data.potency}%`, x + 15, statY + lineGap);
-        text(`💰 Value: $${data.price}/g`, x + 15, statY + lineGap * 2);
-        text(`⏱️ Flower: ${data.flowering}d`, x + 15, statY + lineGap * 3);
-        
-        // Difficulty badge
-        let diffColor = data.difficulty === 'easy' ? [100, 200, 100] :
+        const statTop = r.y + 32 * m.k;
+        const lineH = min(21 * m.k, (btnY - statTop - 4) / 5);
+        const diffColor = data.difficulty === 'easy' ? [100, 200, 100] :
                        data.difficulty === 'medium' ? [255, 200, 100] : [255, 120, 120];
-        fill(diffColor[0], diffColor[1], diffColor[2]);
-        text(`📊 ${data.difficulty.toUpperCase()}`, x + 15, statY + lineGap * 4);
+        textAlign(LEFT, CENTER);
+        [
+            [`🌱 Growth: ${data.growthRate}x`, [200, 255, 200]],
+            [`💪 Potency: ${data.potency}%`, [200, 255, 200]],
+            [`💰 Value: $${data.price}/g`, [200, 255, 200]],
+            [`⏱️ Flower: ${data.flowering}d`, [200, 255, 200]],
+            [`📊 ${data.difficulty.toUpperCase()}`, diffColor]
+        ].forEach(([label, tint], i) => {
+            fill(...tint);
+            fitText(label, r.x + inset, statTop + lineH * (i + 0.5), r.w - inset * 2, min(14 * m.k, lineH * 0.8));
+        });
 
-        // Mini plant preview
-        push();
-        translate(x + cardWidth / 2, y + 215);
-        
-        // Pot
-        fill(139, 90, 43);
-        stroke(101, 67, 33);
-        strokeWeight(1);
-        ellipse(0, 5, 32, 14);
-        rect(-16, 0, 32, 10, 3);
-        
-        // Stem
-        stroke(100, 130, 90);
-        strokeWeight(3);
-        line(0, 0, 0, -30);
-        
-        // Leaves
-        noStroke();
-        fill(data.color[0], data.color[1], data.color[2]);
-        for (let j = 0; j < 5; j++) {
-            let angle = map(j, 0, 4, -PI / 2, PI / 2);
-            push();
-            rotate(angle);
-            beginShape();
-            vertex(0, -30);
-            vertex(6, -25);
-            vertex(7, -20);
-            vertex(4, -17);
-            vertex(0, -15);
-            vertex(-4, -17);
-            vertex(-7, -20);
-            vertex(-6, -25);
-            endShape(CLOSE);
-            pop();
-        }
-        pop();
+        const artTop = statTop + lineH * 5;
+        const artH = btnY - artTop - 8;
+        if (artH > 36) drawMiniPlant(r.x + r.w / 2, btnY - 6, min(artH / 62, 2 * m.k), data.color);
 
-        // Select button
-        buttons.push(new Button(
-            x + 15,
-            y + cardHeight - 45,
-            cardWidth - 30,
-            35,
-            'SELECT',
-            () => selectStrain(strain),
-            [data.color[0] * 0.6, data.color[1] * 0.6, data.color[2] * 0.6]
-        ));
+        buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, 'SELECT',
+            () => selectStrain(strain), data.color.map(c => c * 0.6), 'select-' + strain));
+    }
 
-        // Navigation arrows for mobile horizontal scrolling
-        if (scrollIndex > 0) {
-            buttons.push(new Button(10, y + cardHeight / 2 - 25, 50, 50, '◀', () => {
-                playButtonSFX();
-                window.strainScrollIndex = max(0, scrollIndex - 1);
-            }, [100, 150, 100]));
-        }
-
-        if (scrollIndex < strains.length - 1) {
-            buttons.push(new Button(width - 60, y + cardHeight / 2 - 25, 50, 50, '▶', () => {
-                playButtonSFX();
-                window.strainScrollIndex = min(strains.length - 1, scrollIndex + 1);
-            }, [100, 150, 100]));
-        }
-
-        // Page indicator
+    if (grid.pages > 1) {
+        drawFooter('starter', grid, page, []);
         fill(200, 255, 200);
-        textAlign(CENTER);
-        textSize(14);
-        text(`${scrollIndex + 1} / ${strains.length}`, width / 2, y + cardHeight + 35);
-
-    } else {
-        // Desktop or wider mobile screens: show all 3 cards
-        let cols = 3;
-        let rows = 1;
-
-        let totalWidth = cols * cardWidth + (cols - 1) * spacing;
-        let startX = (width - totalWidth) / 2;
-        let titleHeight = 70;
-        let startY = (height - cardHeight) / 2 + titleHeight / 2;
-
-        for (let i = 0; i < strains.length; i++) {
-            let strain = strains[i];
-            let data = strainDatabase[strain];
-
-            let col = i % cols;
-            let x = startX + col * (cardWidth + spacing);
-            let y = startY;
-
-            // Card shadow
-            fill(0, 0, 0, 80);
-            noStroke();
-            rect(x + 4, y + 4, cardWidth, cardHeight, 12);
-
-            // Card background with glow
-            fill(25, 50, 35);
-            stroke(data.color[0], data.color[1], data.color[2], 200);
-            strokeWeight(3);
-            rect(x, y, cardWidth, cardHeight, 12);
-
-            // Inner glow
-            noFill();
-            stroke(data.color[0], data.color[1], data.color[2], 80);
-            strokeWeight(1);
-            rect(x + 5, y + 5, cardWidth - 10, cardHeight - 10, 10);
-
-            // Strain name with custom font
-            textFont('Carter One');
-            fill(data.color[0] + 30, data.color[1] + 30, data.color[2] + 30);
-            noStroke();
-            textAlign(CENTER);
-            textSize(18);
-            textStyle(NORMAL);
-            text(strain, x + cardWidth / 2, y + 26);
-
-            // Stats with better formatting
-            textFont('Carter One');
-            textSize(13);
-            textStyle(NORMAL);
-            fill(200, 255, 200);
-            textAlign(LEFT);
-            let statY = y + 52;
-            let lineGap = 21;
-
-            text(`🌱 Growth: ${data.growthRate}x`, x + 15, statY);
-            text(`💪 Potency: ${data.potency}%`, x + 15, statY + lineGap);
-            text(`💰 Value: $${data.price}/g`, x + 15, statY + lineGap * 2);
-            text(`⏱️ Flower: ${data.flowering}d`, x + 15, statY + lineGap * 3);
-
-            // Difficulty badge
-            let diffColor = data.difficulty === 'easy' ? [100, 200, 100] :
-                           data.difficulty === 'medium' ? [255, 200, 100] : [255, 120, 120];
-            fill(diffColor[0], diffColor[1], diffColor[2]);
-            text(`📊 ${data.difficulty.toUpperCase()}`, x + 15, statY + lineGap * 4);
-
-            // Mini plant preview
-            push();
-            translate(x + cardWidth / 2, y + 215);
-
-            // Pot
-            fill(139, 90, 43);
-            stroke(101, 67, 33);
-            strokeWeight(1);
-            ellipse(0, 5, 32, 14);
-            rect(-16, 0, 32, 10, 3);
-
-            // Stem
-            stroke(100, 130, 90);
-            strokeWeight(3);
-            line(0, 0, 0, -30);
-
-            // Leaves
-            noStroke();
-            fill(data.color[0], data.color[1], data.color[2]);
-            for (let j = 0; j < 5; j++) {
-                let angle = map(j, 0, 4, -PI / 2, PI / 2);
-                push();
-                rotate(angle);
-                beginShape();
-                vertex(0, -30);
-                vertex(6, -25);
-                vertex(7, -20);
-                vertex(4, -17);
-                vertex(0, -15);
-                vertex(-4, -17);
-                vertex(-7, -20);
-                vertex(-6, -25);
-                endShape(CLOSE);
-                pop();
-            }
-            pop();
-
-            // Select button
-            buttons.push(new Button(
-                x + 15,
-                y + cardHeight - 45,
-                cardWidth - 30,
-                35,
-                'SELECT',
-                () => selectStrain(strain),
-                [data.color[0] * 0.6, data.color[1] * 0.6, data.color[2] * 0.6]
-            ));
-        }
+        textAlign(CENTER, CENTER);
+        textSize(14 * m.k);
+        const f = footerArea();
+        text(`${page + 1} / ${grid.pages}`, width / 2, f.y + f.h / 2);
     }
 
     pop();
@@ -2115,128 +2050,57 @@ function drawLocationSelect() {
     switchToMenuMusic();
 
     push();
-
-    let isMobile = width < 768;
-
-    textFont('Bangers');
-    fill(220, 255, 220);
-    textAlign(CENTER);
-    textSize(isMobile ? min(width * 0.07, 28) : 34);
-    textStyle(NORMAL); // Remove italics
-    text('Choose Growing Location', width / 2, isMobile ? 30 : 40);
-
     buttons = [];
 
-    // Cards with responsive sizing for mobile and desktop
-    let cardWidth = isMobile ? min(width * 0.88, 300) : 340;
-    let cardHeight = isMobile ? min(height * 0.36, 240) : 330; // Reduced height for mobile
-    let spacing = isMobile ? 12 : 30;
+    const m = metrics();
+    const area = drawHeader('Choose Growing Location', null);
+    const options = [
+        {
+            title: '🏠 INDOOR', bg: [35, 35, 55], edge: [150, 150, 255], tint: [200, 200, 255], bad: [255, 150, 150],
+            pros: ['Controlled environment', 'No weather effects', 'Consistent lighting', 'Year-round growing'],
+            cons: ['Light upgrades needed', 'Higher electricity cost'],
+            button: 'GROW INDOOR', location: 'indoor', color: [100, 100, 220]
+        },
+        {
+            title: '🌞 OUTDOOR', bg: [35, 55, 35], edge: [150, 255, 150], tint: [200, 255, 200], bad: [255, 200, 150],
+            pros: ['Natural sunlight (free)', 'Larger plants possible', 'No electricity needed', 'Authentic experience'],
+            cons: ['Weather dependent', 'More pest problems'],
+            button: 'GROW OUTDOOR', location: 'outdoor', color: [76, 185, 80]
+        }
+    ];
 
-    // Always stack vertically on mobile for better fit
-    let stackVertical = isMobile;
-    let totalWidth = stackVertical ? cardWidth : cardWidth * 2 + spacing;
-    let totalHeight = stackVertical ? cardHeight * 2 + spacing : cardHeight;
+    // Side by side in landscape, stacked in portrait. Both choices always stay visible.
+    const cols = m.portrait ? 1 : 2;
+    const rows = 2 / cols;
+    const w = min(400 * m.k, (area.w - m.gap * (cols - 1)) / cols);
+    const h = min(360 * m.k, (area.h - m.gap * (rows - 1)) / rows);
+    const x0 = area.x + (area.w - cols * w - m.gap * (cols - 1)) / 2;
+    const y0 = area.y + (area.h - rows * h - m.gap * (rows - 1)) / 2;
 
-    let startX = (width - totalWidth) / 2;
-    let titleHeight = isMobile ? 45 : 60; // Space for title
-    let cardY = stackVertical ? max(titleHeight + 10, (height - totalHeight) / 2) : (height - cardHeight) / 2 + titleHeight / 2; // Center vertically considering title
+    options.forEach((o, i) => {
+        const r = { x: x0 + (i % cols) * (w + m.gap), y: y0 + floor(i / cols) * (h + m.gap), w, h };
+        const inset = 14 * m.k;
+        const btnY = r.y + r.h - m.btn - inset * 0.75;
+        drawCard(r, o.bg, o.edge, 3);
 
-    // Indoor card
-    let indoorX = startX;
-    let indoorY = cardY;
-    
-    // Shadow
-    fill(0, 0, 0, 80);
-    noStroke();
-    rect(indoorX + 4, indoorY + 4, cardWidth, cardHeight, 12);
-    
-    // Card
-    fill(35, 35, 55);
-    stroke(150, 150, 255);
-    strokeWeight(3);
-    rect(indoorX, indoorY, cardWidth, cardHeight, 12);
+        const titleH = min(48 * m.k, r.h * 0.16);
+        textFont('Carter One');
+        textStyle(NORMAL);
+        fill(...o.tint);
+        textAlign(CENTER, CENTER);
+        fitText(o.title, r.x + r.w / 2, r.y + titleH / 2 + 4, r.w - inset * 2, min(28 * m.k, titleH * 0.8));
 
-    textFont('Carter One');
-    fill(180, 180, 255);
-    noStroke();
-    textAlign(CENTER); // Center alignment
-    textSize(isMobile ? min(cardWidth * 0.073, 22) : 28);
-    textStyle(NORMAL); // Remove italics
-    text('🏠 INDOOR', indoorX + cardWidth / 2, indoorY + (isMobile ? 28 : 35));
+        const top = r.y + titleH + 4;
+        const lineH = min(28 * m.k, (btnY - top - 6) / 6);
+        textAlign(LEFT, CENTER);
+        [...o.pros.map(t => '✓ ' + t), ...o.cons.map(t => '✗ ' + t)].forEach((line, j) => {
+            fill(...(j < o.pros.length ? o.tint : o.bad));
+            fitText(line, r.x + inset, top + lineH * (j + 0.5), r.w - inset * 2, min(16 * m.k, lineH * 0.8));
+        });
 
-    textFont('Carter One');
-    textSize(isMobile ? min(cardWidth * 0.04, 12) : 15);
-    textStyle(NORMAL); // Remove italics
-    fill(200, 200, 255);
-    textAlign(LEFT);
-    let infoX = indoorX + (isMobile ? 12 : 18);
-    let lineHeight = isMobile ? min(cardWidth * 0.058, 18) : 28;
-    let startInfo = indoorY + (isMobile ? 50 : 70);
-    text('✓ Controlled environment', infoX, startInfo);
-    text('✓ No weather effects', infoX, startInfo + lineHeight);
-    text('✓ Consistent lighting', infoX, startInfo + lineHeight * 2);
-    text('✓ Year-round growing', infoX, startInfo + lineHeight * 3);
-    fill(255, 150, 150);
-    text('✗ Light upgrades needed', infoX, startInfo + lineHeight * 4);
-    text('✗ Higher electricity cost', infoX, startInfo + lineHeight * 5);
-
-    buttons.push(new Button(
-        indoorX + (isMobile ? 20 : 30),
-        indoorY + cardHeight - (isMobile ? 48 : 55),
-        cardWidth - (isMobile ? 40 : 60),
-        isMobile ? 38 : 45,
-        'GROW INDOOR',
-        () => startGrowing('indoor'),
-        [100, 100, 220]
-    ));
-
-    // Outdoor card - adjust position for vertical stacking on mobile
-    let outdoorX = stackVertical ? startX : startX + cardWidth + spacing;
-    let outdoorY = stackVertical ? cardY + cardHeight + spacing : cardY;
-    
-    // Shadow
-    fill(0, 0, 0, 80);
-    noStroke();
-    rect(outdoorX + 4, outdoorY + 4, cardWidth, cardHeight, 12);
-    
-    // Card
-    fill(35, 55, 35);
-    stroke(150, 255, 150);
-    strokeWeight(3);
-    rect(outdoorX, outdoorY, cardWidth, cardHeight, 12);
-
-    textFont('Carter One');
-    fill(180, 255, 180);
-    noStroke();
-    textAlign(CENTER); // Center alignment - FIX for outdoor title
-    textSize(isMobile ? min(cardWidth * 0.073, 22) : 28);
-    textStyle(NORMAL); // Remove italics
-    text('🌞 OUTDOOR', outdoorX + cardWidth / 2, outdoorY + (isMobile ? 28 : 35));
-
-    textFont('Carter One');
-    textSize(isMobile ? min(cardWidth * 0.04, 12) : 15);
-    textStyle(NORMAL); // Remove italics
-    fill(200, 255, 200);
-    textAlign(LEFT);
-    let outX = outdoorX + (isMobile ? 12 : 18);
-    let outStartInfo = outdoorY + (isMobile ? 50 : 70);
-    text('✓ Natural sunlight (free)', outX, outStartInfo);
-    text('✓ Larger plants possible', outX, outStartInfo + lineHeight);
-    text('✓ No electricity needed', outX, outStartInfo + lineHeight * 2);
-    text('✓ Authentic experience', outX, outStartInfo + lineHeight * 3);
-    fill(255, 200, 150);
-    text('✗ Weather dependent', outX, outStartInfo + lineHeight * 4);
-    text('✗ More pest problems', outX, outStartInfo + lineHeight * 5);
-
-    buttons.push(new Button(
-        outdoorX + (isMobile ? 20 : 30),
-        outdoorY + cardHeight - (isMobile ? 48 : 55),
-        cardWidth - (isMobile ? 40 : 60),
-        isMobile ? 38 : 45,
-        'GROW OUTDOOR',
-        () => startGrowing('outdoor'),
-        [76, 185, 80]
-    ));
+        buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, o.button,
+            () => startGrowing(o.location), o.color));
+    });
 
     pop();
 }
@@ -2245,10 +2109,8 @@ function startGrowing(location) {
     playButtonSFX();
     growLocation = location;
 
-    // Create first plant
-    let plantX = width / 2;
-    let plantY = height / 2 + 50;
-    plants.push(new Plant(selectedStrain, location, plantX, plantY));
+    // Create first plant (layoutPlants positions it)
+    plants.push(new Plant(selectedStrain, location, width / 2, height / 2));
 
     gameState = 'growing';
     switchToGameplayMusic(); // Switch to gameplay music
@@ -2258,25 +2120,97 @@ function startGrowing(location) {
 // === GROWING SCREEN ===
 let selectedPlant = null;
 
+// Regions of the growing screen: HUD on top, controls at the bottom, and between them
+// the field, split into a plant area and a reserved plant-details panel.
+function growingLayout() {
+    const m = metrics();
+    const twoRowHud = m.portrait;
+    const hudH = m.btn + 6 + (twoRowHud ? 28 * m.k : 0);
+    const controlRows = m.portrait ? 2 : 1;
+    const controlsH = controlRows * m.btn + (controlRows + 1) * m.pad;
+    const field = { x: 0, y: hudH, w: width, h: height - hudH - controlsH };
+
+    let details, plantArea;
+    if (m.portrait) {
+        details = { x: m.pad, y: field.y + m.pad, w: width - m.pad * 2, h: min(92 * m.k, field.h * 0.3) };
+        const top = details.y + details.h;
+        plantArea = { x: 0, y: top, w: width, h: field.y + field.h - top };
+    } else {
+        const w = constrain(width * 0.3, 190, 330);
+        details = { x: width - w - m.pad, y: field.y + m.pad, w, h: min(230 * m.k, field.h - m.pad * 2) };
+        plantArea = { x: 0, y: field.y, w: details.x, h: field.h };
+    }
+    return { hudH, twoRowHud, controlRows, controlsH, controlsY: height - controlsH, field, details, plantArea };
+}
+
+// Plants are placed by slot on every frame. The x/y kept in saves are only what the
+// last window size produced, so any save fits any window.
+function layoutPlants(area) {
+    const m = metrics();
+    const slots = max(maxPlants, plants.length);
+    const slotW = area.w / slots;
+    const labelH = 44 * m.k;
+    plants.forEach((plant, i) => {
+        plant.slotW = slotW;
+        plant.labelH = labelH;
+        plant.viewScale = min(1.3 * m.k, (area.h - labelH - 8) / (plant.height + 46), slotW / (plant.halfWidth() * 2));
+        plant.x = area.x + slotW * (i + 0.5);
+        plant.y = area.y + area.h - labelH - 26 * plant.viewScale;
+    });
+}
+
 function drawGrowingScreen() {
+    const g = growingLayout();
+
+    // Scenery is drawn in field coordinates, its ground meeting the control panel
+    push();
+    translate(0, g.field.y);
+    drawScenery(g.field.h + 40);
+    pop();
+
+    // Update and display plants
+    for (let plant of plants) plant.update();
+    layoutPlants(g.plantArea);
+    for (let plant of plants) plant.display();
+
+    drawTopUI(g);
+    drawPlantDetails(selectedPlant, g.details);
+    drawControlPanel(g);
+    setupGrowingButtons(g);
+
+    const m = metrics();
+    const toastH = 32 * m.k;
+    toastZone = {
+        x: m.pad,
+        y: g.plantArea.y + m.pad,
+        w: min(320 * m.k, g.plantArea.w - m.pad * 2),
+        h: toastH,
+        max: constrain(floor(g.plantArea.h * 0.4 / (toastH + 5)), 1, 3)
+    };
+}
+
+// H is the scenery height; the ground occupies its last ~100px.
+function drawScenery(H) {
     // Background gradient based on location
     if (growLocation === 'indoor') {
         // Indoor warehouse grow facility - professional commercial setup
         // Dark background for warehouse atmosphere
         let bgColor = lerpColor(color(30, 32, 35), color(40, 42, 45), sin(gameTime * 0.01) * 0.5 + 0.5);
-        background(bgColor);
+        noStroke();
+        fill(bgColor);
+        rect(0, 0, width, H);
 
         // Back wall - industrial warehouse concrete/cinder block
         noStroke();
         fill(60, 62, 65);
-        rect(0, 0, width, height - 120);
+        rect(0, 0, width, H - 120);
 
         // Cinder block texture pattern on back wall
         stroke(45, 47, 50);
         strokeWeight(2);
         let blockWidth = 80;
         let blockHeight = 40;
-        for (let y = 0; y < height - 120; y += blockHeight) {
+        for (let y = 0; y < H - 120; y += blockHeight) {
             for (let x = 0; x < width; x += blockWidth) {
                 let offsetX = (y / blockHeight) % 2 === 0 ? 0 : blockWidth / 2;
                 rect(x + offsetX, y, blockWidth, blockHeight);
@@ -2287,40 +2221,40 @@ function drawGrowingScreen() {
         noStroke();
         // Left rack structure
         fill(70, 70, 75);
-        rect(10, height - 400, 15, 280); // Vertical support
-        rect(10, height - 400, 80, 12); // Top shelf
-        rect(10, height - 300, 80, 12); // Mid shelf
-        rect(10, height - 200, 80, 12); // Bottom shelf
+        rect(10, H - 400, 15, 280); // Vertical support
+        rect(10, H - 400, 80, 12); // Top shelf
+        rect(10, H - 300, 80, 12); // Mid shelf
+        rect(10, H - 200, 80, 12); // Bottom shelf
 
         // Right rack structure
-        rect(width - 25, height - 400, 15, 280); // Vertical support
-        rect(width - 90, height - 400, 80, 12); // Top shelf
-        rect(width - 90, height - 300, 80, 12); // Mid shelf
-        rect(width - 90, height - 200, 80, 12); // Bottom shelf
+        rect(width - 25, H - 400, 15, 280); // Vertical support
+        rect(width - 90, H - 400, 80, 12); // Top shelf
+        rect(width - 90, H - 300, 80, 12); // Mid shelf
+        rect(width - 90, H - 200, 80, 12); // Bottom shelf
 
         // Metal rack highlights
         fill(90, 90, 95);
-        rect(12, height - 402, 11, 3); // Left highlights
-        rect(width - 23, height - 402, 11, 3); // Right highlights
+        rect(12, H - 402, 11, 3); // Left highlights
+        rect(width - 23, H - 402, 11, 3); // Right highlights
 
         // Floor - polished concrete warehouse floor
         fill(55, 57, 60);
-        rect(0, height - 120, width, 120);
+        rect(0, H - 120, width, 120);
 
         // Concrete floor expansion joints
         stroke(40, 42, 45);
         strokeWeight(3);
         for (let x = 0; x < width; x += 120) {
-            line(x, height - 120, x, height);
+            line(x, H - 120, x, H);
         }
-        for (let y = height - 120; y < height; y += 100) {
+        for (let y = H - 120; y < H; y += 100) {
             line(0, y, width, y);
         }
 
         // Floor shine/reflection effect
         noStroke();
         fill(70, 72, 75, 60);
-        ellipse(width / 2, height - 80, width * 0.6, 40);
+        ellipse(width / 2, H - 80, width * 0.6, 40);
 
         // Warehouse pipes and ductwork along ceiling
         fill(80, 82, 85);
@@ -2349,17 +2283,17 @@ function drawGrowingScreen() {
 
             // Powerful LED light beam effect
             fill(255, 230, 255, 40);
-            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx + 100, height - 140);
-            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx - 100, height - 140);
+            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx + 100, H - 140);
+            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx - 100, H - 140);
 
             // Concentrated light cone
             fill(255, 220, 255, 60);
-            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx + 60, height - 140);
-            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx - 60, height - 140);
+            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx + 60, H - 140);
+            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx - 60, H - 140);
 
             // Bright center beam
             fill(255, 240, 255, 80);
-            triangle(lx - 25, ly + 12, lx + 25, ly + 12, lx, height - 140);
+            triangle(lx - 25, ly + 12, lx + 25, ly + 12, lx, H - 140);
 
             // Glow around light
             fill(255, 200, 255, 80);
@@ -2371,7 +2305,7 @@ function drawGrowingScreen() {
         // Atmospheric haze from humidity
         fill(200, 220, 255, 15);
         for (let i = 0; i < 5; i++) {
-            let hY = height - 140 + i * 30;
+            let hY = H - 140 + i * 30;
             ellipse(width / 2, hY, width * 0.8, 40);
         }
     } else {
@@ -2410,8 +2344,8 @@ function drawGrowingScreen() {
         }
 
         // Gradient sky with smooth transitions
-        for (let y = 0; y < height - 100; y++) {
-            let inter = map(y, 0, height - 100, 0, 1);
+        for (let y = 0; y < H - 100; y++) {
+            let inter = map(y, 0, H - 100, 0, 1);
             let c = lerpColor(topColor, bottomColor, inter * inter); // Quadratic for more realistic
             stroke(c);
             line(0, y, width, y);
@@ -2421,23 +2355,23 @@ function drawGrowingScreen() {
         noStroke();
         fill(70, 120, 90, 180 * timeOfDay);
         beginShape();
-        vertex(0, height - 100);
+        vertex(0, H - 100);
         for (let x = 0; x <= width; x += 50) {
             let hillHeight = sin(x * 0.01 + 1) * 40 + 60;
-            vertex(x, height - 100 - hillHeight);
+            vertex(x, H - 100 - hillHeight);
         }
-        vertex(width, height - 100);
+        vertex(width, H - 100);
         endShape(CLOSE);
 
         // Second layer of closer hills
         fill(90, 140, 100, 200 * timeOfDay);
         beginShape();
-        vertex(0, height - 100);
+        vertex(0, H - 100);
         for (let x = 0; x <= width; x += 40) {
             let hillHeight = sin(x * 0.015 + 3) * 30 + 40;
-            vertex(x, height - 100 - hillHeight);
+            vertex(x, H - 100 - hillHeight);
         }
-        vertex(width, height - 100);
+        vertex(width, H - 100);
         endShape(CLOSE);
 
         // Beautiful clouds during day with variety
@@ -2474,7 +2408,7 @@ function drawGrowingScreen() {
         // Y position: arc shape - highest at middle of sky
         // Use sine for arc, with adjustments for realistic trajectory
         let arcHeight = sin(arcProgress * PI); // 0 at horizons, 1 at peak
-        let celestialY = map(arcHeight, 0, 1, height - 80, 60);
+        let celestialY = map(arcHeight, 0, 1, H - 80, 60);
         
         if (timeOfDay > 0.2) {
             // Sun with corona - only visible during day
@@ -2505,7 +2439,7 @@ function drawGrowingScreen() {
             let moonProgress = (arcProgress + 0.5) % 1; // Offset by half cycle
             let moonX = map(moonProgress, 0, 1, 50, width - 50);
             let moonArcHeight = sin(moonProgress * PI);
-            let moonY = map(moonArcHeight, 0, 1, height - 80, 60);
+            let moonY = map(moonArcHeight, 0, 1, H - 80, 60);
             
             noStroke();
             fill(220, 220, 240, 200);
@@ -2519,7 +2453,7 @@ function drawGrowingScreen() {
             fill(255, 255, 255, 200 * (1 - timeOfDay));
             for (let i = 0; i < 50; i++) {
                 let sx = (i * 57.3) % width;
-                let sy = (i * 37.9) % (height - 100);
+                let sy = (i * 37.9) % (H - 100);
                 ellipse(sx, sy, 2, 2);
             }
         }
@@ -2530,7 +2464,7 @@ function drawGrowingScreen() {
 
         // Rich topsoil layer
         fill(101, 67, 33);
-        rect(0, height - 95, width, 95);
+        rect(0, H - 95, width, 95);
 
         // Plowed field furrows/crop rows
         stroke(80, 50, 25);
@@ -2540,7 +2474,7 @@ function drawGrowingScreen() {
             // Perspective furrows that get closer together in distance
             let startX = i;
             let endX = map(i, 0, width, width * 0.3, width * 0.7);
-            line(startX, height - 95, endX, height - 140);
+            line(startX, H - 95, endX, H - 140);
         }
 
         // Soil texture variation between rows
@@ -2548,20 +2482,20 @@ function drawGrowingScreen() {
         for (let i = 0; i < 30; i++) {
             fill(random(80, 120), random(50, 80), random(25, 45), random(30, 80));
             let sx = random(width);
-            let sy = random(height - 95, height);
+            let sy = random(H - 95, H);
             ellipse(sx, sy, random(5, 15), random(3, 8));
         }
 
         // Farm field edge with grass border
         let grassBaseColor = lerpColor(color(65, 150, 30), color(85, 180, 40), timeOfDay);
         fill(grassBaseColor);
-        rect(0, height - 110, width, 15);
+        rect(0, H - 110, width, 15);
 
         // Grass texture patches along edge
         fill(red(grassBaseColor) - 10, green(grassBaseColor) - 10, blue(grassBaseColor) - 10, 100);
         for (let i = 0; i < 15; i++) {
             let gx = random(width);
-            ellipse(gx, height - 105, random(20, 50), random(8, 12));
+            ellipse(gx, H - 105, random(20, 50), random(8, 12));
         }
 
         // Grass/weeds growing along field edge
@@ -2575,14 +2509,14 @@ function drawGrowingScreen() {
             stroke(bladeColor);
             strokeWeight(random(1, 2.5));
             let bendX = random(-3, 3);
-            let bendY = height - 110 - bladeHeight;
+            let bendY = H - 110 - bladeHeight;
 
             // Curved grass blade
             noFill();
             beginShape();
-            vertex(i, height - 110);
-            vertex(i + bendX * 0.3, height - 110 - bladeHeight * 0.3);
-            vertex(i + bendX * 0.6, height - 110 - bladeHeight * 0.7);
+            vertex(i, H - 110);
+            vertex(i + bendX * 0.3, H - 110 - bladeHeight * 0.3);
+            vertex(i + bendX * 0.6, H - 110 - bladeHeight * 0.7);
             vertex(i + bendX, bendY);
             endShape();
         }
@@ -2592,19 +2526,19 @@ function drawGrowingScreen() {
         fill(120, 80, 50);
         // Fence posts
         for (let i = 0; i < width; i += 100) {
-            rect(i, height - 160, 8, 50);
+            rect(i, H - 160, 8, 50);
         }
         // Horizontal fence rails
         fill(110, 75, 45);
-        rect(0, height - 140, width, 6);
-        rect(0, height - 120, width, 6);
+        rect(0, H - 140, width, 6);
+        rect(0, H - 120, width, 6);
 
         // Wildflowers scattered in grass (daytime only)
         if (timeOfDay > 0.5) {
             noStroke();
             for (let i = 0; i < 12; i++) {
                 let fx = (i * 67 + gameTime * 0.1) % width;
-                let fy = height - 110 - random(5, 12);
+                let fy = H - 110 - random(5, 12);
 
                 // Flower colors - yellows, purples, whites
                 let flowerColors = [
@@ -2628,464 +2562,215 @@ function drawGrowingScreen() {
             }
         }
     }
-
-    // Update and display plants
-    for (let plant of plants) {
-        plant.update();
-        plant.display();
-    }
-
-    // Top UI bar - non-overlapping
-    drawTopUI();
-
-    // Selected plant details - better positioned
-    if (selectedPlant) {
-        drawPlantDetails(selectedPlant);
-    }
-
-    // Bottom control panel - clear separation
-    drawControlPanel();
-
-    // Setup buttons
-    setupGrowingButtons();
 }
 
-function drawTopUI() {
-    let isMobile = width < 768;
-    let headerHeight = isMobile ? 75 : 65; // Reduced mobile header height to prevent overlap
-
-    // Enhanced header with gradient background
+function drawTopUI(g) {
+    const m = metrics();
+    push();
     noStroke();
-    // Gradient from dark green to darker green
-    for (let i = 0; i < headerHeight; i++) {
-        let alpha = map(i, 0, headerHeight, 250, 235);
-        let greenShade = map(i, 0, headerHeight, 15, 20);
-        fill(greenShade, greenShade + 10, greenShade, alpha);
-        rect(0, i, width, 1);
-    }
-
-    // Decorative border with glow effect
+    fill(17, 28, 17);
+    rect(0, 0, width, g.hudH);
     stroke(76, 175, 80, 200);
     strokeWeight(3);
-    line(0, headerHeight, width, headerHeight);
-    stroke(100, 220, 100, 100);
-    strokeWeight(1);
-    line(0, headerHeight - 2, width, headerHeight - 2);
-
+    line(0, g.hudH - 1, width, g.hudH - 1);
+    noStroke();
     textFont('Carter One');
-    noStroke();
+    textStyle(NORMAL);
 
-    if (isMobile) {
-        // MOBILE LAYOUT - More Compact and efficient to prevent overlap
-        textAlign(LEFT, CENTER);
+    const inv = player.inventory;
+    const chips = [
+        [`💧 ${floor(inv.water)}`, [41, 128, 185], [100, 200, 255]],
+        [`🌱 ${floor(inv.nutrients.nitrogen)}`, [46, 125, 50], [120, 255, 120]],
+        [`🌸 ${floor(inv.nutrients.phosphorus)}`, [142, 68, 173], [220, 130, 255]],
+        [`🍌 ${floor(inv.nutrients.potassium)}`, [230, 126, 34], [255, 200, 120]],
+        [`🔫 ${inv.pesticide}`, [211, 84, 0], [255, 140, 140]],
+        [`💡 ${inv.lights.power}%`, [241, 196, 15], [255, 255, 180]]
+    ];
 
-        // Row 1: Money and Day - ultra compact layout
+    const row = m.btn + 6; // First row shares its height with the pause button
+    const pauseW = m.btn + m.pad * 2;
+    const money = `💰 $${player.money}`;
+    const day = `📅 Day ${floor(gameTime / 180)}`;
+    textAlign(LEFT, CENTER);
+    let chipArea;
+    if (g.twoRowHud) {
+        const half = (width - pauseW - m.pad) / 2;
         fill(255, 215, 0);
-        textSize(12); // Smaller text
-        textStyle(BOLD);
-        text(`💰 $${player.money}`, 6, 11);
-
+        fitText(money, m.pad, row / 2, half - m.pad, 18 * m.k);
         fill(180, 255, 180);
-        textSize(10); // Smaller text
-        textStyle(NORMAL);
-        text(`📅 Day ${floor(gameTime / 180)}`, 6, 24);
-
-        // Row 2: Inventory display - more compact to fit better
-        textAlign(CENTER, CENTER);
-        textSize(8); // Smaller icons/text
-        textStyle(BOLD);
-
-        let itemW = width / 6;
-        let row2Y = 47; // Higher position to be more compact
-        let boxHeight = 24; // Smaller height
-
-        // Water
-        fill(41, 128, 185, 40);
-        rect(0, row2Y - 8, itemW, boxHeight, 0);
-        fill(100, 200, 255);
-        text(`💧\n${floor(player.inventory.water)}`, itemW * 0.5, row2Y + 4);
-
-        // Nitrogen
-        fill(46, 125, 50, 40);
-        rect(itemW, row2Y - 8, itemW, boxHeight, 0);
-        fill(120, 255, 120);
-        text(`🌱\n${floor(player.inventory.nutrients.nitrogen)}`, itemW * 1.5, row2Y + 4);
-
-        // Phosphorus
-        fill(142, 68, 173, 40);
-        rect(itemW * 2, row2Y - 8, itemW, boxHeight, 0);
-        fill(220, 130, 255);
-        text(`🌸\n${floor(player.inventory.nutrients.phosphorus)}`, itemW * 2.5, row2Y + 4);
-
-        // Potassium
-        fill(230, 126, 34, 40);
-        rect(itemW * 3, row2Y - 8, itemW, boxHeight, 0);
-        fill(255, 200, 120);
-        text(`🍌\n${floor(player.inventory.nutrients.potassium)}`, itemW * 3.5, row2Y + 4);
-
-        // Pesticide
-        fill(211, 84, 0, 40);
-        rect(itemW * 4, row2Y - 8, itemW, boxHeight, 0);
-        fill(255, 140, 140);
-        text(`🔫\n${player.inventory.pesticide}`, itemW * 4.5, row2Y + 4);
-
-        // Light power
-        fill(241, 196, 15, 40);
-        rect(itemW * 5, row2Y - 8, itemW, boxHeight, 0);
-        fill(255, 255, 180);
-        text(`💡\n${player.inventory.lights.power}%`, itemW * 5.5, row2Y + 4);
-
+        fitText(day, m.pad + half, row / 2, half - m.pad, 16 * m.k);
+        chipArea = { x: m.pad, y: row, w: width - m.pad * 2, h: g.hudH - row - 5 };
     } else {
-        // DESKTOP LAYOUT - Original design
-        // LEFT SECTION - Money & Day
-        fill(255, 215, 0, 30);
-        ellipse(35, 22, 50, 50);
+        const statW = min(170 * m.k, width * 0.2);
         fill(255, 215, 0);
-        textAlign(LEFT, CENTER);
-        textSize(22);
-        textStyle(BOLD);
-        text(`💰 $${player.money}`, 15, 20);
-
-        fill(124, 179, 66, 30);
-        rect(10, 38, 140, 22, 4);
+        fitText(money, m.pad, row * 0.3, statW - m.pad * 2, 18 * m.k);
         fill(180, 255, 180);
-        textSize(15);
-        textStyle(NORMAL);
-        text(`📅 Day ${floor(gameTime / 180)}`, 18, 48);
-
-        // CENTER/RIGHT SECTION
-        let rightStartX = width - 460;
-        let topRowY = 20;
-        let bottomRowY = 45;
-        let itemSpacing = 110;
-
-        // Background panels
-        fill(41, 128, 185, 25);
-        rect(rightStartX - 5, topRowY - 14, itemSpacing - 8, 26, 4);
-        fill(46, 125, 50, 25);
-        rect(rightStartX + itemSpacing - 5, topRowY - 14, itemSpacing - 8, 26, 4);
-        fill(142, 68, 173, 25);
-        rect(rightStartX + itemSpacing * 2 - 5, topRowY - 14, itemSpacing - 8, 26, 4);
-        fill(230, 126, 34, 25);
-        rect(rightStartX + itemSpacing * 3 - 5, topRowY - 14, itemSpacing - 8, 26, 4);
-
-        textAlign(CENTER, CENTER);
-        textSize(15);
-        textStyle(BOLD);
-
-        fill(100, 200, 255);
-        text(`💧 ${floor(player.inventory.water)}`, rightStartX + 45, topRowY);
-        fill(120, 255, 120);
-        text(`🌱 ${floor(player.inventory.nutrients.nitrogen)}`, rightStartX + itemSpacing + 45, topRowY);
-        fill(220, 130, 255);
-        text(`🌸 ${floor(player.inventory.nutrients.phosphorus)}`, rightStartX + itemSpacing * 2 + 45, topRowY);
-        fill(255, 200, 120);
-        text(`🍌 ${floor(player.inventory.nutrients.potassium)}`, rightStartX + itemSpacing * 3 + 45, topRowY);
-
-        fill(211, 84, 0, 25);
-        rect(rightStartX + itemSpacing - 5, bottomRowY - 14, itemSpacing - 8, 26, 4);
-        fill(241, 196, 15, 25);
-        rect(rightStartX + itemSpacing * 2 - 5, bottomRowY - 14, itemSpacing - 8, 26, 4);
-
-        fill(255, 140, 140);
-        text(`🔫 ${player.inventory.pesticide}`, rightStartX + itemSpacing + 45, bottomRowY);
-        fill(255, 255, 180);
-        text(`💡 ${player.inventory.lights.power}%`, rightStartX + itemSpacing * 2 + 45, bottomRowY);
+        fitText(day, m.pad, row * 0.72, statW - m.pad * 2, 14 * m.k);
+        const w = min(110 * m.k * 6, width - statW - pauseW);
+        chipArea = { x: width - pauseW - w, y: row * 0.2, w, h: row * 0.6 };
     }
 
-    textStyle(NORMAL);
+    const chipW = chipArea.w / chips.length;
+    textAlign(CENTER, CENTER);
+    chips.forEach(([label, bg, tint], i) => {
+        fill(...bg, 70);
+        rect(chipArea.x + i * chipW + 2, chipArea.y, chipW - 4, chipArea.h, 4);
+        fill(...tint);
+        fitText(label, chipArea.x + (i + 0.5) * chipW, chipArea.y + chipArea.h / 2, chipW - 8, 15 * m.k);
+    });
+    pop();
 }
 
-function drawControlPanel() {
-    let isMobile = width < 768;
-    let panelHeight = isMobile ? 140 : 130; // Slightly shorter panel on mobile to reduce overlap
-    let panelY = height - panelHeight;
-
-    // Panel background with gradient
+function drawControlPanel(g) {
+    push();
     noStroke();
-    fill(15, 25, 15, 250);
-    rect(0, panelY, width, panelHeight);
-
-    // Top border with glow
+    fill(15, 25, 15);
+    rect(0, g.controlsY, width, g.controlsH);
     stroke(76, 175, 80, 200);
     strokeWeight(3);
-    line(0, panelY, width, panelY);
-    stroke(76, 175, 80, 80);
-    strokeWeight(1);
-    line(0, panelY + 3, width, panelY + 3);
+    line(0, g.controlsY, width, g.controlsY);
+    pop();
 }
 
-function setupGrowingButtons() {
+function setupGrowingButtons(g) {
+    const m = metrics();
+    const inv = player.inventory;
     buttons = [];
 
-    let isMobile = width < 768;
-
-    // Pause button - positioned to avoid overlap with status icons
-    let pauseBtnSize = isMobile ? 38 : 45; // Smaller on mobile
-    // Mobile: top-right below the header to avoid status bar overlap
-    // Desktop: top-right corner as usual
-    let pauseBtnTop = isMobile ? 78 : 5; // Adjusted for shorter header
-    let pauseBtnLeft = width - pauseBtnSize - (isMobile ? 5 : 8);
-    let pauseBtn = new Button(pauseBtnLeft, pauseBtnTop, pauseBtnSize, pauseBtnSize, '⏸', () => {
+    buttons.push(new Button(width - m.btn - m.pad, 3, m.btn, m.btn, '⏸', () => {
         playButtonSFX();
         savedGameplayState = 'growing'; // Save the actual gameplay state
         previousGameState = 'growing';
         gameState = 'paused';
         gamePaused = true;
-    }, [150, 100, 200]);
-    buttons.push(pauseBtn);
+    }, [150, 100, 200], 'escape'));
 
-    // Mobile: larger buttons for better touch targets with better spacing
-    // Desktop: original compact layout
-    let btnY = isMobile ? height - 108 : height - 105; // Adjusted for shorter panel
-    let btnHeight = isMobile ? 40 : 38; // Slightly smaller for better fit
-    let btnSpacing = isMobile ? 3 : 8; // Tighter spacing on mobile
-    let totalBtns = 6;
-    let availableWidth = isMobile ? width - (btnSpacing * 2) : width;
-    let btnWidth = (availableWidth - btnSpacing * (totalBtns + 1)) / totalBtns;
-    // Ensure buttons don't get too narrow on small screens
-    if (isMobile && btnWidth < 48) {
-        btnWidth = 48;
-        btnSpacing = max(2, (width - btnWidth * totalBtns) / (totalBtns + 1));
-    }
+    // A care action needs a selected plant and enough stock; it is dimmed, not disabled,
+    // so that pressing it explains what is missing.
+    const care = (id, label, stock, missing, color, apply) => ({
+        id, label, color, ready: selectedPlant && stock, action: () => {
+            playButtonSFX();
+            if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
+            else if (!stock) addNotification(missing, 'error');
+            else apply();
+        }
+    });
+    const feed = (label, name, color) => care(name, label, inv.nutrients[name] >= 5, `❌ Not enough ${name}!`, color, () => {
+        selectedPlant.feed(name, 30);
+        inv.nutrients[name] -= 5;
+    });
 
-    let x = btnSpacing;
-
-    textFont('Carter One');
-
-    // Water button - earthy blue/cyan color
-    let waterBtn = new Button(x, btnY, btnWidth, btnHeight, '💧', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (player.inventory.water < 10) {
-            addNotification('❌ Not enough water!', 'error');
-        } else {
+    const tools = [
+        care('water', '💧', inv.water >= 10, '❌ Not enough water!', [41, 128, 185], () => {
             selectedPlant.addWater(30);
-            player.inventory.water -= 10;
-        }
-    }, [41, 128, 185]); // Ocean blue
-    waterBtn.enabled = true;
-    if (!selectedPlant || player.inventory.water < 10) {
-        waterBtn.color = [31, 98, 145]; // Dimmed ocean blue
-    }
-    buttons.push(waterBtn);
-    x += btnWidth + btnSpacing;
-
-    // Nitrogen button - natural forest green
-    let nBtn = new Button(x, btnY, btnWidth, btnHeight, '🌱 N', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (player.inventory.nutrients.nitrogen < 5) {
-            addNotification('❌ Not enough nitrogen!', 'error');
-        } else {
-            selectedPlant.feed('nitrogen', 30);
-            player.inventory.nutrients.nitrogen -= 5;
-        }
-    }, [46, 125, 50]); // Forest green
-    nBtn.enabled = true;
-    if (!selectedPlant || player.inventory.nutrients.nitrogen < 5) {
-        nBtn.color = [36, 95, 40]; // Dimmed forest green
-    }
-    buttons.push(nBtn);
-    x += btnWidth + btnSpacing;
-
-    // Phosphorus button - earthy purple/amethyst
-    let pBtn = new Button(x, btnY, btnWidth, btnHeight, '🌸 P', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (player.inventory.nutrients.phosphorus < 5) {
-            addNotification('❌ Not enough phosphorus!', 'error');
-        } else {
-            selectedPlant.feed('phosphorus', 30);
-            player.inventory.nutrients.phosphorus -= 5;
-        }
-    }, [142, 68, 173]); // Amethyst purple
-    pBtn.enabled = true;
-    if (!selectedPlant || player.inventory.nutrients.phosphorus < 5) {
-        pBtn.color = [102, 48, 133]; // Dimmed amethyst
-    }
-    buttons.push(pBtn);
-    x += btnWidth + btnSpacing;
-
-    // Potassium button - natural amber/honey
-    let kBtn = new Button(x, btnY, btnWidth, btnHeight, '🍌 K', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (player.inventory.nutrients.potassium < 5) {
-            addNotification('❌ Not enough potassium!', 'error');
-        } else {
-            selectedPlant.feed('potassium', 30);
-            player.inventory.nutrients.potassium -= 5;
-        }
-    }, [230, 126, 34]); // Amber/carrot orange
-    kBtn.enabled = true;
-    if (!selectedPlant || player.inventory.nutrients.potassium < 5) {
-        kBtn.color = [180, 96, 24]; // Dimmed amber
-    }
-    buttons.push(kBtn);
-    x += btnWidth + btnSpacing;
-
-    // Pesticide button - earthy terracotta red
-    let pestBtn = new Button(x, btnY, btnWidth, btnHeight, '🔫', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (player.inventory.pesticide < 1) {
-            addNotification('❌ No pesticide!', 'error');
-        } else {
+            inv.water -= 10;
+        }),
+        feed('🌱 N', 'nitrogen', [46, 125, 50]),
+        feed('🌸 P', 'phosphorus', [142, 68, 173]),
+        feed('🍌 K', 'potassium', [230, 126, 34]),
+        care('pesticide', '🔫', inv.pesticide >= 1, '❌ No pesticide!', [211, 84, 0], () => {
             selectedPlant.treatPests();
-            player.inventory.pesticide -= 1;
-        }
-    }, [211, 84, 0]); // Terracotta red-orange
-    pestBtn.enabled = true;
-    if (!selectedPlant || player.inventory.pesticide < 1) {
-        pestBtn.color = [161, 64, 0]; // Dimmed terracotta
-    }
-    buttons.push(pestBtn);
-    x += btnWidth + btnSpacing;
+            inv.pesticide -= 1;
+        }),
+        { id: 'shop', label: '🏪', color: [241, 196, 15], ready: true, action: () => {
+            playButtonSFX();
+            gameState = 'shop';
+        } }
+    ];
+    const main = [
+        { id: 'harvest', label: '✂️ HARVEST', color: [124, 179, 66],
+          ready: selectedPlant && selectedPlant.stage === 'harvest', action: () => {
+            playButtonSFX();
+            if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
+            else if (selectedPlant.stage !== 'harvest') addNotification('❌ Plant not ready!', 'error');
+            else harvestPlant(selectedPlant);
+        } },
+        { id: 'plant', label: '🌱 PLANT', color: [81, 45, 168],
+          ready: inv.seeds.length > 0 && plants.length < maxPlants, action: () => {
+            playButtonSFX();
+            if (plants.length >= maxPlants) addNotification('❌ Maximum plants reached!', 'error');
+            else plantNewSeed();
+        } }
+    ];
 
-    // Shop button - golden/honey
-    buttons.push(new Button(x, btnY, btnWidth, btnHeight, '🏪', () => {
-        playButtonSFX();
-        gameState = 'shop';
-    }, [241, 196, 15])); // Golden yellow
-
-    // Bottom row - Harvest and Plant buttons with better mobile spacing and clearance from bottom
-    btnY = isMobile ? height - 70 : height - 58; // More clearance from bottom on mobile
-    x = btnSpacing;
-    let bottomBtnWidth = isMobile ? (width - btnSpacing * 3) / 2 : (width - btnSpacing * 3) / 2;
-    let bottomBtnHeight = isMobile ? 44 : btnHeight; // Consistent height on mobile
-
-    let harvestBtn = new Button(x, btnY, bottomBtnWidth, bottomBtnHeight, '✂️ HARVEST', () => {
-        playButtonSFX();
-        if (!selectedPlant) {
-            addNotification('❌ Select a plant first!', 'error');
-        } else if (selectedPlant.stage !== 'harvest') {
-            addNotification('❌ Plant not ready!', 'error');
-        } else {
-            harvestPlant(selectedPlant);
-        }
-    }, [124, 179, 66]); // Vibrant leaf green
-    harvestBtn.enabled = true;
-    if (!selectedPlant || selectedPlant.stage !== 'harvest') {
-        harvestBtn.color = [94, 139, 46]; // Dimmed leaf green
-    }
-    buttons.push(harvestBtn);
-    x += bottomBtnWidth + btnSpacing;
-
-    // Plant seed button - deep earthy indigo
-    let plantBtn = new Button(x, btnY, bottomBtnWidth, bottomBtnHeight, '🌱 PLANT', () => {
-        playButtonSFX();
-        if (plants.length >= maxPlants) {
-            addNotification('❌ Maximum plants reached!', 'error');
-        } else if (player.inventory.seeds.length === 0) {
-            addNotification('❌ No seeds available!', 'error');
-        } else {
-            plantNewSeed();
-        }
-    }, [81, 45, 168]); // Deep indigo
-    plantBtn.enabled = true;
-    if (player.inventory.seeds.length === 0 || plants.length >= maxPlants) {
-        plantBtn.color = [61, 35, 128]; // Dimmed indigo
-    }
-    buttons.push(plantBtn);
+    const rows = g.controlRows === 2 ? [tools, main] : [[...tools, ...main]];
+    const panelW = min(width, 1200 * m.k);
+    const gap = min(m.gap, 6 * m.k);
+    rows.forEach((row, r) => {
+        // On a shared row the two worded buttons take a wider share
+        const units = row.map(b => rows.length === 1 && main.includes(b) ? 1.6 : 1);
+        const unitW = (panelW - gap * (row.length + 1)) / units.reduce((a, b) => a + b, 0);
+        let x = (width - panelW) / 2 + gap;
+        const y = g.controlsY + m.pad + r * (m.btn + m.pad);
+        row.forEach((b, i) => {
+            const w = unitW * units[i];
+            buttons.push(new Button(x, y, w, m.btn, b.label, b.action,
+                b.ready ? b.color : b.color.map(c => c * 0.7), b.id));
+            x += w + gap;
+        });
+    });
 }
 
-function drawPlantDetails(plant) {
-    let isMobile = width < 768;
-    let panelW = min(330, width * 0.85);
-    let panelH = 220;
-    let panelX = width - panelW - 15; // Position on right side
-    let headerHeight = isMobile ? 110 : 65;
-    let panelY = headerHeight + 15; // Below top UI with margin
-
-    // Panel shadow
-    fill(0, 0, 0, 100);
-    noStroke();
-    rect(panelX + 4, panelY + 4, panelW, panelH, 10);
-
-    // Panel background
-    fill(20, 35, 25, 250);
-    stroke(255, 215, 0, 200);
-    strokeWeight(3);
-    rect(panelX, panelY, panelW, panelH, 10);
-
-    // Inner border glow
-    noFill();
-    stroke(255, 215, 0, 100);
-    strokeWeight(1);
-    rect(panelX + 5, panelY + 5, panelW - 10, panelH - 10, 8);
-
-    // Plant info with better fonts
+function drawPlantDetails(plant, r) {
+    const m = metrics();
+    push();
     textFont('Carter One');
-    fill(255, 230, 150);
+    textStyle(NORMAL);
+
+    if (!plant) {
+        if (plants.length > 0) {
+            const hintH = 30 * m.k;
+            noStroke();
+            fill(0, 0, 0, 130);
+            rect(r.x, r.y, r.w, hintH, 8);
+            fill(255, 230, 150);
+            textAlign(CENTER, CENTER);
+            fitText('👆 Select a plant to care for it', r.x + r.w / 2, r.y + hintH / 2, r.w - 16, 13 * m.k);
+        }
+        pop();
+        return;
+    }
+
+    drawCard(r, [20, 35, 25, 250], [255, 215, 0, 200], 3);
+
+    const green = [200, 255, 200];
+    const name = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.strain}`,
+        plant.gender === 'female' ? [255, 150, 200] : [150, 150, 255]];
+    const health = [`Health: ${floor(plant.health)}%`,
+        plant.health > 70 ? [100, 255, 100] : plant.health > 40 ? [255, 255, 100] : [255, 100, 100]];
+    const stage = [`Stage: ${plant.stage.toUpperCase()}`, green];
+    const age = [`Age: ${floor(plant.age / 30)} days`, green];
+    const tall = [`Height: ${floor(plant.height)}cm`, green];
+    const npk = [
+        [`N: ${floor(plant.nutrients.nitrogen)}%`, [120, 255, 120]],
+        [`P: ${floor(plant.nutrients.phosphorus)}%`, [220, 120, 255]],
+        [`K: ${floor(plant.nutrients.potassium)}%`, [255, 200, 120]]
+    ];
+    const status = [
+        [`💧 ${floor(plant.water)}%`, [100, 200, 255]],
+        [`💡 ${floor(plant.light)}%`, [255, 215, 100]],
+        [`🐛 ${floor(plant.pests)}%`, [255, 100, 100]]
+    ];
+    const ready = plant.stage === 'harvest' ? [[`🌿 READY! ${plant.yield}g`, [255, 230, 100]]] : [];
+
+    const compact = m.portrait || r.h < 130 * m.k;
+    const rows = compact
+        ? [[name, ...ready], [stage, age], [health, tall], [...npk, ...status]]
+        : [[name], [stage], [age], [health], [tall], npk, status, ...(ready.length ? [ready] : [])];
+
+    const inset = 10;
+    const lineH = (r.h - inset * 1.2) / rows.length;
+    textAlign(LEFT, CENTER);
     noStroke();
-    textAlign(LEFT, TOP);
-    textSize(16);
-    let genderColor = plant.gender === 'female' ? color(255, 150, 200) : color(150, 150, 255);
-    fill(genderColor);
-
-    // Truncate strain name if too long
-    let strainName = plant.strain;
-    if (strainName.length > 18) {
-        strainName = strainName.substring(0, 15) + '...';
-    }
-    text(`${plant.gender === 'female' ? '♀' : '♂'} ${strainName}`, panelX + 12, panelY + 12);
-
-    textFont('Carter One');
-    textSize(12);
-    fill(200, 255, 200);
-    let infoY = panelY + 38;
-    let lineHeight = 18;
-    
-    text(`Stage: ${plant.stage.toUpperCase()}`, panelX + 12, infoY);
-    text(`Age: ${floor(plant.age / 30)} days`, panelX + 12, infoY + lineHeight);
-    
-    // Health with color coding
-    let healthColor = plant.health > 70 ? color(100, 255, 100) :
-                     plant.health > 40 ? color(255, 255, 100) : color(255, 100, 100);
-    fill(healthColor);
-    text(`Health: ${floor(plant.health)}%`, panelX + 12, infoY + lineHeight * 2);
-    
-    fill(200, 255, 200);
-    text(`Height: ${floor(plant.height)}cm`, panelX + 12, infoY + lineHeight * 3);
-
-    // Nutrients section
-    infoY += lineHeight * 4.2;
-    textSize(11);
-    fill(180, 255, 180);
-    text('NUTRIENTS:', panelX + 12, infoY);
-    
-    infoY += lineHeight;
-    fill(120, 255, 120);
-    text(`N: ${floor(plant.nutrients.nitrogen)}%`, panelX + 12, infoY);
-    fill(220, 120, 255);
-    text(`P: ${floor(plant.nutrients.phosphorus)}%`, panelX + 110, infoY);
-    fill(255, 200, 120);
-    text(`K: ${floor(plant.nutrients.potassium)}%`, panelX + 208, infoY);
-
-    // Status indicators
-    infoY += lineHeight * 1.2;
-    textSize(11);
-    fill(100, 200, 255);
-    text(`💧 ${floor(plant.water)}%`, panelX + 12, infoY);
-    fill(255, 215, 100);
-    text(`💡 ${floor(plant.light)}%`, panelX + 110, infoY);
-    fill(255, 100, 100);
-    text(`🐛 ${floor(plant.pests)}%`, panelX + 208, infoY);
-
-    // Yield preview
-    if (plant.stage === 'harvest') {
-        infoY += lineHeight * 1.8;
-        fill(255, 230, 100);
-        textSize(14);
-        textFont('Carter One');
-        text(`🌿 READY! ${plant.yield}g`, panelX + 12, infoY);
-    }
+    rows.forEach((cells, i) => {
+        const cellW = (r.w - inset * 2) / cells.length;
+        cells.forEach(([label, tint], j) => {
+            fill(...tint);
+            fitText(label, r.x + inset + j * cellW, r.y + inset * 0.6 + lineH * (i + 0.5), cellW - 4,
+                min((i === 0 ? 16 : 13) * m.k, lineH * 0.8));
+        });
+    });
+    pop();
 }
 
 function harvestPlant(plant) {
@@ -3149,223 +2834,77 @@ function plantNewSeed() {
 }
 
 // === SEED SELECTION SCREEN ===
+function plantSeedOfStrain(strainName) {
+    playButtonSFX();
+    let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName);
+    if (seedIndex !== -1) {
+        let seed = player.inventory.seeds.splice(seedIndex, 1)[0];
+        plants.push(new Plant(seed.strain, growLocation, width / 2, height / 2));
+        addNotification(`🌱 Planted ${seed.strain} seed!`, 'success');
+        gameState = 'growing';
+    }
+}
+
 function drawSeedSelectScreen() {
     background(30, 35, 30);
-
-    let isMobile = width < 768;
-
-    // Title
-    fill(150, 255, 150);
-    textFont('Carter One');
-    textAlign(CENTER);
-    textSize(isMobile ? min(width * 0.07, 24) : 28);
-    text('🌰 SELECT SEED TO PLANT', width / 2, isMobile ? 25 : 30);
-
-    // Seed count
-    fill(200);
-    textSize(isMobile ? 12 : 14);
-    text(`Seeds Available: ${player.inventory.seeds.length}`, width / 2, isMobile ? 45 : 60);
-
+    push();
     buttons = [];
 
-    // Group seeds by strain
-    let seedsByStrain = {};
-    for (let seed of player.inventory.seeds) {
-        if (!seedsByStrain[seed.strain]) {
-            seedsByStrain[seed.strain] = [];
-        }
-        seedsByStrain[seed.strain].push(seed);
-    }
+    const m = metrics();
+    const counts = {};
+    for (let seed of player.inventory.seeds) counts[seed.strain] = (counts[seed.strain] || 0) + 1;
+    const strainNames = Object.keys(counts);
 
-    // Display seed cards with mobile responsive sizing
-    let strainNames = Object.keys(seedsByStrain);
-    let cardW = isMobile ? min(width * 0.7, 180) : min(160, (width - 60) / 4);
-    let cardH = isMobile ? min(160, height * 0.35) : 200;
-    let spacing = isMobile ? 15 : 10;
-    let startY = isMobile ? (height - cardH) / 2 + 10 : 90; // Better vertical centering on mobile
+    // The page label depends on the grid, which only depends on the header height
+    const measure = drawHeader('', ' ');
+    const area = { ...measure, h: measure.h - m.btn - m.gap };
+    const grid = gridLayout(area, strainNames.length, 150 * m.k, 128 * m.k, 220 * m.k, 230 * m.k);
+    const { page, items } = pageOf('seeds', strainNames.length, grid);
+    drawHeader('🌰 SELECT SEED TO PLANT', `Seeds Available: ${player.inventory.seeds.length}${pageLabel(page, grid)}`, [150, 255, 150]);
 
-    // Mobile: horizontal scrolling effect - show 1 card at a time with left/right navigation
-    if (isMobile && strainNames.length > 0) {
-        // Add scroll position tracking
-        if (typeof window.seedScrollIndex === 'undefined') {
-            window.seedScrollIndex = 0;
-        }
+    for (let { index, cell: r } of items) {
+        const strainName = strainNames[index];
+        const strain = strainDatabase[strainName];
+        const btnY = r.y + r.h - m.btn - 6;
+        drawCard(r, [40, 50, 40], strain.color);
 
-        let scrollIndex = window.seedScrollIndex || 0;
-        scrollIndex = constrain(scrollIndex, 0, strainNames.length - 1);
-
-        let strainName = strainNames[scrollIndex];
-        let seeds = seedsByStrain[strainName];
-        let strain = strainDatabase[strainName];
-
-        let x = (width - cardW) / 2;  // Center horizontally
-        let y = startY;  // Center vertically
-
-        // Card background
-        fill(40, 50, 40);
-        stroke(strain.color[0], strain.color[1], strain.color[2]);
-        strokeWeight(2);
-        rect(x, y, cardW, cardH, 8);
-
-        // Strain name
+        textFont('Carter One');
         fill(255);
-        textAlign(CENTER);
-        textSize(12);
-        text(strainName, x + cardW / 2, y + 18);
+        textAlign(CENTER, CENTER);
+        fitText(strainName, r.x + r.w / 2, r.y + 14 * m.k, r.w - 16, 14 * m.k);
 
-        // Color preview
-        fill(strain.color[0], strain.color[1], strain.color[2]);
-        noStroke();
-        ellipse(x + cardW / 2, y + 45, 30, 30);
+        const top = r.y + 26 * m.k;
+        const infoH = btnY - top - 4;
+        const swatch = min(infoH * 0.6, 40 * m.k);
+        fill(...strain.color);
+        ellipse(r.x + 10 + swatch / 2, top + infoH / 2, swatch, swatch);
 
-        // Seed count
-        fill(200);
-        textSize(10);
-        text(`Seeds: ${seeds.length}`, x + cardW / 2, y + 70);
+        const textX = r.x + swatch + 18;
+        textAlign(LEFT, CENTER);
+        fill(220);
+        [`Seeds: ${counts[strainName]}`, `Potency: ${strain.potency}%`, `Difficulty: ${strain.difficulty}`, `Growth: ${strain.growthRate}x`]
+            .forEach((line, i) => fitText(line, textX, top + infoH * (i + 0.5) / 4, r.x + r.w - textX - 6, min(13 * m.k, infoH / 4 * 0.85), 8));
 
-        // Stats
-        textAlign(LEFT);
-        textSize(8);
-        let infoY = y + 85;
-        text(`Potency: ${strain.potency}%`, x + 8, infoY);
-        text(`Difficulty: ${strain.difficulty}`, x + 8, infoY + 11);
-        text(`Growth: ${strain.growthRate}x`, x + 8, infoY + 22);
-
-        // Plant button
-        buttons.push(new Button(x + 10, y + cardH - 35, cardW - 20, 28, '🌱 PLANT', () => {
-            playButtonSFX();
-            let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName);
-            if (seedIndex !== -1) {
-                let seed = player.inventory.seeds.splice(seedIndex, 1)[0];
-                let spacing = width / (maxPlants + 1);
-                let plantX = spacing * (plants.length + 1);
-                let plantY = height / 2 + 50;
-                plants.push(new Plant(seed.strain, growLocation, plantX, plantY));
-                addNotification(`🌱 Planted ${seed.strain} seed!`, 'success');
-                gameState = 'growing';
-            }
-        }, [76, 175, 80]));
-
-        // Navigation arrows for mobile
-        if (scrollIndex > 0) {
-            buttons.push(new Button(10, y + cardH / 2 - 20, 40, 40, '◀', () => {
-                playButtonSFX();
-                window.seedScrollIndex = max(0, scrollIndex - 1);
-            }, [100, 100, 150]));
-        }
-
-        if (scrollIndex < strainNames.length - 1) {
-            buttons.push(new Button(width - 50, y + cardH / 2 - 20, 40, 40, '▶', () => {
-                playButtonSFX();
-                window.seedScrollIndex = min(strainNames.length - 1, scrollIndex + 1);
-            }, [100, 100, 150]));
-        }
-
-        // Page indicator
-        fill(200);
-        textAlign(CENTER);
-        textSize(11);
-        text(`${scrollIndex + 1} / ${strainNames.length}`, width / 2, y + cardH + 25);
-
-    } else if (!isMobile) {
-        // Desktop: grid layout
-        let cols = floor((width - 40) / (cardW + 10));
-        let x = (width - (min(cols, strainNames.length) * cardW + (min(cols, strainNames.length) - 1) * spacing)) / 2;
-        let y = startY;
-        let col = 0;
-
-        for (let strainName of strainNames) {
-            let seeds = seedsByStrain[strainName];
-            let strain = strainDatabase[strainName];
-
-            // Card background
-            fill(40, 50, 40);
-            stroke(strain.color[0], strain.color[1], strain.color[2]);
-            strokeWeight(2);
-            rect(x, y, cardW, cardH, 8);
-
-            // Strain name
-            fill(255);
-            textAlign(CENTER);
-            textSize(13);
-            text(strainName, x + cardW / 2, y + 20);
-
-            // Color preview
-            fill(strain.color[0], strain.color[1], strain.color[2]);
-            noStroke();
-            ellipse(x + cardW / 2, y + 55, 35, 35);
-
-            // Seed count
-            fill(200);
-            textSize(11);
-            text(`Seeds: ${seeds.length}`, x + cardW / 2, y + 90);
-
-            // Stats
-            textAlign(LEFT);
-            textSize(9);
-            let infoY = y + 110;
-            text(`Potency: ${strain.potency}%`, x + 10, infoY);
-            text(`Difficulty: ${strain.difficulty}`, x + 10, infoY + 14);
-            text(`Growth: ${strain.growthRate}x`, x + 10, infoY + 28);
-
-            // Plant button
-            buttons.push(new Button(x + 10, y + cardH - 40, cardW - 20, 32, '🌱 PLANT', () => {
-                playButtonSFX();
-                let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName);
-                if (seedIndex !== -1) {
-                    let seed = player.inventory.seeds.splice(seedIndex, 1)[0];
-                    let spacing = width / (maxPlants + 1);
-                    let plantX = spacing * (plants.length + 1);
-                    let plantY = height / 2 + 50;
-                    plants.push(new Plant(seed.strain, growLocation, plantX, plantY));
-                    addNotification(`🌱 Planted ${seed.strain} seed!`, 'success');
-                    gameState = 'growing';
-                }
-            }, [76, 175, 80]));
-
-            col++;
-            if (col >= cols) {
-                col = 0;
-                x = (width - (min(cols, strainNames.length) * cardW + (min(cols, strainNames.length) - 1) * spacing)) / 2;
-                y += cardH + spacing;
-            } else {
-                x += cardW + spacing;
-            }
-        }
+        buttons.push(new Button(r.x + 8, btnY, r.w - 16, m.btn, '🌱 PLANT',
+            () => plantSeedOfStrain(strainName), [76, 175, 80], 'plant-' + strainName));
     }
 
-    // Cancel button - better positioning on mobile to avoid cutoff
-    let cancelBtnW = isMobile ? min(180, width * 0.7) : 160;
-    let cancelBtnH = isMobile ? 42 : 45;
-    let cancelBtnY = isMobile ? height - 60 : height - 60;
-    buttons.push(new Button(width / 2 - cancelBtnW / 2, cancelBtnY, cancelBtnW, cancelBtnH, '⬅️ CANCEL', () => {
+    drawFooter('seeds', grid, page, [{ id: 'escape', label: '⬅️ CANCEL', color: [150, 100, 100], action: () => {
         playButtonSFX();
         gameState = 'growing';
-    }, [150, 100, 100]));
+    } }]);
+    pop();
 }
 
 // === SHOP ===
 function drawShop() {
     background(25, 35, 25);
-
-    let isMobile = width < 768;
-
-    // Title - responsive
-    fill(255, 215, 0);
-    textAlign(CENTER, TOP);
-    textSize(isMobile ? min(width * 0.08, 28) : 32);
-    textStyle(BOLD);
-    text('🏪 GROW SHOP', width / 2, isMobile ? 15 : 20);
-
-    // Money display - responsive
-    fill(150, 255, 150);
-    textSize(isMobile ? min(width * 0.048, 18) : 20);
-    text(`💰 Balance: $${player.money}`, width / 2, isMobile ? 45 : 60);
-
+    push();
     buttons = [];
 
-    // Shop items
-    let items = [
+    const m = metrics();
+    const selling = shopTab === 'sell';
+    const items = [
         { name: 'Water (50 units)', icon: '💧', cost: 20, action: () => buyItem('water', 50, 20) },
         { name: 'Nitrogen (20 units)', icon: '🌱', cost: 30, action: () => buyItem('nitrogen', 20, 30) },
         { name: 'Phosphorus (20 units)', icon: '🌸', cost: 30, action: () => buyItem('phosphorus', 20, 30) },
@@ -3373,114 +2912,70 @@ function drawShop() {
         { name: 'Pesticide (5 units)', icon: '🔫', cost: 40, action: () => buyItem('pesticide', 5, 40) },
         { name: 'Upgrade Lights', icon: '💡', cost: 200, action: () => upgradeLights() }
     ];
+    const count = selling ? player.harvestedWeed.length : items.length;
 
-    let cardW = isMobile ? min(width * 0.43, 160) : min(220, width * 0.4);
-    let cardH = isMobile ? 90 : 100;
-    let cardSpacing = isMobile ? 8 : 20;
-    let cols = isMobile ? 2 : floor(width / (cardW + 20));
-    // Improved horizontal centering calculation
-    let totalRowWidth = cols * cardW + (cols - 1) * cardSpacing;
-    let startX = (width - totalRowWidth) / 2;
-    // Better vertical centering for mobile shop items
-    let rows = Math.ceil(items.length / cols);
-    let totalContentHeight = rows * cardH + (rows - 1) * (isMobile ? 10 : 15);
-    let startY = isMobile ? max(80, (height - totalContentHeight) / 2) : 110;
+    const measure = drawHeader('', ' ');
+    const tabY = measure.y;
+    const area = { ...measure, y: tabY + m.btn + m.gap, h: measure.h - (m.btn + m.gap) * 2 };
+    const grid = selling
+        ? gridLayout(area, count, 270 * m.k, 56 * m.k, 460 * m.k, 64 * m.k)
+        : gridLayout(area, count, 150 * m.k, 92 * m.k, 260 * m.k, 140 * m.k);
+    const key = selling ? 'sell' : 'buy';
+    const { page, items: visible } = pageOf(key, count, grid);
+    drawHeader('🏪 GROW SHOP', `💰 Balance: $${player.money}${pageLabel(page, grid)}`, [255, 215, 0]);
 
-    for (let i = 0; i < items.length; i++) {
-        let item = items[i];
-        let col = i % cols;
-        let row = floor(i / cols);
-        let x = startX + col * (cardW + cardSpacing);
-        let y = startY + row * (cardH + (isMobile ? 10 : 15));
-
-        // Card
-        fill(30, 50, 30);
-        stroke(76, 175, 80);
-        strokeWeight(2);
-        rect(x, y, cardW, cardH, 8);
-
-        // Item info - responsive text
-        fill(255);
-        noStroke();
-        textAlign(LEFT, TOP);
-        textSize(isMobile ? min(cardW * 0.073, 12) : 16);
-        textStyle(BOLD);
-        text(`${item.icon} ${item.name}`, x + 8, y + 8);
-
-        textSize(isMobile ? min(cardW * 0.067, 12) : 14);
-        textStyle(NORMAL);
-        fill(255, 215, 0);
-        text(`💰 $${item.cost}`, x + 8, y + (isMobile ? 28 : 35));
-
-        // Buy button
-        let btnH = isMobile ? 26 : 28;
-        let btn = new Button(x + 8, y + cardH - (isMobile ? 30 : 35), cardW - 16, btnH, 'BUY', item.action, [76, 175, 80]);
-        btn.enabled = player.money >= item.cost;
-        buttons.push(btn);
-    }
-
-    // Sell weed section
-    let sellSectionHeight = 0;
-    if (player.harvestedWeed.length > 0) {
-        let sellY = startY + Math.ceil(items.length / cols) * (cardH + (isMobile ? 10 : 15)) + (isMobile ? 15 : 20);
-
-        fill(255, 215, 0);
-        textAlign(CENTER, TOP);
-        textSize(isMobile ? 18 : 24);
-        textStyle(BOLD);
-        noStroke();
-        text('💰 SELL HARVESTED WEED', width / 2, sellY);
-
-        let sellStartY = sellY + (isMobile ? 35 : 40);
-        let sellItemHeight = isMobile ? 48 : 50;
-        for (let i = 0; i < player.harvestedWeed.length; i++) {
-            let weed = player.harvestedWeed[i];
-            let y = sellStartY + i * sellItemHeight;
-
-            fill(30, 50, 30);
-            stroke(139, 195, 74);
-            strokeWeight(2);
-            rect(isMobile ? 10 : 20, y, width - (isMobile ? 20 : 40), isMobile ? 42 : 45, 8);
-
-            fill(200, 255, 200);
-            noStroke();
-            textAlign(LEFT, CENTER);
-            textSize(isMobile ? 11 : 14);
-            textStyle(NORMAL);
-            text(`🌿 ${weed.strain} - ${weed.amount}g (${weed.quality}% quality)`, isMobile ? 15 : 30, y + (isMobile ? 21 : 22));
-
-            let sellPrice = weed.amount * weed.price;
-            let sellBtnW = isMobile ? 100 : 130;
-            buttons.push(new Button(
-                width - (isMobile ? 110 : 150),
-                y + (isMobile ? 6 : 8),
-                sellBtnW,
-                isMobile ? 28 : 30,
-                `SELL $${sellPrice}`,
-                () => sellWeed(i),
-                [139, 195, 74]
-            ));
-        }
-        sellSectionHeight = sellStartY + player.harvestedWeed.length * sellItemHeight - sellY + 15;
-    }
-
-    // Back button - positioned to avoid overlap with dynamic content, better spacing on mobile
-    let minBackBtnY = startY + Math.ceil(items.length / cols) * (cardH + (isMobile ? 10 : 15)) + sellSectionHeight + (isMobile ? 20 : 25);
-    let backBtnY = isMobile ? min(height - 55, max(minBackBtnY, height - 65)) : height - 60;
-    let backBtnW = isMobile ? min(200, width * 0.8) : 200;
-    let backBtnH = isMobile ? 46 : 45;
-    buttons.push(new Button(
-        width / 2 - backBtnW / 2,
-        backBtnY,
-        backBtnW,
-        backBtnH,
-        '⬅️ BACK TO GROW',
-        () => {
+    const f = footerArea();
+    const tabW = (f.w - m.gap) / 2;
+    [['buy', '🛒 BUY SUPPLIES'], ['sell', `🌿 SELL HARVEST (${player.harvestedWeed.length})`]].forEach(([tab, label], i) => {
+        const btn = new Button(f.x + i * (tabW + m.gap), tabY, tabW, m.btn, label, () => {
             playButtonSFX();
-            gameState = 'growing';
-        },
-        [100, 100, 150]
-    ));
+            shopTab = tab;
+        }, shopTab === tab ? [76, 175, 80] : [60, 75, 65], 'tab-' + tab);
+        btn.selected = shopTab === tab;
+        buttons.push(btn);
+    });
+
+    textFont('Carter One');
+    textStyle(NORMAL);
+    noStroke();
+    if (count === 0) {
+        fill(200, 255, 200);
+        fitParagraph('Nothing to sell yet. Harvest a female plant first!', area, 18 * m.k);
+    }
+
+    for (let { index, cell: r } of visible) {
+        if (selling) {
+            const weed = player.harvestedWeed[index];
+            const btnW = min(130 * m.k, r.w * 0.38);
+            drawCard(r, [30, 50, 30], [139, 195, 74]);
+            fill(200, 255, 200);
+            textAlign(LEFT, CENTER);
+            const textW = r.w - btnW - 26;
+            fitText(`🌿 ${weed.strain}`, r.x + 10, r.y + r.h * 0.32, textW, 14 * m.k);
+            fitText(`${weed.amount}g (${weed.quality}% quality)`, r.x + 10, r.y + r.h * 0.7, textW, 13 * m.k);
+            buttons.push(new Button(r.x + r.w - btnW - 6, r.y + (r.h - m.btn) / 2, btnW, m.btn,
+                `SELL $${weed.amount * weed.price}`, () => sellWeed(index), [139, 195, 74], 'sell-' + index));
+        } else {
+            const item = items[index];
+            const btnY = r.y + r.h - m.btn - 6;
+            const textH = btnY - r.y - 4;
+            drawCard(r, [30, 50, 30], [76, 175, 80]);
+            textAlign(CENTER, CENTER);
+            fill(255);
+            fitText(`${item.icon} ${item.name}`, r.x + r.w / 2, r.y + 2 + textH * 0.3, r.w - 14, min(16 * m.k, textH * 0.42));
+            fill(255, 215, 0);
+            fitText(`💰 $${item.cost}`, r.x + r.w / 2, r.y + 2 + textH * 0.75, r.w - 14, min(15 * m.k, textH * 0.38));
+            const btn = new Button(r.x + 8, btnY, r.w - 16, m.btn, 'BUY', item.action, [76, 175, 80], 'buy-' + index);
+            btn.enabled = player.money >= item.cost;
+            buttons.push(btn);
+        }
+    }
+
+    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ BACK TO GROW', color: [100, 100, 150], action: () => {
+        playButtonSFX();
+        gameState = 'growing';
+    } }]);
+    pop();
 }
 
 function buyItem(type, amount, cost) {
@@ -3525,616 +3020,282 @@ function sellWeed(index) {
 }
 
 // === PAUSE MENU ===
+// Centred modal panel; returns its padded content area.
+function drawPanel(maxW, maxH) {
+    const m = metrics();
+    const w = min(maxW, width - m.pad * 2);
+    const h = min(maxH, height - m.pad * 2);
+    const r = { x: (width - w) / 2, y: (height - h) / 2, w, h };
+    drawCard(r, [25, 40, 30], [100, 255, 100], 3);
+    const inset = m.pad * 1.25;
+    return { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
+}
+
 function drawPauseMenu() {
     // Draw the game screen in background (frozen)
     drawGrowingScreen();
 
+    push();
     // Dark overlay
     fill(0, 0, 0, 180);
     noStroke();
     rect(0, 0, width, height);
 
-    let isMobile = width < 768;
-
-    // Pause menu panel - improved mobile sizing
-    let panelW = min(400, width * 0.92);
-    let panelH = isMobile ? min(height * 0.85, 500) : 500;
-    let panelX = (width - panelW) / 2;
-    let panelY = (height - panelH) / 2;
-
-    // Panel shadow
-    fill(0, 0, 0, 100);
-    noStroke();
-    rect(panelX + 5, panelY + 5, panelW, panelH, 15);
-
-    // Panel background
-    fill(25, 40, 30);
-    stroke(100, 255, 100);
-    strokeWeight(3);
-    rect(panelX, panelY, panelW, panelH, 15);
-
-    // Title - with better spacing and margin
-    textFont('Bangers');
-    fill(220, 255, 220);
-    textAlign(CENTER);
-    textSize(isMobile ? 28 : 36);
-    textStyle(NORMAL);
-    noStroke();
-    text('⏸ PAUSED', width / 2, panelY + (isMobile ? 40 : 50));
-
-    // Buttons - improved spacing and sizing for mobile
-    buttons = [];
-    let btnW = panelW - (isMobile ? 50 : 80);
-    let btnH = isMobile ? 42 : 48;
-    let btnX = panelX + (isMobile ? 25 : 40);
-    let btnY = panelY + (isMobile ? 75 : 110);
-    // Dynamic spacing based on screen height to prevent overflow
-    let btnSpacing = isMobile ? min(48, (panelH - 150) / 6.5) : 60;
-
-    // Resume button
-    buttons.push(new Button(btnX, btnY, btnW, btnH, '▶️ RESUME', () => {
-        playButtonSFX();
-        // Use savedGameplayState to return to actual gameplay
-        gameState = savedGameplayState || previousGameState || 'growing';
-        gamePaused = false;
-    }, [76, 175, 80]));
-
-    // Save button
-    buttons.push(new Button(btnX, btnY + btnSpacing, btnW, btnH, '💾 SAVE GAME', () => {
-        playButtonSFX();
-        saveGame();
-    }, [100, 150, 220]));
-
-    // Strain List button
-    buttons.push(new Button(btnX, btnY + btnSpacing * 2, btnW, btnH, '🧬 STRAIN LIST', () => {
-        playButtonSFX();
-        previousGameState = 'paused';
-        gameState = 'strainList';
-    }, [180, 120, 220]));
-
-    // Hybridization button
-    buttons.push(new Button(btnX, btnY + btnSpacing * 3, btnW, btnH, '🔬 HYBRIDIZE', () => {
-        playButtonSFX();
-        previousGameState = 'paused';
-        gameState = 'hybridization';
-        gamePaused = false; // Allow game to continue while in hybridization
-    }, [220, 100, 200]));
-
-    // Settings button
-    buttons.push(new Button(btnX, btnY + btnSpacing * 4, btnW, btnH, '⚙️ SETTINGS', () => {
-        playButtonSFX();
-        previousGameState = 'paused';
-        gameState = 'settings';
-    }, [150, 100, 200]));
-
-    // Main Menu button
-    buttons.push(new Button(btnX, btnY + btnSpacing * 5, btnW, btnH, '🏠 MAIN MENU', () => {
-        playButtonSFX();
-        if (confirm('Return to main menu? Make sure to save first!')) {
-            gameState = 'titleScreen';
+    const m = metrics();
+    const entries = [
+        ['escape', '▶️ RESUME', [76, 175, 80], () => {
+            playButtonSFX();
+            // Use savedGameplayState to return to actual gameplay
+            gameState = savedGameplayState || previousGameState || 'growing';
             gamePaused = false;
-            switchToMenuMusic();
-        }
-    }, [200, 100, 100]));
+        }],
+        ['save', '💾 SAVE GAME', [100, 150, 220], () => {
+            playButtonSFX();
+            saveGame();
+        }],
+        ['strains', '🧬 STRAIN LIST', [180, 120, 220], () => {
+            playButtonSFX();
+            previousGameState = 'paused';
+            gameState = 'strainList';
+        }],
+        ['hybridize', '🔬 HYBRIDIZE', [220, 100, 200], () => {
+            playButtonSFX();
+            previousGameState = 'paused';
+            gameState = 'hybridization';
+            gamePaused = false; // Allow game to continue while in hybridization
+        }],
+        ['settings', '⚙️ SETTINGS', [150, 100, 200], () => {
+            playButtonSFX();
+            previousGameState = 'paused';
+            gameState = 'settings';
+        }],
+        ['menu', '🏠 MAIN MENU', [200, 100, 100], () => {
+            playButtonSFX();
+            if (confirm('Return to main menu? Make sure to save first!')) {
+                gameState = 'titleScreen';
+                gamePaused = false;
+                switchToMenuMusic();
+            }
+        }]
+    ];
+
+    const cols = m.short ? 2 : 1;
+    const rows = entries.length / cols;
+    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 270 : 420) * m.k);
+    const area = drawHeader('⏸ PAUSED', null, [220, 255, 220], inner);
+    const w = (area.w - m.gap * (cols - 1)) / cols;
+    const h = (area.h - m.gap * (rows - 1)) / rows;
+    buttons = entries.map(([id, label, color, action], i) => new Button(
+        area.x + (i % cols) * (w + m.gap), area.y + floor(i / cols) * (h + m.gap), w, h, label, action, color, id));
+    pop();
 }
 
 // === SETTINGS MENU ===
 function drawSettingsMenu() {
-    // Dark background
     background(20, 30, 25);
-
-    let isMobile = width < 768;
-
-    // Settings panel - improved mobile sizing
-    let panelW = min(500, width * 0.95);
-    let panelH = isMobile ? min(height * 0.92, 550) : min(500, height * 0.9);
-    let panelX = (width - panelW) / 2;
-    let panelY = (height - panelH) / 2;
-
-    // Panel shadow
-    fill(0, 0, 0, 100);
-    noStroke();
-    rect(panelX + 5, panelY + 5, panelW, panelH, 15);
-
-    // Panel background
-    fill(25, 40, 30);
-    stroke(100, 255, 100);
-    strokeWeight(3);
-    rect(panelX, panelY, panelW, panelH, 15);
-
-    // Title - matching style with other menus (explicitly NO stroke/outline)
-    push(); // Isolate text styling
-    textFont('Bangers');
-    textAlign(CENTER);
-    textSize(36);
-    textStyle(NORMAL);
-    noStroke(); // Explicitly no outline to match other menu titles
-    strokeWeight(0); // Ensure no stroke weight
-    fill(220, 255, 220);
-    text('⚙️ SETTINGS', width / 2, panelY + 50);
-    pop(); // Restore previous state
-
-    // Settings content
-    textFont('Carter One');
-    textSize(isMobile ? 16 : 18);
-    textStyle(NORMAL); // Remove any style variations
-    noStroke(); // Ensure no stroke/outline
-    strokeWeight(0); // Explicitly set stroke weight to 0
-    fill(180, 255, 180);
-    textAlign(LEFT);
-
-    let contentX = panelX + (isMobile ? 20 : 30);
-    let contentY = panelY + (isMobile ? 85 : 100);
-    let lineHeight = isMobile ? min(70, (panelH - 200) / 4.5) : 80;
-
-    // Music Volume - ensure consistent styling
-    noStroke();
-    fill(180, 255, 180);
-    text('🎵 Music Volume', contentX, contentY);
-    text(`${floor(audioSettings.musicVolume * 100)}%`, panelX + panelW - 80, contentY);
-
-    // Music volume slider (simulated with buttons)
-    let sliderY = contentY + 25;
-    let sliderW = panelW - 100;
-    let sliderX = panelX + 50;
-
-    fill(50, 50, 50);
-    noStroke();
-    rect(sliderX, sliderY, sliderW, 15, 5);
-
-    fill(100, 255, 100);
-    rect(sliderX, sliderY, sliderW * audioSettings.musicVolume, 15, 5);
-
-    // SFX Volume
-    contentY += lineHeight;
-    noStroke();
-    fill(180, 255, 180);
-    text('🔊 SFX Volume', contentX, contentY);
-    text(`${floor(audioSettings.sfxVolume * 100)}%`, panelX + panelW - 80, contentY);
-
-    sliderY = contentY + 25;
-    fill(50, 50, 50);
-    noStroke();
-    rect(sliderX, sliderY, sliderW, 15, 5);
-
-    fill(100, 255, 100);
-    noStroke();
-    rect(sliderX, sliderY, sliderW * audioSettings.sfxVolume, 15, 5);
-
-    // Music Toggle
-    contentY += lineHeight;
-    noStroke();
-    fill(180, 255, 180);
-    text('Music:', contentX, contentY);
-
-    // SFX Toggle
-    contentY += lineHeight;
-    noStroke();
-    fill(180, 255, 180);
-    text('Sound FX:', contentX, contentY);
-
-    // Buttons
+    push();
     buttons = [];
-    let btnW = isMobile ? 85 : 100;
-    let btnH = isMobile ? 36 : 40;
 
-    // Music volume buttons
-    contentY = panelY + (isMobile ? 85 : 100) + 25;
-    buttons.push(new Button(sliderX, contentY - 5, 60, 30, '-', () => {
-        playButtonSFX();
-        audioSettings.musicVolume = max(0, audioSettings.musicVolume - 0.1);
-        updateMusicVolume();
-    }, [180, 100, 100]));
+    const m = metrics();
+    const inner = drawPanel(560 * m.k, 460 * m.k);
+    const area = drawHeader('⚙️ SETTINGS', null, [220, 255, 220], inner);
+    const rowsH = area.h - m.btn - m.gap;
+    const shareRow = rowsH / 4 < m.btn; // Very short windows: both toggles on one row
+    const rowH = rowsH / (shareRow ? 3 : 4);
+    const btnH = min(m.btn, rowH - 4);
+    const labelW = area.w * 0.4;
+    const ctrlX = area.x + labelW;
+    const ctrlW = area.w - labelW;
 
-    buttons.push(new Button(sliderX + sliderW - 60, contentY - 5, 60, 30, '+', () => {
-        playButtonSFX();
-        audioSettings.musicVolume = min(1, audioSettings.musicVolume + 0.1);
-        updateMusicVolume();
-    }, [100, 180, 100]));
+    textFont('Carter One');
+    textStyle(NORMAL);
+    noStroke();
 
-    // SFX volume buttons
-    contentY += lineHeight;
-    buttons.push(new Button(sliderX, contentY - 5, 60, 30, '-', () => {
-        playButtonSFX();
-        audioSettings.sfxVolume = max(0, audioSettings.sfxVolume - 0.1);
-    }, [180, 100, 100]));
+    const label = (row, str) => {
+        fill(180, 255, 180);
+        textAlign(LEFT, CENTER);
+        fitText(str, area.x, area.y + rowH * (row + 0.5), labelW - 8, 18 * m.k);
+    };
+    const volume = (row, name, key, changed) => {
+        const y = area.y + rowH * (row + 0.5);
+        const barX = ctrlX + m.btn + m.gap;
+        const barW = ctrlW - (m.btn + m.gap) * 2;
+        label(row, `${name} ${round(audioSettings[key] * 100)}%`);
+        fill(50);
+        rect(barX, y - 8, barW, 16, 5);
+        fill(100, 255, 100);
+        rect(barX, y - 8, barW * audioSettings[key], 16, 5);
+        const step = delta => () => {
+            playButtonSFX();
+            audioSettings[key] = constrain(round((audioSettings[key] + delta) * 10) / 10, 0, 1);
+            changed();
+        };
+        buttons.push(new Button(ctrlX, y - btnH / 2, m.btn, btnH, '-', step(-0.1), [180, 100, 100], key + '-down'));
+        buttons.push(new Button(ctrlX + ctrlW - m.btn, y - btnH / 2, m.btn, btnH, '+', step(0.1), [100, 180, 100], key + '-up'));
+    };
+    const toggle = (row, name, key, changed) => {
+        const on = audioSettings[key];
+        const y = area.y + rowH * ((shareRow ? 2 : row) + 0.5);
+        const w = shareRow ? (area.w - m.gap) / 2 : min(120 * m.k, ctrlW);
+        const x = shareRow && row === 2 ? area.x : area.x + area.w - w;
+        const state = on ? 'ON' : 'OFF';
+        if (!shareRow) label(row, name);
+        buttons.push(new Button(x, y - btnH / 2, w, btnH, shareRow ? `${name} ${state}` : state, () => {
+            playButtonSFX();
+            audioSettings[key] = !audioSettings[key];
+            changed();
+        }, on ? [76, 175, 80] : [180, 100, 100], key));
+    };
 
-    buttons.push(new Button(sliderX + sliderW - 60, contentY - 5, 60, 30, '+', () => {
-        playButtonSFX();
-        audioSettings.sfxVolume = min(1, audioSettings.sfxVolume + 0.1);
-    }, [100, 180, 100]));
+    volume(0, '🎵 Music', 'musicVolume', updateMusicVolume);
+    volume(1, '🔊 SFX', 'sfxVolume', () => {});
+    toggle(2, 'Music:', 'musicEnabled', () => {
+        if (audioSettings.musicEnabled) switchToMenuMusic();
+        else stopAllMusic();
+    });
+    toggle(3, 'Sound FX:', 'sfxEnabled', () => {});
 
-    // Music toggle button
-    contentY += lineHeight;
-    buttons.push(new Button(panelX + panelW - 160, contentY - 20, btnW, btnH, audioSettings.musicEnabled ? 'ON' : 'OFF', () => {
+    buttons.push(new Button(area.x, area.y + area.h - m.btn, area.w, m.btn, '⬅️ BACK', () => {
         playButtonSFX();
-        audioSettings.musicEnabled = !audioSettings.musicEnabled;
-        if (audioSettings.musicEnabled) {
-            if (gameState === 'growing') switchToGameplayMusic();
-            else switchToMenuMusic();
-        } else {
-            stopAllMusic();
-        }
-    }, audioSettings.musicEnabled ? [76, 175, 80] : [180, 100, 100]));
-
-    // SFX toggle button
-    contentY += lineHeight;
-    buttons.push(new Button(panelX + panelW - 160, contentY - 20, btnW, btnH, audioSettings.sfxEnabled ? 'ON' : 'OFF', () => {
-        playButtonSFX();
-        audioSettings.sfxEnabled = !audioSettings.sfxEnabled;
-    }, audioSettings.sfxEnabled ? [76, 175, 80] : [180, 100, 100]));
-
-    // Back button - improved mobile positioning
-    let backBtnH = isMobile ? 45 : 50;
-    let backBtnY = panelY + panelH - (isMobile ? 60 : 70);
-    buttons.push(new Button(panelX + (isMobile ? 25 : 40), backBtnY, panelW - (isMobile ? 50 : 80), backBtnH, '⬅️ BACK', () => {
-        playButtonSFX();
-        if (previousGameState === 'paused') {
-            gameState = 'paused';
-        } else if (previousGameState === 'titleScreen') {
-            gameState = 'titleScreen';
-        } else {
-            gameState = previousGameState || 'titleScreen';
-        }
-    }, [100, 100, 150]));
+        gameState = previousGameState || 'titleScreen';
+    }, [100, 100, 150], 'escape'));
+    pop();
 }
 
 // === STRAIN LIST MENU ===
 function drawStrainListMenu() {
     background(25, 30, 35);
-
-    let isMobile = width < 768;
-
-    // Title
-    fill(255, 215, 0);
-    textFont('Carter One');
-    textAlign(CENTER);
-    textSize(isMobile ? min(width * 0.07, 26) : 32);
-    text('🧬 STRAIN COLLECTION', width / 2, isMobile ? 25 : 30);
-
-    // Stats
-    let unlockedCount = player.unlockedStrains.length;
-    let totalCount = Object.keys(strainDatabase).length;
-    fill(150, 255, 150);
-    textSize(isMobile ? 13 : 16);
-    text(`Unlocked: ${unlockedCount} / ${totalCount}`, width / 2, isMobile ? 50 : 70);
-
+    push();
     buttons = [];
 
-    // Strain grid - mobile responsive
-    let startY = isMobile ? 70 : 110;
-    let cardW = isMobile ? min(100, (width - 25) / 3) : min(180, (width - 60) / 4);
-    let cardH = isMobile ? min(155, height * 0.24) : 240;
-    let cols = isMobile ? 3 : floor((width - 40) / (cardW + 10));
-    let spacing = isMobile ? 4 : 10;
+    const m = metrics();
+    const allStrains = Object.keys(strainDatabase);
+    const measure = drawHeader('', ' ');
+    const area = { ...measure, h: measure.h - m.btn - m.gap };
+    const grid = gridLayout(area, allStrains.length, 150 * m.k, 112 * m.k, 260 * m.k, 200 * m.k);
+    const { page, items } = pageOf('strains', allStrains.length, grid);
+    drawHeader('🧬 STRAIN COLLECTION',
+        `Unlocked: ${player.unlockedStrains.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
 
-    // Adjust strains per page based on screen size
-    let rowsPerPage = isMobile ? 3 : 3;
-    let strainsPerPage = cols * rowsPerPage;
-    let totalPages = ceil(totalCount / strainsPerPage);
-    let startIdx = strainListPage * strainsPerPage;
-    let endIdx = min(startIdx + strainsPerPage, totalCount);
+    textFont('Carter One');
+    textStyle(NORMAL);
+    for (let { index, cell: r } of items) {
+        const strainName = allStrains[index];
+        const strain = strainDatabase[strainName];
+        const unlocked = player.unlockedStrains.includes(strainName);
+        if (unlocked) drawCard(r, [40, 60, 40], [80, 255, 100]);
+        else drawCard(r, [30, 30, 35], [80, 80, 90]);
 
-    let allStrains = Object.keys(strainDatabase);
-    let x = (width - (cols * (cardW + spacing) - spacing)) / 2;
-    let y = startY;
-    let col = 0;
-
-    for (let i = startIdx; i < endIdx; i++) {
-        let strainName = allStrains[i];
-        let strain = strainDatabase[strainName];
-        let unlocked = player.unlockedStrains.includes(strainName);
-
-        // Card background
-        if (unlocked) {
-            fill(40, 60, 40);
-            stroke(80, 255, 100);
-        } else {
-            fill(30, 30, 35);
-            stroke(80, 80, 90);
-        }
-        strokeWeight(2);
-        rect(x, y, cardW, cardH, 8);
-
-        // Strain name - wrap for mobile
         fill(255);
-        textAlign(CENTER);
-        textSize(isMobile ? 8 : 12);
-        let displayName = unlocked ? strainName : '???';
-        if (isMobile && displayName.length > 11) {
-            let words = displayName.split(' ');
-            if (words.length > 1) {
-                text(words[0], x + cardW / 2, y + 12);
-                text(words.slice(1).join(' '), x + cardW / 2, y + 21);
-            } else {
-                text(displayName, x + cardW / 2, y + 16);
-            }
-        } else {
-            text(displayName, x + cardW / 2, y + 16);
-        }
+        textAlign(CENTER, CENTER);
+        fitText(unlocked ? strainName : '🔒 ???', r.x + r.w / 2, r.y + 15 * m.k, r.w - 12, 14 * m.k);
 
+        const top = r.y + 28 * m.k;
+        const bodyH = r.y + r.h - top - 6;
         if (unlocked) {
-            // Color swatch
-            fill(strain.color[0], strain.color[1], strain.color[2]);
-            noStroke();
-            let swatchSize = isMobile ? 24 : 40;
-            let swatchY = isMobile ? y + 40 : y + 60;
-            ellipse(x + cardW / 2, swatchY, swatchSize, swatchSize);
-
-            // Stats
-            fill(200);
-            textAlign(LEFT);
-            textSize(isMobile ? 6.5 : 10);
-            let infoY = isMobile ? y + 58 : y + 95;
-            let infoGap = isMobile ? 10 : 16;
-            let infoX = x + (isMobile ? 4 : 10);
-            text(`Potency: ${strain.potency}%`, infoX, infoY);
-            text(`Rarity: ${strain.rarity}`, infoX, infoY + infoGap);
-            text(`Diff: ${strain.difficulty}`, infoX, infoY + infoGap * 2);
-            text(`$${strain.price}/g`, infoX, infoY + infoGap * 3);
-
-            // Leaf shape indicator
-            let leafIcon = strain.leafShape === 'wide' ? '🍃' :
-                          strain.leafShape === 'narrow' ? '🌿' : '🌱';
+            const swatch = min(bodyH * 0.45, 44 * m.k);
+            const leafIcon = strain.leafShape === 'wide' ? '🍃' : strain.leafShape === 'narrow' ? '🌿' : '🌱';
+            fill(...strain.color);
+            ellipse(r.x + 10 + swatch / 2, top + bodyH * 0.3, swatch, swatch);
             fill(255);
-            textAlign(CENTER);
-            textSize(isMobile ? 14 : 20);
-            text(leafIcon, x + cardW / 2, infoY + infoGap * 4 + 4);
-        } else {
-            // Locked icon
-            fill(100);
-            textAlign(CENTER);
-            textSize(isMobile ? 24 : 40);
-            text('🔒', x + cardW / 2, isMobile ? y + 45 : y + 70);
+            textSize(swatch * 0.5);
+            text(leafIcon, r.x + 10 + swatch / 2, top + bodyH * 0.78);
 
-            // Hint - more compact for mobile
-            fill(180, 180, 200);
-            textSize(isMobile ? 6.5 : 9);
-            textAlign(CENTER);
-            let hintText = strain.hint || 'Unlock by breeding';
-            // Wrap text
-            let words = hintText.split(' ');
-            let line = '';
-            let lineY = isMobile ? y + 70 : y + 120;
-            let lineGap = isMobile ? 8 : 12;
-            for (let word of words) {
-                let testLine = line + word + ' ';
-                if (textWidth(testLine) > cardW - (isMobile ? 6 : 20) && line.length > 0) {
-                    text(line, x + cardW / 2, lineY);
-                    line = word + ' ';
-                    lineY += lineGap;
-                } else {
-                    line = testLine;
-                }
-            }
-            text(line, x + cardW / 2, lineY);
-        }
-
-        col++;
-        if (col >= cols) {
-            col = 0;
-            x = (width - (cols * (cardW + spacing) - spacing)) / 2;
-            y += cardH + spacing;
+            const textX = r.x + swatch + 18;
+            textAlign(LEFT, CENTER);
+            fill(210);
+            [`Potency: ${strain.potency}%`, `Rarity: ${strain.rarity}`, `Diff: ${strain.difficulty}`, `$${strain.price}/g`]
+                .forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / 4, r.x + r.w - textX - 6, min(13 * m.k, bodyH / 4 * 0.85)));
         } else {
-            x += cardW + spacing;
+            fill(190, 190, 210);
+            fitParagraph(strain.hint || 'Unlock by breeding', { x: r.x + 7, y: top, w: r.w - 14, h: bodyH }, 12 * m.k);
         }
     }
 
-    // Pagination
-    if (totalPages > 1) {
-        textAlign(CENTER);
-        fill(255);
-        textSize(isMobile ? 12 : 14);
-        let pageY = isMobile ? height - 115 : height - 100;
-        text(`Page ${strainListPage + 1} / ${totalPages}`, width / 2, pageY);
-
-        let btnW = isMobile ? 70 : 80;
-        let btnH = isMobile ? 36 : 35;
-        let btnY = isMobile ? height - 140 : height - 120;
-
-        if (strainListPage > 0) {
-            buttons.push(new Button(width / 2 - 140, btnY, btnW, btnH, '⬅️ PREV', () => {
-                playButtonSFX();
-                strainListPage--;
-            }, [100, 100, 150]));
-        }
-
-        if (strainListPage < totalPages - 1) {
-            buttons.push(new Button(width / 2 + 70, btnY, btnW, btnH, 'NEXT ➡️', () => {
-                playButtonSFX();
-                strainListPage++;
-            }, [100, 100, 150]));
-        }
-    }
-
-    // Back button - better spacing on mobile
-    let backBtnW = isMobile ? min(180, width * 0.7) : 160;
-    let backBtnH = isMobile ? 42 : 45;
-    let backBtnY = isMobile ? height - 70 : height - 60;
-    buttons.push(new Button(width / 2 - backBtnW / 2, backBtnY, backBtnW, backBtnH, '⬅️ BACK', () => {
+    drawFooter('strains', grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
         playButtonSFX();
         gameState = 'paused';
-    }, [100, 100, 150]));
+    } }]);
+    pop();
 }
 
 // === HYBRIDIZATION SCREEN ===
 function drawHybridizationScreen() {
     background(30, 25, 40);
-
-    let isMobile = width < 768;
-
-    // Title - responsive
-    fill(255, 180, 255);
-    textFont('Carter One');
-    textAlign(CENTER);
-    textSize(isMobile ? min(width * 0.068, 24) : 32);
-    text('🧬 HYBRIDIZATION LAB', width / 2, isMobile ? 22 : 30);
-
-    // Instructions - responsive and wrapped for mobile
-    fill(200, 200, 255);
-    textSize(isMobile ? 11 : 14);
-    if (isMobile) {
-        text('Select two plants to cross-breed', width / 2, 42);
-        text('and create new strains!', width / 2, 56);
-    } else {
-        text('Select two plants to cross-breed and create new strains!', width / 2, 65);
-    }
-
+    push();
     buttons = [];
 
+    const m = metrics();
     // Filter only harvest-stage plants for breeding
-    let breedablePlants = plants.filter(p => p.stage === 'harvest');
-
-    if (breedablePlants.length < 2) {
-        fill(255, 150, 150);
-        textSize(isMobile ? 14 : 18);
-        if (isMobile) {
-            text('You need at least 2 plants', width / 2, height / 2 - 10);
-            text('at harvest stage to hybridize!', width / 2, height / 2 + 10);
-        } else {
-            text('You need at least 2 plants at harvest stage to hybridize!', width / 2, height / 2);
-        }
-
-        buttons.push(new Button(width / 2 - 80, height - 80, 160, 45, '⬅️ BACK', () => {
-            playButtonSFX();
-            gameState = 'growing';
-        }, [100, 100, 150]));
-        return;
-    }
-
-    // Display plant selection - mobile responsive
-    let cardW = isMobile ? min(width * 0.44, 150) : min(220, (width - 60) / 3);
-    let cardH = isMobile ? min(185, height * 0.28) : 280;
-    let spacing = isMobile ? 6 : 20;
-    let cardsPerRow = isMobile ? 2 : 3;
-    let startX = (width - (min(cardsPerRow, breedablePlants.length) * cardW + (min(cardsPerRow, breedablePlants.length) - 1) * spacing)) / 2;
-    let y = isMobile ? 70 : 110;
-
-    for (let i = 0; i < min(breedablePlants.length, 6); i++) {
-        let plant = breedablePlants[i];
-        let col = i % cardsPerRow;
-        let row = floor(i / cardsPerRow);
-        let x = startX + col * (cardW + spacing);
-        let currentY = y + row * (cardH + (isMobile ? 10 : 20));
-
-        // Card background
-        let isParent1 = selectedParentPlant1 === plant;
-        let isParent2 = selectedParentPlant2 === plant;
-        let isSelected = isParent1 || isParent2;
-
-        if (isSelected) {
-            fill(60, 100, 60);
-            stroke(100, 255, 100);
-        } else {
-            fill(40, 40, 50);
-            stroke(100, 100, 120);
-        }
-        strokeWeight(isSelected ? 4 : 2);
-        rect(x, currentY, cardW, cardH, 10);
-
-        // Plant preview
-        fill(plant.baseColor[0], plant.baseColor[1], plant.baseColor[2]);
-        noStroke();
-        let previewSize = isMobile ? 32 : 50;
-        let previewY = isMobile ? currentY + 35 : currentY + 60;
-        ellipse(x + cardW / 2, previewY, previewSize, previewSize);
-
-        // Info - responsive text
-        fill(255);
-        noStroke();
-        textAlign(CENTER);
-        textSize(isMobile ? 10 : 14);
-        let nameY = isMobile ? currentY + 60 : currentY + 105;
-        // Wrap long strain names on mobile
-        if (isMobile && plant.strain.length > 12) {
-            let words = plant.strain.split(' ');
-            if (words.length > 1) {
-                text(words[0], x + cardW / 2, nameY);
-                text(words.slice(1).join(' '), x + cardW / 2, nameY + 11);
-                nameY += 11;
-            } else {
-                text(plant.strain, x + cardW / 2, nameY);
-            }
-        } else {
-            text(plant.strain, x + cardW / 2, nameY);
-        }
-
-        fill(200);
-        textSize(isMobile ? 8 : 11);
-        let infoGap = isMobile ? 12 : 20;
-        text(`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, x + cardW / 2, nameY + (isMobile ? 14 : 20));
-        text(`Health: ${floor(plant.health)}%`, x + cardW / 2, nameY + (isMobile ? 26 : 40));
-        text(`Potency: ${floor(plant.potency)}%`, x + cardW / 2, nameY + (isMobile ? 38 : 60));
-
-        // Selection indicator
-        if (isParent1) {
-            fill(100, 255, 100);
-            noStroke();
-            textSize(isMobile ? 9 : 12);
-            text('PARENT 1 ✓', x + cardW / 2, nameY + (isMobile ? 52 : 85));
-        } else if (isParent2) {
-            fill(255, 200, 100);
-            noStroke();
-            textSize(isMobile ? 9 : 12);
-            text('PARENT 2 ✓', x + cardW / 2, nameY + (isMobile ? 52 : 85));
-        }
-
-        // Select button
-        let btnH = isMobile ? 28 : 35;
-        let btnW = isMobile ? cardW - 12 : cardW - 40;
-        let btnY = currentY + cardH - (isMobile ? 33 : 50);
-        buttons.push(new Button(x + (cardW - btnW) / 2, btnY, btnW, btnH,
-            isSelected ? 'DESELECT' : 'SELECT', () => {
-            playButtonSFX();
-            if (isParent1) {
-                selectedParentPlant1 = null;
-            } else if (isParent2) {
-                selectedParentPlant2 = null;
-            } else if (!selectedParentPlant1) {
-                selectedParentPlant1 = plant;
-            } else if (!selectedParentPlant2) {
-                selectedParentPlant2 = plant;
-            } else {
-                addNotification('❌ Two parents already selected!', 'error');
-            }
-        }, isSelected ? [180, 100, 100] : [100, 150, 100]));
-    }
-
-    // Hybridize button
-    if (selectedParentPlant1 && selectedParentPlant2) {
-        let hybridY = isMobile ? height - 105 : height - 140;
-
-        // Show cross prediction - responsive text
-        fill(255, 255, 100);
-        noStroke();
-        textAlign(CENTER);
-        textSize(isMobile ? 11 : 16);
-        let crossText = `${selectedParentPlant1.strain} × ${selectedParentPlant2.strain}`;
-        if (isMobile && crossText.length > 28) {
-            text(`${selectedParentPlant1.strain} ×`, width / 2, hybridY - 26);
-            text(selectedParentPlant2.strain, width / 2, hybridY - 14);
-        } else {
-            text(crossText, width / 2, hybridY - 20);
-        }
-
-        let hybridBtnW = isMobile ? 170 : 200;
-        let hybridBtnH = isMobile ? 40 : 50;
-        buttons.push(new Button(width / 2 - hybridBtnW / 2, hybridY, hybridBtnW, hybridBtnH, '🧬 CROSS BREED', () => {
-            playButtonSFX();
-            performHybridization(selectedParentPlant1, selectedParentPlant2);
-        }, [200, 100, 200]));
-    }
-
-    // Back button - better spacing on mobile
-    let backBtnY = isMobile ? height - 65 : height - 70;
-    let backBtnW = isMobile ? min(170, width * 0.7) : 160;
-    let backBtnH = isMobile ? 42 : 45;
-    buttons.push(new Button(width / 2 - backBtnW / 2, backBtnY, backBtnW, backBtnH, '⬅️ BACK', () => {
+    const breedable = plants.filter(p => p.stage === 'harvest');
+    const parents = [selectedParentPlant1, selectedParentPlant2];
+    const measure = drawHeader('', ' ');
+    const area = { ...measure, h: measure.h - m.btn - m.gap };
+    const back = { id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
         playButtonSFX();
         selectedParentPlant1 = null;
         selectedParentPlant2 = null;
         gameState = 'growing';
-    }, [100, 100, 150]));
+    } };
+
+    if (breedable.length < 2) {
+        drawHeader('🧬 HYBRIDIZATION LAB', 'Cross-breed two plants to create new strains!', [255, 180, 255]);
+        textFont('Carter One');
+        fill(255, 150, 150);
+        fitParagraph('You need at least 2 plants at harvest stage to hybridize!', area, 18 * m.k);
+        drawFooter('hybrid', null, 0, [back]);
+        pop();
+        return;
+    }
+
+    const grid = gridLayout(area, breedable.length, 150 * m.k, 140 * m.k, 240 * m.k, 280 * m.k);
+    const { page, items } = pageOf('hybrid', breedable.length, grid);
+    const bothPicked = parents[0] && parents[1];
+    drawHeader('🧬 HYBRIDIZATION LAB', (bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
+        'Select two plants to cross-breed') + pageLabel(page, grid), [255, 180, 255]);
+
+    textFont('Carter One');
+    for (let { index, cell: r } of items) {
+        const plant = breedable[index];
+        const slot = parents.indexOf(plant);
+        const picked = slot !== -1;
+        drawCard(r, picked ? [60, 100, 60] : [40, 40, 50], picked ? [100, 255, 100] : [100, 100, 120], picked ? 4 : 2);
+
+        const btnY = r.y + r.h - m.btn - 6;
+        fill(255);
+        textAlign(CENTER, CENTER);
+        fitText(plant.strain, r.x + r.w / 2, r.y + 14 * m.k, r.w - 12, 14 * m.k);
+
+        const top = r.y + 26 * m.k;
+        const bodyH = btnY - top - 4;
+        const swatch = min(bodyH * 0.6, 50 * m.k);
+        fill(...plant.baseColor);
+        ellipse(r.x + 10 + swatch / 2, top + bodyH / 2, swatch, swatch);
+        const textX = r.x + swatch + 18;
+        textAlign(LEFT, CENTER);
+        fill(210);
+        const lines = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, `Health: ${floor(plant.health)}%`, `Potency: ${floor(plant.potency)}%`];
+        if (picked) lines.push(`PARENT ${slot + 1} ✓`);
+        lines.forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / lines.length,
+            r.x + r.w - textX - 6, min(13 * m.k, bodyH / lines.length * 0.85)));
+
+        buttons.push(new Button(r.x + 8, btnY, r.w - 16, m.btn, picked ? 'DESELECT' : 'SELECT', () => {
+            playButtonSFX();
+            if (slot === 0) selectedParentPlant1 = null;
+            else if (slot === 1) selectedParentPlant2 = null;
+            else if (!selectedParentPlant1) selectedParentPlant1 = plant;
+            else if (!selectedParentPlant2) selectedParentPlant2 = plant;
+            else addNotification('❌ Two parents already selected!', 'error');
+        }, picked ? [180, 100, 100] : [100, 150, 100], 'parent-' + index));
+    }
+
+    drawFooter('hybrid', grid, page, bothPicked ? [back, {
+        id: 'cross', label: '🧬 CROSS BREED', color: [200, 100, 200], action: () => {
+            playButtonSFX();
+            performHybridization(selectedParentPlant1, selectedParentPlant2);
+        }
+    }] : [back]);
+    pop();
 }
 
 // Perform hybridization
@@ -4218,14 +3379,53 @@ function performHybridization(parent1, parent2) {
     }
 }
 
-// === MOUSE/TOUCH HANDLING ===
-function mousePressed() {
+// === POINTER AND KEYBOARD INPUT ===
+let pointer = { x: -1, y: -1 }; // Canvas coordinates, for hover
+let focusId = null; // Keyboard-focused target; buttons are rebuilt each frame, ids are stable
+let focusState = null; // Screen that focusId belongs to
+
+// p5's mousePressed/touchStarted are deliberately not defined: with both, one tap could
+// arrive twice. A single pointerdown covers mouse, touch and pen exactly once.
+function setupInput(canvas) {
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'application');
+    canvas.setAttribute('aria-label', 'CANNA-CULTIVATOR game. Tab or arrow keys move, Enter activates, Escape goes back.');
+
+    const track = e => {
+        const box = canvas.getBoundingClientRect();
+        pointer.x = (e.clientX - box.left) * width / box.width;
+        pointer.y = (e.clientY - box.top) * height / box.height;
+    };
+    canvas.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        track(e);
+        focusId = null;
+        handlePress(pointer.x, pointer.y);
+    });
+    canvas.addEventListener('pointermove', track);
+    const clear = e => {
+        if (e.type === 'pointerleave' || e.pointerType !== 'mouse') pointer = { x: -1, y: -1 };
+    };
+    for (let type of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(type, clear);
+    window.addEventListener('keydown', handleKey);
+}
+
+// Run a control's action. If it changed screen, drop the old hit targets so that input
+// arriving before the next frame cannot land on controls that are gone.
+function activate(target) {
+    const before = gameState;
+    target.action();
+    if (gameState !== before) {
+        buttons = [];
+        notificationBounds = [];
+    }
+}
+
+function handlePress(x, y) {
     // Check if tap/click is on a notification (tap to clear)
-    for (let notifBound of notificationBounds) {
-        if (mouseX >= notifBound.x && mouseX <= notifBound.x + notifBound.width &&
-            mouseY >= notifBound.y && mouseY <= notifBound.y + notifBound.height) {
-            // Remove the tapped notification
-            notifications.splice(notifBound.index, 1);
+    for (let b of notificationBounds) {
+        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+            notifications = notifications.filter(n => n !== b.notif);
             playButtonSFX();
             return; // Stop processing other clicks
         }
@@ -4233,28 +3433,86 @@ function mousePressed() {
 
     // Handle button clicks
     for (let btn of buttons) {
-        if (btn.isClicked(mouseX, mouseY)) {
-            btn.action();
+        if (btn.isClicked(x, y)) {
+            activate(btn);
             return;
         }
     }
 
     // Handle plant selection in growing screen
     if (gameState === 'growing') {
-        selectedPlant = null;
-        for (let plant of plants) {
-            plant.selected = false;
-            if (plant.isClicked(mouseX, mouseY)) {
-                plant.selected = true;
-                selectedPlant = plant;
-            }
-        }
+        const d = growingLayout().details;
+        if (selectedPlant && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h) return;
+        selectPlant(plants.find(p => p.isClicked(x, y)) || null);
     }
 }
 
-function touchStarted() {
-    mousePressed();
-    return false; // Prevent default
+function selectPlant(plant) {
+    for (let p of plants) p.selected = p === plant;
+    selectedPlant = plant;
+}
+
+// Everything the keyboard can reach on the current screen
+function focusTargets() {
+    const targets = buttons.filter(b => b.enabled);
+    if (gameState === 'growing') {
+        plants.forEach((plant, i) => targets.unshift({
+            id: 'plant-slot-' + i, ...plant.bounds(), action: () => selectPlant(plant)
+        }));
+    }
+    return targets;
+}
+
+function handleKey(e) {
+    if (gameState === 'openingCredits' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const press = id => {
+        const btn = buttons.find(b => b.id === id && b.enabled);
+        if (btn && !e.repeat) activate(btn);
+        if (btn) e.preventDefault();
+    };
+    if (e.key === 'Escape') return press('escape');
+    if (e.key === 'PageUp') return press('prev');
+    if (e.key === 'PageDown') return press('next');
+
+    if (focusState !== gameState) focusId = null;
+    focusState = gameState;
+    const targets = focusTargets();
+    const at = targets.findIndex(t => t.id === focusId);
+
+    if (e.key === 'Enter' || e.key === ' ') {
+        if (at !== -1 && !e.repeat) activate(targets[at]);
+        e.preventDefault();
+        return;
+    }
+    const back = e.key === 'ArrowLeft' || e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey);
+    const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey);
+    if ((!back && !forward) || !targets.length) return;
+
+    let next = at === -1 ? (back ? targets.length - 1 : 0) : at + (back ? -1 : 1);
+    if (next < 0 || next >= targets.length) {
+        if (e.key === 'Tab') { // Let Tab leave the canvas at either end
+            focusId = null;
+            return;
+        }
+        next = (next + targets.length) % targets.length;
+    }
+    focusId = targets[next].id;
+    e.preventDefault();
+}
+
+function drawFocusRing() {
+    if (focusId === null || focusState !== gameState) return;
+    const t = focusTargets().find(t => t.id === focusId);
+    if (!t) return;
+    push();
+    noFill();
+    stroke(255, 255, 255);
+    strokeWeight(3);
+    rect(t.x + 2, t.y + 2, t.w - 4, t.h - 4, 7);
+    stroke(0);
+    strokeWeight(1);
+    rect(t.x + 5, t.y + 5, t.w - 10, t.h - 10, 5);
+    pop();
 }
 
 // === INTRO VIDEO HANDLING (HTML-based like CLOSE ENCOUNTER) ===
@@ -4281,6 +3539,7 @@ function setupIntroVideoHandling() {
         gameState = 'titleScreen';
         videoPlaying = false;
         fadeAlpha = 255; // Reset fade for smooth transition
+        document.querySelector('#game-container canvas').focus();
 
         // Immediately disable pointer events to prevent blocking
         videoIntro.style.pointerEvents = 'none';
@@ -4305,14 +3564,15 @@ function setupIntroVideoHandling() {
             tapToStart.style.zIndex = '-1'; // Move behind canvas
 
             console.log('✓ Overlays hidden, title screen ready');
-
-            // Start menu music after video ends
-            startBackgroundMusic();
         }, 1000); // Match the fade-out transition duration
     }
 
     // Handle tap to start
+    let started = false;
     function handleTapToStart() {
+        if (started) return;
+        started = true;
+        if (typeof userStartAudio === 'function') userStartAudio();
         console.log('👆 Tap to start triggered');
 
         // Immediately hide tap to start screen completely
@@ -4358,11 +3618,14 @@ function setupIntroVideoHandling() {
     }
 
     // Add tap/click listeners to tap-to-start screen
+    // (click also covers touch, once, and counts as a gesture for audio playback)
     tapToStart.addEventListener('click', handleTapToStart);
-    tapToStart.addEventListener('touchstart', (e) => {
+    window.addEventListener('keydown', e => {
+        if (gameState !== 'openingCredits' || e.repeat || !['Enter', ' ', 'Escape'].includes(e.key)) return;
         e.preventDefault();
-        handleTapToStart();
-    }, { passive: false });
+        if (started) skipVideo();
+        else handleTapToStart();
+    });
 
     // Handle video ended event
     introVideoElement.addEventListener('ended', showMenuScreen);
@@ -4374,30 +3637,17 @@ function setupIntroVideoHandling() {
     });
 
     // Optional: Add skip button (click/touch video to skip)
-    videoIntro.addEventListener('click', () => {
+    function skipVideo() {
         if (videoPlaying && !videoSkipped) {
             videoSkipped = true;
             introVideoElement.pause();
             showMenuScreen();
         }
-    });
+    }
+    videoIntro.addEventListener('click', skipVideo);
 }
 
 // === WINDOW RESIZE ===
 function windowResized() {
-    // Responsive canvas sizing that works on desktop and mobile
-    let canvasWidth, canvasHeight;
-
-    // Determine canvas dimensions based on device and orientation
-    if (windowWidth < 768) {
-        // Mobile devices - use FULL viewport for better experience
-        canvasWidth = windowWidth;
-        canvasHeight = windowHeight;
-    } else {
-        // Desktop/tablet - keep original behavior
-        canvasWidth = min(800, windowWidth);
-        canvasHeight = min(600, windowHeight);
-    }
-
-    resizeCanvas(canvasWidth, canvasHeight);
+    syncViewport();
 }

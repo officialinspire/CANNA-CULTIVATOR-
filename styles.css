@@ -7,59 +7,40 @@
     -webkit-tap-highlight-color: transparent;
 }
 
+html,
 body {
-    font-family: 'Carter One', 'Permanent Marker', cursive, sans-serif;
-    background: #000000;
-    overflow: hidden;
-    touch-action: none;
-    position: fixed;
     width: 100%;
     height: 100%;
-    /* iOS safe area support for devices with notches */
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: #000000;
 }
 
+body {
+    font-family: 'Carter One', 'Permanent Marker', cursive, sans-serif;
+    position: fixed;
+    inset: 0;
+    touch-action: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+/* The one box the game is laid out in: the visible viewport (dvh follows browser
+   chrome) minus safe-area insets. index.js sizes the canvas to match it. */
 #game-container {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    width: 100%;
-    height: 100vh;
-    /* Use dvh (dynamic viewport height) for better mobile support, fallback to vh */
-    height: 100dvh;
-    position: relative;
-    background: #000000;
-    pointer-events: auto;
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0px);
+    height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow: hidden;
 }
 
 canvas {
     display: block;
-    box-shadow: 0 0 40px rgba(0, 255, 128, 0.5);
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    position: relative;
-    z-index: 1;
-    pointer-events: auto;
-    touch-action: manipulation;
-}
-
-/* Custom scrollbar */
-::-webkit-scrollbar {
-    width: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: rgba(0, 0, 0, 0.5);
-}
-
-::-webkit-scrollbar-thumb {
-    background: #4ade80;
-    border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: #22c55e;
+    outline: none; /* Focus is drawn on the active control inside the canvas */
+    touch-action: none;
 }
 
 /* Prevent text selection on mobile */
@@ -84,53 +65,21 @@ body, button, div {
     animation: pulse 2s ease-in-out infinite;
 }
 
-/* Responsive text sizing */
-@media (max-width: 600px) {
-    body {
-        font-size: 14px;
-    }
-}
-
-@media (max-width: 768px) {
-    /* Mobile-specific improvements */
-    body {
-        font-size: 14px;
-        /* Prevent zoom on input focus */
-        -webkit-text-size-adjust: 100%;
-        text-size-adjust: 100%;
-    }
-
-    canvas {
-        /* Ensure canvas doesn't overflow on mobile */
-        max-width: 100vw;
-        max-height: 100vh;
-        max-height: 100dvh;
-    }
-
-    #game-container {
-        /* Better mobile viewport handling */
-        min-height: -webkit-fill-available;
-    }
-}
-
-@media (orientation: landscape) and (max-height: 500px) {
-    body {
-        font-size: 12px;
-    }
-}
-
 /* Tap to Start Screen */
 #tapToStart {
     position: fixed;
     top: 0;
     left: 0;
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     background: linear-gradient(180deg, #001a00 0%, #003300 50%, #001a00 100%);
     display: flex;
     justify-content: center;
     align-items: center;
     z-index: 2000;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    overflow: hidden;
     cursor: pointer;
     transition: opacity 0.5s ease-out;
 }
@@ -162,8 +111,8 @@ body, button, div {
 }
 
 .tap-icon {
-    font-size: 80px;
-    margin-bottom: 20px;
+    font-size: min(80px, 18vmin);
+    margin-bottom: min(20px, 4vmin);
     animation: float-icon 3s ease-in-out infinite;
 }
 
@@ -178,23 +127,23 @@ body, button, div {
 
 .tap-title {
     font-family: 'Bangers', cursive;
-    font-size: 42px;
+    font-size: min(42px, 10vmin);
     color: #4ade80;
     text-shadow: 0 0 20px rgba(74, 222, 128, 0.5), 0 0 40px rgba(74, 222, 128, 0.3);
-    margin-bottom: 30px;
+    margin-bottom: min(30px, 6vmin);
     letter-spacing: 3px;
 }
 
 .tap-instruction {
     font-family: 'Carter One', cursive;
-    font-size: 22px;
+    font-size: min(22px, 5vmin);
     color: #86efac;
     text-shadow: 0 0 10px rgba(134, 239, 172, 0.5);
     margin-bottom: 15px;
 }
 
 .tap-hint {
-    font-size: 30px;
+    font-size: min(30px, 7vmin);
     color: #4ade80;
     animation: bounce-hint 1.5s ease-in-out infinite;
 }
@@ -214,7 +163,8 @@ body, button, div {
     top: 0;
     left: 0;
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     background: #000000;
     display: none;
     justify-content: center;
@@ -242,24 +192,6 @@ body, button, div {
     display: block;
     width: 100%;
     height: 100%;
-    max-width: 100vw;
-    max-height: 100vh;
     object-fit: contain;
     background: #000000;
-}
-
-/* Mobile responsive adjustments for tap screen */
-@media (max-width: 768px) {
-    .tap-icon {
-        font-size: 60px;
-    }
-
-    .tap-title {
-        font-size: 32px;
-    }
-
-    .tap-instruction {
-        font-size: 18px;
-        padding: 0 20px;
-    }
 }
