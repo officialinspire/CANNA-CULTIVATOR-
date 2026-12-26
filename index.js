@@ -638,6 +638,171 @@ let buttons = [];
 let notifications = [];
 let notificationBounds = []; // Track notification positions for tap-to-clear
 
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// === PLANT VISUAL EFFECTS ===
+// Everything here is derived on the fly from plant state, weather and the clock. Nothing is
+// written back to a plant, saved, or drawn with random(), which the simulation relies on.
+
+// Sprites cut from the effects atlas. x/y/w/h are atlas pixels, size is the cached width.
+const FX_SPRITES = {
+    vein: { x: 90, y: 60, w: 360, h: 370, size: 96 },
+    glint: { x: 792, y: 179, w: 56, h: 56, size: 48 },
+    flake: { x: 281, y: 656, w: 52, h: 54, size: 48 },
+    drop: { x: 783, y: 741, w: 68, h: 70, size: 48 }
+};
+let fxSprites = null; // name -> small canvas; procedural until the atlas has loaded
+
+function buildFxSprites(paint) {
+    const built = {};
+    for (let [name, r] of Object.entries(FX_SPRITES)) {
+        const c = document.createElement('canvas');
+        c.width = r.size;
+        c.height = round(r.size * r.h / r.w);
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingQuality = 'high';
+        paint(ctx, name, r, c.width, c.height);
+        built[name] = c;
+    }
+    fxSprites = built;
+}
+
+function loadPlantFx() {
+    buildFxSprites(paintFallbackSprite);
+    const atlas = new Image();
+    atlas.onload = () => {
+        if (atlas.naturalWidth !== 1024 || atlas.naturalHeight !== 1024) return; // Not the 2 x 2 atlas we know
+        buildFxSprites((ctx, name, r, w, h) => ctx.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, w, h));
+    };
+    atlas.src = 'assets/canna-art/plant/canna-plant-fx-atlas.webp';
+}
+
+function paintFallbackSprite(ctx, name, r, w, h) {
+    ctx.lineCap = 'round';
+    if (name === 'vein') {
+        // Same anchor as the atlas frame: base at 47% / 91%, tip near the top
+        ctx.strokeStyle = 'rgba(225, 245, 150, 0.9)';
+        for (let [x, y, weight] of [[0.54, 0.03, 3], [0.03, 0.41, 2], [0.96, 0.46, 2], [0.08, 0.87, 1.5], [0.82, 0.82, 1.5]]) {
+            ctx.lineWidth = weight;
+            ctx.beginPath();
+            ctx.moveTo(w * 0.47, h * 0.91);
+            ctx.lineTo(w * x, h * y);
+            ctx.stroke();
+        }
+        return;
+    }
+    ctx.translate(w / 2, h / 2);
+    if (name === 'drop') {
+        ctx.fillStyle = 'rgba(165, 210, 240, 0.75)';
+        ctx.strokeStyle = 'rgba(240, 250, 255, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, w * 0.38, h * 0.42, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(-w * 0.12, -h * 0.18, w * 0.12, h * 0.07, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+    }
+    const arms = name === 'flake' ? 6 : 4;
+    ctx.strokeStyle = name === 'flake' ? '#e3f3ff' : '#fff0c0';
+    ctx.lineWidth = name === 'flake' ? 3 : 2.5;
+    for (let i = 0; i < arms; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -h * 0.45);
+        if (name === 'flake') {
+            ctx.moveTo(-w * 0.1, -h * 0.36);
+            ctx.lineTo(0, -h * 0.25);
+            ctx.lineTo(w * 0.1, -h * 0.36);
+        }
+        ctx.stroke();
+        ctx.rotate(Math.PI * 2 / arms);
+    }
+}
+
+function drawFxSprite(name, x, y, size, alpha = 1, angle = 0) {
+    const ctx = drawingContext;
+    const sprite = fxSprites[name];
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+}
+
+// Budgets per plant. Small screens get fewer sprites, no leaf flutter and no more than
+// 12 moving particles in all; reduced motion gets none, but keeps every still cue.
+function fxBudget() {
+    const small = min(width, height) < 520;
+    const total = reducedMotion.matches ? 0 : small ? 12 : 32;
+    return {
+        sprites: small ? 5 : 10,
+        trichomes: small ? 10 : 20,
+        flutter: !small && !reducedMotion.matches,
+        particles: min(small ? 4 : 8, floor(total / max(1, plants.length)))
+    };
+}
+
+// Repeatable 0..1 noise, so details stay put from frame to frame
+function fxNoise(seed, i) {
+    const v = Math.sin(seed * 127.1 + i * 311.7) * 43758.5453;
+    return v - Math.floor(v);
+}
+
+const fxSeeds = new WeakMap(); // Plant -> seed, kept off the plant itself
+let fxNextSeed = 1;
+function fxSeed(plant) {
+    if (!fxSeeds.has(plant)) fxSeeds.set(plant, fxNextSeed++);
+    return fxSeeds.get(plant);
+}
+
+// Where light comes from: x is -1 (left) to 1 (right). Outdoors it follows the drawn sun or moon.
+function plantLight(location) {
+    if (location === 'indoor') return { x: 0.5, strength: 1, rgb: '255, 245, 255' };
+    const day = (sin(dayNightCycle) + 1) / 2;
+    const arc = (dayNightCycle % TWO_PI) / TWO_PI;
+    if (day > 0.2) return { x: arc * 2 - 1, strength: 0.35 + 0.65 * day, rgb: '255, 248, 205' };
+    return { x: ((arc + 0.5) % 1) * 2 - 1, strength: 0.4, rgb: '190, 210, 255' };
+}
+
+// What the plant should show right now. Thresholds match Plant.updateColor().
+function plantCues(plant) {
+    const sinceWater = gameTime - plant.lastWatered;
+    const n = plant.nutrients;
+    return {
+        watered: plant.lastWatered > 0 && sinceWater >= 0 && sinceWater < 90 ? 1 - sinceWater / 90 : 0,
+        rain: plant.location === 'outdoor' && weather.current === 'rainy',
+        frost: weather.current === 'frost',
+        dry: plant.water < 20,
+        soaked: plant.water > 90,
+        lacking: n.nitrogen < 30 ? 'N' : n.phosphorus < 30 ? 'P' : n.potassium < 30 ? 'K' : null,
+        pests: plant.pests > 40,
+        weak: plant.health < 45,
+        ready: plant.stage === 'harvest'
+    };
+}
+
+// Leaf outline in units of leaf.size: right half from tip to base, mirrored for the left
+const LEAF_EDGE = [[0, -1], [0.15, -0.7], [0.2, -0.4], [0.63, -0.5], [0.73, -0.2], [0.88, 0], [0.73, 0.01], [0.5, 0.02], [0.3, 0.02], [0, 0.01]];
+function leafHalf(side) {
+    const p = new Path2D();
+    LEAF_EDGE.forEach(([x, y], i) => i ? p.lineTo(x * side, y) : p.moveTo(0, y));
+    p.closePath();
+    return p;
+}
+const LEAF_RIGHT = leafHalf(1);
+const LEAF_LEFT = leafHalf(-1);
+const LEAF_SHAPE = new Path2D();
+LEAF_EDGE.forEach(([x, y], i) => i ? LEAF_SHAPE.lineTo(x, y) : LEAF_SHAPE.moveTo(x, y));
+[...LEAF_EDGE].reverse().forEach(([x, y]) => LEAF_SHAPE.lineTo(-x, y));
+LEAF_SHAPE.closePath();
+const LEAF_VEINS = new Path2D('M0 -0.4 L0.63 -0.5 M0 -0.2 L0.73 -0.2 M0 0 L0.88 0 M0 -0.4 L-0.63 -0.5 M0 -0.2 L-0.73 -0.2 M0 0 L-0.88 0 M0 -0.7 L0.11 -0.76 M0 -0.7 L-0.11 -0.76');
+const LEAF_TIPS = new Path2D('M0 -1 L0.09 -0.82 L-0.09 -0.82 Z M0.63 -0.5 L0.67 -0.35 L0.5 -0.46 Z M-0.63 -0.5 L-0.67 -0.35 L-0.5 -0.46 Z M0.88 0 L0.78 -0.12 L0.74 0 Z M-0.88 0 L-0.78 -0.12 L-0.74 0 Z');
+
 // === PLANT CLASS ===
 class Plant {
     constructor(strain, location, x, y) {
@@ -837,6 +1002,19 @@ class Plant {
     }
 
     display() {
+        const cues = plantCues(this);
+        const seed = fxSeed(this);
+        const budget = fxBudget();
+        const light = plantLight(this.location);
+        const lit = light.x < 0 ? -1 : 1;
+        const t = reducedMotion.matches ? 0 : millis() / 1000;
+
+        // Gentle sway: nothing at the soil, most at the tip, never wider than the leaves reach
+        const reach = this.width * (this.location === 'outdoor' ? 0.06 : 0.035);
+        const sway = t ? (sin(t * 1.1 + seed) * 0.7 + sin(t * 0.53 + seed * 2) * 0.3) * reach : 0;
+        const bend = y => sway * pow(constrain(-y / this.height, 0, 1), 1.5);
+        const view = { cues, seed, budget, light, lit, t, bend, buds: this.visibleBuds(seed) };
+
         push();
         translate(this.x, this.y);
         push();
@@ -853,7 +1031,32 @@ class Plant {
             ellipse(0, -this.height / 2, this.halfWidth() * 1.9, this.height + 36);
         }
 
-        // === POT WITH DETAIL ===
+        this.drawPot(view);
+        this.drawStem(view);
+        this.leaves.forEach((leaf, i) => this.drawLeaf(leaf, i, view));
+        if (this.stage === 'flowering' || this.stage === 'harvest') {
+            view.buds.forEach((bud, i) => this.drawBud(bud, i, view));
+        }
+        this.drawSurfaceFx(view);
+        this.drawParticles(view);
+
+        pop();
+        this.drawLabels(cues);
+        pop();
+    }
+
+    // Saves hold a ripe plant's yield but not its buds, so after loading draw stand-ins for them
+    visibleBuds(seed) {
+        if (this.buds.length || this.stage !== 'harvest' || !(this.yield > 0)) return this.buds;
+        const count = constrain(round(this.yield / (this.height * 0.25)), 4, 16);
+        return Array.from({ length: count }, (_, i) => ({
+            x: (fxNoise(seed, i + 500) - 0.5) * this.width,
+            y: -this.height * (0.2 + fxNoise(seed, i + 530) * 0.6),
+            size: 8 + fxNoise(seed, i + 560) * 4
+        }));
+    }
+
+    drawPot({ cues, seed }) {
         // Pot rim highlight
         fill(180, 130, 70);
         noStroke();
@@ -885,275 +1088,331 @@ class Plant {
         fill(80, 50, 30);
         ellipse(0, 22, this.width * 1.7, 8);
 
-        // === SOIL WITH TEXTURE ===
-        fill(101, 67, 33);
-        noStroke();
+        // Soil: pale and cracked when dry, dark with a sheen when wet
+        const wet = constrain(this.water / 100, 0, 1);
+        fill(...(cues.dry ? [158, 120, 80] : [lerp(125, 72, wet), lerp(86, 46, wet), lerp(48, 24, wet)]));
         ellipse(0, 0, this.width * 1.9, 20);
-        
-        // Soil texture details
-        fill(80, 50, 25);
+        fill(...(cues.dry ? [125, 90, 58] : [lerp(98, 52, wet), lerp(64, 32, wet), lerp(34, 16, wet)]));
         for (let i = 0; i < 8; i++) {
-            let sx = random(-this.width * 0.8, this.width * 0.8);
-            let sy = random(-8, 8);
-            ellipse(sx, sy, random(3, 7), random(2, 5));
+            const n = k => fxNoise(seed, i * 4 + k);
+            ellipse((n(0) * 1.6 - 0.8) * this.width, n(1) * 14 - 7, 3 + n(2) * 4, 2 + n(3) * 3);
         }
+        if (cues.dry) {
+            stroke(88, 58, 34);
+            strokeWeight(1);
+            for (let side of [-1, 1]) {
+                line(side * this.width * 0.2, 3, side * this.width * 0.45, 6);
+                line(side * this.width * 0.45, 6, side * this.width * 0.7, 2);
+                line(side * this.width * 0.45, 6, side * this.width * 0.5, 8);
+            }
+            noStroke();
+        } else if (cues.watered || cues.soaked || cues.rain) {
+            fill(150, 200, 235, 90);
+            ellipse(-this.width * 0.35, 4, this.width * 0.7, 5);
+            ellipse(this.width * 0.45, 2, this.width * 0.4, 4);
+        }
+        if (cues.frost) {
+            fill(232, 244, 255, 150);
+            ellipse(0, -1, this.width * 1.7, 13);
+        }
+    }
 
-        // === MAIN STEM WITH SEGMENTS ===
-        let stemSegments = 5;
-        for (let i = 0; i < stemSegments; i++) {
-            let y1 = -this.height * (i / stemSegments);
-            let y2 = -this.height * ((i + 1) / stemSegments);
-            let w = this.width * (0.25 - i * 0.03);
-            
-            // Stem segment gradient
-            let stemColor1 = lerpColor(color(85, 100, 75), color(110, 130, 95), i / stemSegments);
-            let stemColor2 = lerpColor(color(95, 110, 80), color(115, 135, 100), i / stemSegments);
-            
-            // Left edge (shadow)
-            stroke(red(stemColor1), green(stemColor1), blue(stemColor1));
+    drawStem({ light, lit, bend, cues }) {
+        // Main stem, thinner towards the top
+        const segments = 5;
+        const at = i => -this.height * (i / segments);
+        const thick = i => this.width * (0.25 - i * 0.03);
+        for (let i = 0; i < segments; i++) {
+            const y1 = at(i), y2 = at(i + 1), x1 = bend(y1), x2 = bend(y2);
+            const w = thick(i);
+            const f = i / segments;
+            const base = [lerp(95, 115, f), lerp(110, 135, f), lerp(80, 100, f)];
+
+            // Shaded edge, body, then the edge facing the light
+            stroke(base[0] - 22, base[1] - 22, base[2] - 16);
             strokeWeight(w);
-            line(-w * 0.3, y1, -w * 0.3, y2);
-            
-            // Center (main color)
-            stroke(red(stemColor2), green(stemColor2), blue(stemColor2));
+            line(x1 - lit * w * 0.3, y1, x2 - lit * w * 0.3, y2);
+            stroke(...base);
             strokeWeight(w * 0.8);
-            line(0, y1, 0, y2);
-            
-            // Right edge (highlight)
-            stroke(red(stemColor2) + 15, green(stemColor2) + 15, blue(stemColor2) + 15);
-            strokeWeight(w * 0.5);
-            line(w * 0.2, y1, w * 0.2, y2);
+            line(x1, y1, x2, y2);
+            const glow = 15 + 30 * light.strength;
+            stroke(base[0] + glow, base[1] + glow, base[2] + glow * 0.7);
+            strokeWeight(w * 0.42);
+            line(x1 + lit * w * 0.24, y1, x2 + lit * w * 0.24, y2);
         }
-
-        // === BRANCHES ===
+        // Growth nodes: a dark crease with a lit lip under it, inside the stem's outline
         noFill();
+        for (let i = 1; i < segments; i++) {
+            const y = at(i), x = bend(y), w = thick(i);
+            strokeWeight(max(0.6, w * 0.1));
+            stroke(58, 74, 50, 170);
+            arc(x, y, w * 1.1, w * 0.5, 0, PI);
+            stroke(180, 200, 150, 120 * light.strength);
+            arc(x, y + w * 0.14, w * 0.9, w * 0.4, 0, PI);
+        }
+
+        // Branches, lit from above
+        const thickness = this.width * 0.08;
         for (let i = 1; i < this.leaves.length; i += 2) {
-            let leaf = this.leaves[i];
-            let branchThickness = this.width * 0.08;
-            
-            // Branch shadow
-            stroke(85, 100, 75);
-            strokeWeight(branchThickness);
-            line(0, leaf.y, leaf.x * 0.6, leaf.y - 3);
-            
-            // Branch main
+            const leaf = this.leaves[i];
+            const x = bend(leaf.y);
+            const tipX = x + leaf.x * 0.6;
+            stroke(74, 90, 64);
+            strokeWeight(thickness);
+            line(x, leaf.y, tipX, leaf.y - 3);
             stroke(100, 120, 85);
-            strokeWeight(branchThickness * 0.8);
-            line(0, leaf.y, leaf.x * 0.6, leaf.y - 3);
+            strokeWeight(thickness * 0.8);
+            line(x, leaf.y, tipX, leaf.y - 3);
+            stroke(...(cues.frost ? [225, 240, 255, 200] : [165, 188, 135, 170 * light.strength]));
+            strokeWeight(thickness * 0.25);
+            line(x, leaf.y - thickness * 0.25, tipX, leaf.y - 3 - thickness * 0.25);
+        }
+    }
+
+    // Leaf position as drawn, sway included
+    leafX(leaf, bend) {
+        const limit = this.width * 1.3;
+        return constrain(leaf.x + bend(leaf.y), -limit, limit);
+    }
+
+    drawLeaf(leaf, i, { cues, seed, budget, light, lit, t, bend }) {
+        const ctx = drawingContext;
+        const s = leaf.size;
+        const spotted = cues.pests && fxNoise(seed, i + 100) < 0.3;
+        const c = spotted ? [100, 80, 60] : this.currentColor;
+        const tone = (k, a) => `rgba(${floor(c[0] * k)}, ${floor(c[1] * k)}, ${floor(c[2] * k)}, ${a})`;
+
+        // Thirsty or failing leaves sag outwards; healthy ones flutter a little
+        const droop = cues.dry || cues.weak ? (leaf.x < 0 ? -0.3 : 0.3) : 0;
+        const flutter = budget.flutter ? sin(t * 1.7 + i * 1.3 + seed) * 0.04 : 0;
+
+        ctx.save();
+        ctx.translate(this.leafX(leaf, bend), leaf.y);
+        ctx.rotate(leaf.angle + droop + flutter);
+        ctx.scale(s, s);
+
+        ctx.translate(0, 2 / s);
+        ctx.fillStyle = tone(0.5, 0.31);
+        ctx.fill(LEAF_SHAPE);
+        ctx.translate(0, -2 / s);
+        ctx.fillStyle = tone(1, 1);
+        ctx.fill(LEAF_SHAPE);
+
+        // Folded along the midrib: one half faces the light, the other falls away
+        ctx.fillStyle = tone(0.55, 0.28);
+        ctx.fill(lit > 0 ? LEAF_LEFT : LEAF_RIGHT);
+        ctx.fillStyle = `rgba(${light.rgb}, ${0.2 * light.strength})`;
+        ctx.fill(lit > 0 ? LEAF_RIGHT : LEAF_LEFT);
+
+        // Veins: drawn lines, then the glowing vein sprite at low opacity
+        ctx.strokeStyle = tone(0.6, 0.7);
+        ctx.lineWidth = 0.55 / s;
+        ctx.stroke(LEAF_VEINS);
+        ctx.lineWidth = 1 / s;
+        ctx.beginPath();
+        ctx.moveTo(0, -0.95);
+        ctx.lineTo(0, 0.15);
+        ctx.stroke();
+        if (!spotted) {
+            ctx.globalAlpha = cues.dry || cues.weak || cues.frost ? 0.2 : 0.5;
+            ctx.drawImage(fxSprites.vein, -0.49, -0.97, 1.05, 1.08);
+            ctx.globalAlpha = 1;
         }
 
-        // === DETAILED CANNABIS LEAVES ===
-        for (let leaf of this.leaves) {
-            push();
-            translate(leaf.x, leaf.y);
-            rotate(leaf.angle);
-            
-            // Determine leaf color based on health
-            let leafColor;
-            if (this.pests > 40 && random() < 0.3) {
-                leafColor = color(100, 80, 60);
-            } else {
-                leafColor = color(this.currentColor[0], this.currentColor[1], this.currentColor[2]);
-            }
-            
-            // Leaf shadow
-            fill(red(leafColor) * 0.5, green(leafColor) * 0.5, blue(leafColor) * 0.5, 80);
-            noStroke();
-            beginShape();
-            // Center spear
-            vertex(0, -leaf.size + 2);
-            vertex(leaf.size * 0.15, -leaf.size * 0.68);
-            vertex(leaf.size * 0.22, -leaf.size * 0.38);
-            // Right fingers
-            vertex(leaf.size * 0.65, -leaf.size * 0.48);
-            vertex(leaf.size * 0.75, -leaf.size * 0.18);
-            vertex(leaf.size * 0.9, 0.02);
-            vertex(leaf.size * 0.75, 0.12);
-            vertex(leaf.size * 0.52, 0.22);
-            vertex(leaf.size * 0.32, 0.27);
-            vertex(0, 0.17);
-            // Left fingers
-            vertex(-leaf.size * 0.32, 0.27);
-            vertex(-leaf.size * 0.52, 0.22);
-            vertex(-leaf.size * 0.75, 0.12);
-            vertex(-leaf.size * 0.9, 0.02);
-            vertex(-leaf.size * 0.75, -leaf.size * 0.18);
-            vertex(-leaf.size * 0.65, -leaf.size * 0.48);
-            vertex(-leaf.size * 0.22, -leaf.size * 0.38);
-            vertex(-leaf.size * 0.15, -leaf.size * 0.68);
-            endShape(CLOSE);
-            
-            // Main leaf
-            fill(leafColor);
-            beginShape();
-            // Center spear
-            vertex(0, -leaf.size);
-            vertex(leaf.size * 0.15, -leaf.size * 0.7);
-            vertex(leaf.size * 0.2, -leaf.size * 0.4);
-            // Right fingers
-            vertex(leaf.size * 0.63, -leaf.size * 0.5);
-            vertex(leaf.size * 0.73, -leaf.size * 0.2);
-            vertex(leaf.size * 0.88, 0);
-            vertex(leaf.size * 0.73, 0.1);
-            vertex(leaf.size * 0.5, 0.2);
-            vertex(leaf.size * 0.3, 0.25);
-            vertex(0, 0.15);
-            // Left fingers
-            vertex(-leaf.size * 0.3, 0.25);
-            vertex(-leaf.size * 0.5, 0.2);
-            vertex(-leaf.size * 0.73, 0.1);
-            vertex(-leaf.size * 0.88, 0);
-            vertex(-leaf.size * 0.73, -leaf.size * 0.2);
-            vertex(-leaf.size * 0.63, -leaf.size * 0.5);
-            vertex(-leaf.size * 0.2, -leaf.size * 0.4);
-            vertex(-leaf.size * 0.15, -leaf.size * 0.7);
-            endShape(CLOSE);
-            
-            // Leaf veins - detailed
-            stroke(red(leafColor) * 0.65, green(leafColor) * 0.65, blue(leafColor) * 0.65, 150);
-            strokeWeight(0.8);
-            // Center vein
-            line(0, -leaf.size, 0, leaf.size * 0.15);
-            // Right veins
-            strokeWeight(0.5);
-            line(0, -leaf.size * 0.4, leaf.size * 0.63, -leaf.size * 0.5);
-            line(0, -leaf.size * 0.2, leaf.size * 0.73, -leaf.size * 0.2);
-            line(0, 0, leaf.size * 0.88, 0);
-            // Left veins
-            line(0, -leaf.size * 0.4, -leaf.size * 0.63, -leaf.size * 0.5);
-            line(0, -leaf.size * 0.2, -leaf.size * 0.73, -leaf.size * 0.2);
-            line(0, 0, -leaf.size * 0.88, 0);
-            
-            // Leaf highlights
-            noStroke();
-            fill(255, 255, 255, 40);
-            ellipse(leaf.size * 0.15, -leaf.size * 0.5, leaf.size * 0.3, leaf.size * 0.4);
-            
-            // Serrated edges
-            stroke(red(leafColor) * 0.8, green(leafColor) * 0.8, blue(leafColor) * 0.8);
-            strokeWeight(0.3);
-            for (let i = 0; i < 15; i++) {
-                let angle = map(i, 0, 14, -PI * 0.45, PI * 0.45);
-                let r = leaf.size * 0.85;
-                let x = cos(angle) * r;
-                let y = sin(angle) * r - leaf.size * 0.2;
-                point(x, y);
-            }
-            
-            pop();
-        }
+        // Highlight and edge
+        ctx.fillStyle = `rgba(${light.rgb}, ${0.22 * light.strength})`;
+        ctx.beginPath();
+        ctx.ellipse(lit * 0.13, -0.5, 0.1, 0.2, 0, 0, TWO_PI);
+        ctx.fill();
+        ctx.strokeStyle = tone(0.7, 0.6);
+        ctx.lineWidth = 0.4 / s;
+        ctx.stroke(LEAF_SHAPE);
 
-        // === BUDS - HIGHLY DETAILED ===
-        if (this.stage === 'flowering' || this.stage === 'harvest') {
-            for (let bud of this.buds) {
+        if (cues.dry || cues.weak || cues.lacking) { // Scorched tips
+            ctx.fillStyle = 'rgba(112, 66, 30, 0.9)';
+            ctx.fill(LEAF_TIPS);
+        }
+        if (cues.pests) { // Bite marks
+            ctx.fillStyle = 'rgba(48, 30, 18, 0.85)';
+            for (let k = 0; k < 3; k++) {
+                ctx.beginPath();
+                ctx.arc((fxNoise(seed, i * 7 + k) - 0.5) * 0.7, -0.12 - fxNoise(seed, i * 7 + k + 3) * 0.3, 0.055, 0, TWO_PI);
+                ctx.fill();
+            }
+        }
+        if (cues.frost) { // Icy film with a bright rim
+            ctx.fillStyle = 'rgba(214, 236, 255, 0.42)';
+            ctx.fill(LEAF_SHAPE);
+            ctx.strokeStyle = 'rgba(245, 251, 255, 0.95)';
+            ctx.lineWidth = 0.9 / s;
+            ctx.stroke(LEAF_SHAPE);
+        }
+        ctx.restore();
+    }
+
+    drawBud(bud, index, { cues, seed, budget, light, lit, bend }) {
+        const ctx = drawingContext;
+        const size = bud.size;
+        const noise = i => fxNoise(seed + index * 0.37, i);
+        push();
+        translate(bud.x + bend(bud.y), bud.y);
+
+        if (this.gender === 'female') {
+            // Dense layered buds with depth
+            noStroke();
+
+            // Base calyx structure (bottom layer)
+            fill(105, 165, 105, 220);
+            ellipse(-3, 3, size * 1.3, size * 1.5);
+            ellipse(3, 3, size * 1.3, size * 1.5);
+            ellipse(0, 0, size * 1.2, size * 1.4);
+
+            // Middle layer
+            fill(140, 200, 140, 200);
+            ellipse(-2, -1, size * 1.1, size * 1.2);
+            ellipse(2, -1, size * 1.1, size * 1.2);
+            ellipse(0, -3, size, size * 1.1);
+
+            // Top layer
+            fill(160, 220, 160, 180);
+            ellipse(-1.5, -4, size * 0.9, size);
+            ellipse(1.5, -4, size * 0.9, size);
+            ellipse(0, -6, size * 0.8, size * 0.9);
+
+            // Overlapping calyx scales, and light on the side that faces it
+            ctx.strokeStyle = 'rgba(70, 125, 75, 0.55)';
+            ctx.lineWidth = 0.6;
+            ctx.beginPath();
+            for (let [x, y] of [[-0.3, 0.3], [0.3, 0.3], [0, 0.05], [-0.28, -0.2], [0.28, -0.2], [0, -0.42]]) {
+                ctx.moveTo((x - 0.22) * size, y * size);
+                ctx.quadraticCurveTo(x * size, (y + 0.32) * size, (x + 0.22) * size, y * size);
+            }
+            ctx.stroke();
+            ctx.fillStyle = `rgba(${light.rgb}, ${0.32 * light.strength})`;
+            ctx.beginPath();
+            ctx.ellipse(lit * size * 0.25, -size * 0.35, size * 0.24, size * 0.42, lit * 0.3, 0, TWO_PI);
+            ctx.fill();
+
+            // Sugar leaves
+            fill(180, 230, 180, 160);
+            for (let i = 0; i < 6; i++) {
+                let angle = (i / 6) * TWO_PI;
                 push();
-                translate(bud.x, bud.y);
-                
-                if (this.gender === 'female') {
-                    // Dense layered buds with depth
-                    noStroke();
-                    
-                    // Base calyx structure (bottom layer)
-                    fill(120, 180, 120, 220);
-                    ellipse(-3, 3, bud.size * 1.3, bud.size * 1.5);
-                    ellipse(3, 3, bud.size * 1.3, bud.size * 1.5);
-                    ellipse(0, 0, bud.size * 1.2, bud.size * 1.4);
-                    
-                    // Middle layer
-                    fill(140, 200, 140, 200);
-                    ellipse(-2, -1, bud.size * 1.1, bud.size * 1.2);
-                    ellipse(2, -1, bud.size * 1.1, bud.size * 1.2);
-                    ellipse(0, -3, bud.size, bud.size * 1.1);
-                    
-                    // Top layer
-                    fill(160, 220, 160, 180);
-                    ellipse(-1.5, -4, bud.size * 0.9, bud.size);
-                    ellipse(1.5, -4, bud.size * 0.9, bud.size);
-                    ellipse(0, -6, bud.size * 0.8, bud.size * 0.9);
-                    
-                    // Sugar leaves
-                    fill(180, 230, 180, 160);
-                    for (let i = 0; i < 6; i++) {
-                        let angle = (i / 6) * TWO_PI;
-                        let lx = cos(angle) * bud.size * 0.5;
-                        let ly = sin(angle) * bud.size * 0.5;
-                        push();
-                        translate(lx, ly);
-                        rotate(angle);
-                        triangle(-2, 0, 2, 0, 0, -bud.size * 0.4);
-                        pop();
-                    }
-                    
-                    // Pistils (orange/red hairs)
-                    for (let i = 0; i < 12; i++) {
-                        let angle = random(TWO_PI);
-                        let len = random(bud.size * 0.5, bud.size * 0.9);
-                        let curliness = random(-0.3, 0.3);
-                        
-                        stroke(255, random(150, 200), random(80, 120), 220);
-                        strokeWeight(0.6);
-                        noFill();
-                        beginShape();
-                        for (let t = 0; t < 1; t += 0.1) {
-                            let x = cos(angle + curliness * t) * len * t;
-                            let y = sin(angle + curliness * t) * len * t;
-                            vertex(x, y);
-                        }
-                        endShape();
-                    }
-                    
-                    // Trichomes (resin glands/crystals)
-                    if (this.stage === 'harvest') {
-                        noStroke();
-                        for (let i = 0; i < 20; i++) {
-                            let tx = random(-bud.size * 0.6, bud.size * 0.6);
-                            let ty = random(-bud.size * 0.8, bud.size * 0.6);
-                            
-                            // Trichome stalk
-                            stroke(240, 240, 255, 180);
-                            strokeWeight(0.4);
-                            line(tx, ty, tx, ty - 2);
-                            
-                            // Trichome head (gland)
-                            noStroke();
-                            fill(255, 255, 255, random(200, 255));
-                            ellipse(tx, ty - 2, 1.8, 1.8);
-                            fill(255, 255, 220, random(150, 220));
-                            ellipse(tx, ty - 2, 2.5, 2.5);
-                        }
-                    }
-                } else {
-                    // Male pollen sacs - hanging cluster
-                    noStroke();
-                    
-                    // Stem
-                    stroke(200, 210, 180);
-                    strokeWeight(1.5);
-                    line(0, -bud.size * 0.3, 0, bud.size * 0.8);
-                    
-                    // Pollen sacs
-                    noStroke();
-                    fill(220, 220, 180);
-                    ellipse(-2, bud.size * 0.2, bud.size * 0.6, bud.size * 0.9);
-                    ellipse(2, bud.size * 0.3, bud.size * 0.6, bud.size * 0.9);
-                    ellipse(0, bud.size * 0.5, bud.size * 0.55, bud.size * 0.85);
-                    ellipse(-1.5, bud.size * 0.7, bud.size * 0.5, bud.size * 0.8);
-                    ellipse(1.5, bud.size * 0.8, bud.size * 0.5, bud.size * 0.8);
-                    
-                    // Highlights on sacs
-                    fill(240, 240, 210, 180);
-                    ellipse(-2, bud.size * 0.15, bud.size * 0.3, bud.size * 0.45);
-                    ellipse(2, bud.size * 0.25, bud.size * 0.3, bud.size * 0.45);
-                    ellipse(0, bud.size * 0.45, bud.size * 0.28, bud.size * 0.4);
-                }
+                translate(cos(angle) * size * 0.5, sin(angle) * size * 0.5);
+                rotate(angle);
+                triangle(-2, 0, 2, 0, 0, -size * 0.4);
                 pop();
             }
+
+            // Pistils: pale orange in flower, deep amber once ready
+            const shades = cues.ready ? ['rgba(205, 95, 35, 0.95)', 'rgba(235, 135, 55, 0.95)'] : ['rgba(255, 175, 100, 0.86)', 'rgba(255, 215, 160, 0.86)'];
+            shades.forEach((shade, half) => {
+                ctx.strokeStyle = shade;
+                ctx.lineWidth = cues.ready ? 0.9 : 0.6;
+                ctx.beginPath();
+                for (let i = half; i < 12; i += 2) {
+                    const angle = noise(i) * TWO_PI;
+                    const len = size * (0.5 + noise(i + 20) * 0.4);
+                    const end = angle + (noise(i + 40) - 0.5) * 0.6;
+                    ctx.moveTo(0, 0);
+                    ctx.quadraticCurveTo(cos(angle) * len * 0.5, sin(angle) * len * 0.5, cos(end) * len, sin(end) * len);
+                }
+                ctx.stroke();
+            });
+
+            // Trichomes: resin heads on short stalks
+            if (cues.ready) {
+                const spots = [];
+                for (let i = 0; i < budget.trichomes; i++) {
+                    spots.push([(noise(i + 60) * 1.2 - 0.6) * size, (noise(i + 90) * 1.4 - 0.8) * size]);
+                }
+                ctx.strokeStyle = 'rgba(240, 240, 255, 0.7)';
+                ctx.lineWidth = 0.4;
+                ctx.fillStyle = 'rgba(255, 255, 232, 0.92)';
+                ctx.beginPath();
+                for (let [x, y] of spots) {
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x, y - 2);
+                }
+                ctx.stroke();
+                ctx.beginPath();
+                for (let [x, y] of spots) {
+                    ctx.moveTo(x + 1.1, y - 2);
+                    ctx.arc(x, y - 2, 1.1, 0, TWO_PI);
+                }
+                ctx.fill();
+            }
+            if (cues.frost) {
+                fill(222, 240, 255, 95);
+                noStroke();
+                ellipse(0, -4, size * 1.2, size * 1.3);
+            }
+        } else {
+            // Male pollen sacs - hanging cluster
+            // Stem
+            stroke(200, 210, 180);
+            strokeWeight(1.5);
+            line(0, -size * 0.3, 0, size * 0.8);
+
+            // Pollen sacs
+            noStroke();
+            fill(220, 220, 180);
+            ellipse(-2, size * 0.2, size * 0.6, size * 0.9);
+            ellipse(2, size * 0.3, size * 0.6, size * 0.9);
+            ellipse(0, size * 0.5, size * 0.55, size * 0.85);
+            ellipse(-1.5, size * 0.7, size * 0.5, size * 0.8);
+            ellipse(1.5, size * 0.8, size * 0.5, size * 0.8);
+
+            // Highlights on sacs
+            fill(240, 240, 210, 180);
+            ellipse(-2, size * 0.15, size * 0.3, size * 0.45);
+            ellipse(2, size * 0.25, size * 0.3, size * 0.45);
+            ellipse(0, size * 0.45, size * 0.28, size * 0.4);
         }
-
         pop();
+    }
 
+    // Droplets, frost crystals and ripe glints resting on the plant. These stay without motion.
+    drawSurfaceFx({ cues, seed, budget, t, bend, buds }) {
+        const unit = 1 / this.viewScale; // Keeps sprites legible when a tall plant is scaled down
+        const onLeaves = (name, count, size, alpha) => {
+            const step = max(1, this.leaves.length / count);
+            for (let k = 0; k * step < this.leaves.length; k++) {
+                const leaf = this.leaves[floor(k * step)];
+                const px = max(size * 0.6, min(size * unit, 17)) * (0.75 + fxNoise(seed, k + 200) * 0.5);
+                drawFxSprite(name, this.leafX(leaf, bend) + (fxNoise(seed, k + 230) - 0.5) * leaf.size * 0.7,
+                    leaf.y - leaf.size * 0.3, px, alpha, name === 'flake' ? fxNoise(seed, k + 260) * PI : 0);
+            }
+        };
+        if (cues.frost) onLeaves('flake', budget.sprites, 13, 1);
+        else if (cues.watered || cues.rain) onLeaves('drop', budget.sprites, 7, cues.rain ? 0.9 : 0.45 + 0.5 * cues.watered);
+
+        if (cues.ready && this.gender === 'female') {
+            buds.slice(0, budget.sprites).forEach((bud, k) => {
+                const twinkle = t ? 0.6 + 0.4 * sin(t * 2 + k * 2.1 + seed) : 0.9;
+                drawFxSprite('glint', bud.x + bend(bud.y) + (fxNoise(seed, k + 300) - 0.5) * bud.size,
+                    bud.y - bud.size * 0.5, min(17 * unit, 24), twinkle);
+            });
+        }
+    }
+
+    // Falling drops or crystals. Position is a pure function of time, so there is nothing to track.
+    drawParticles({ cues, seed, budget, t }) {
+        const name = cues.frost ? 'flake' : cues.watered > 0.5 ? 'drop' : null;
+        if (!name) return;
+        const speed = name === 'flake' ? 0.16 : 0.9;
+        for (let k = 0; k < budget.particles; k++) {
+            const phase = (t * speed + fxNoise(seed, k + 400)) % 1;
+            const drift = name === 'flake' ? sin(t + k * 2) * 3 : 0;
+            drawFxSprite(name, (fxNoise(seed, k + 430) * 1.8 - 0.9) * this.width + drift, -(this.height + 10) * (1 - phase),
+                min(6 / this.viewScale, 9), 0.85 * sin(phase * PI), name === 'flake' ? t * 0.5 + k : 0);
+        }
+    }
+
+    drawLabels(cues) {
         // Labels stay at a readable size whatever the plant is scaled to
         const unit = this.labelH / 44;
+        push();
         translate(0, 26 * this.viewScale);
         this.drawHealthBar(min(60 * unit, this.slotW - 10), 8 * unit);
         fill(255, 255, 255, 230);
@@ -1161,10 +1420,32 @@ class Plant {
         textFont('Carter One');
         textAlign(CENTER, CENTER);
         fitText(this.stage.toUpperCase(), 0, 19 * unit, this.slotW - 6, 11 * unit);
-        fill(this.gender === 'female' ? color(255, 150, 200) : color(150, 150, 255));
+        fill(...(this.gender === 'female' ? [255, 150, 200] : [150, 150, 255]));
         fitText(`${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`, 0, 33 * unit, this.slotW - 6, 11 * unit);
-
         pop();
+
+        // Worded tags, so no state depends on colour or movement alone
+        const tags = [];
+        if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
+        if (cues.frost) tags.push(['FROST', [205, 232, 255], [15, 45, 80]]);
+        if (cues.dry) tags.push(['DRY', [225, 120, 45], [40, 15, 0]]);
+        if (cues.pests) tags.push(['PESTS', [215, 75, 65], [255, 255, 255]]);
+        if (cues.lacking) tags.push([`LOW ${cues.lacking}`, [245, 235, 120], [50, 40, 0]]);
+        if (cues.watered || cues.soaked) tags.push(['WET', [70, 150, 215], [255, 255, 255]]);
+        const b = this.bounds();
+        const w = 40 * unit, h = 15 * unit;
+        textFont('Carter One');
+        textAlign(CENTER, CENTER);
+        tags.slice(0, 3).forEach(([word, bg, ink], i) => {
+            const x = b.x - this.x + 1, y = b.y - this.y + i * (h + 2);
+            stroke(0, 150);
+            strokeWeight(1);
+            fill(...bg);
+            rect(x, y, w, h, h / 2);
+            noStroke();
+            fill(...ink);
+            fitText(word, x + w / 2, y + h / 2, w - 6, 10 * unit);
+        });
     }
 
     drawHealthBar(barWidth, barHeight) {
@@ -1839,6 +2120,7 @@ function setup() {
     loadAudio();
     loadFonts();
     loadMenuArt();
+    loadPlantFx();
     // The intro may have finished first. p5 keeps the canvas hidden, so unfocusable, until setup returns.
     setTimeout(() => {
         if (introDone) focusCanvas();
@@ -1902,7 +2184,6 @@ function draw() {
 }
 
 // === TITLE SCREEN ===
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let menuArt = null; // Greenhouse backdrop; stays null until loaded, and the layout never depends on it
 let menuArtAlpha = 0;
 let titleSavedUnlocks = null; // Unlocks shown when the strain list is opened from the title
