@@ -764,10 +764,10 @@ function fxSeed(plant) {
 // Where light comes from: x is -1 (left) to 1 (right). Outdoors it follows the drawn sun or moon.
 function plantLight(location) {
     if (location === 'indoor') return { x: 0.5, strength: 1, rgb: '255, 245, 255' };
-    const day = (sin(dayNightCycle) + 1) / 2;
-    const arc = (dayNightCycle % TWO_PI) / TWO_PI;
-    if (day > 0.2) return { x: arc * 2 - 1, strength: 0.35 + 0.65 * day, rgb: '255, 248, 205' };
-    return { x: ((arc + 0.5) % 1) * 2 - 1, strength: 0.4, rgb: '190, 210, 255' };
+    const sky = skyState();
+    const day = max(0, sky.height);
+    if (sky.height > 0) return { x: sky.sunX, strength: 0.25 + 0.75 * day, rgb: rgbCss(mixRgb([255, 190, 130], [255, 248, 205], day)).slice(5, -4) };
+    return { x: sky.moonX, strength: 0.25 - 0.2 * sky.height, rgb: '190, 210, 255' };
 }
 
 // What the plant should show right now. Thresholds match Plant.updateColor().
@@ -803,6 +803,417 @@ LEAF_EDGE.forEach(([x, y], i) => i ? LEAF_SHAPE.lineTo(x, y) : LEAF_SHAPE.moveTo
 LEAF_SHAPE.closePath();
 const LEAF_VEINS = new Path2D('M0 -0.4 L0.63 -0.5 M0 -0.2 L0.73 -0.2 M0 0 L0.88 0 M0 -0.4 L-0.63 -0.5 M0 -0.2 L-0.73 -0.2 M0 0 L-0.88 0 M0 -0.7 L0.11 -0.76 M0 -0.7 L-0.11 -0.76');
 const LEAF_TIPS = new Path2D('M0 -1 L0.09 -0.82 L-0.09 -0.82 Z M0.63 -0.5 L0.67 -0.35 L0.5 -0.46 Z M-0.63 -0.5 L-0.67 -0.35 L-0.5 -0.46 Z M0.88 0 L0.78 -0.12 L0.74 0 Z M-0.88 0 L-0.78 -0.12 L-0.74 0 Z');
+
+// === CALENDAR, SKY AND SEASONS ===
+// All of this is read from the two existing clocks and never saved. gameTime counts days and
+// seasons; dayNightCycle turns the sky, where sin() is the sun's height: 0 sunrise, PI sunset.
+// Seasons are scenery only: weather, frost, growth and prices do not look at them.
+const DAY_TICKS = 180; // gameTime in one calendar day
+const SEASON_DAYS = 10;
+
+// Colours are [r, g, b]. tree is null when branches are bare.
+const SEASONS = [
+    { name: 'Spring', icon: '🌷', note: 'Fresh growth and blossom', farHill: [96, 150, 112], nearHill: [118, 176, 104],
+      grass: [104, 190, 62], soil: [104, 70, 38], tree: [240, 170, 200], litter: [[255, 255, 255], [255, 150, 200], [255, 225, 90]], snow: 0 },
+    { name: 'Summer', icon: '🌻', note: 'Deep green fields', farHill: [66, 124, 84], nearHill: [82, 146, 72],
+      grass: [74, 158, 34], soil: [112, 74, 36], tree: [52, 120, 44], litter: [[255, 210, 40], [255, 235, 120], [230, 110, 60]], snow: 0 },
+    { name: 'Autumn', icon: '🍂', note: 'Gold and russet hills', farHill: [150, 112, 72], nearHill: [190, 128, 56],
+      grass: [168, 146, 52], soil: [92, 58, 34], tree: [214, 106, 34], litter: [[214, 96, 30], [236, 160, 44], [160, 62, 30]], snow: 0 },
+    { name: 'Winter', icon: '⛄', note: 'Snow on the fields', farHill: [176, 194, 212], nearHill: [214, 226, 238],
+      grass: [226, 236, 244], soil: [86, 72, 68], tree: null, litter: [[255, 255, 255], [236, 244, 252], [205, 220, 236]], snow: 1 }
+];
+
+const PHASES = {
+    dawn: { name: 'Dawn', icon: '🌅' }, day: { name: 'Day', icon: '☀️' },
+    dusk: { name: 'Dusk', icon: '🌇' }, night: { name: 'Night', icon: '🌙' }
+};
+const TWILIGHT = 0.45; // Dawn and dusk are while the sun's height is within this of the horizon
+
+// Sky top, sky horizon, and the light that falls on the scene
+const SKY = {
+    dawn: { top: [122, 128, 196], low: [255, 190, 178], light: [255, 226, 222] },
+    day: { top: [87, 167, 230], low: [175, 216, 242], light: [255, 255, 255] },
+    dusk: { top: [104, 66, 132], low: [255, 146, 78], light: [255, 206, 172] },
+    night: { top: [10, 15, 45], low: [42, 52, 98], light: [128, 144, 204] }
+};
+
+function mixRgb(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function smooth01(t) {
+    t = constrain(t, 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+function seasonIndex(time = gameTime) {
+    return floor(time / (DAY_TICKS * SEASON_DAYS)) % SEASONS.length;
+}
+
+// This season's colours, easing over from the last season's during its first half day
+function seasonPalette() {
+    const now = SEASONS[seasonIndex()];
+    const into = gameTime % (DAY_TICKS * SEASON_DAYS);
+    const t = gameTime < DAY_TICKS * SEASON_DAYS ? 1 : smooth01(into / (DAY_TICKS / 2));
+    if (t >= 1) return { ...now, treeAlpha: now.tree ? 1 : 0 };
+    const was = SEASONS[(seasonIndex() + SEASONS.length - 1) % SEASONS.length];
+    const mixed = { ...now, snow: was.snow + (now.snow - was.snow) * t };
+    for (let key of ['farHill', 'nearHill', 'grass', 'soil']) mixed[key] = mixRgb(was[key], now[key], t);
+    mixed.litter = now.litter.map((c, i) => mixRgb(was.litter[i], c, t));
+    mixed.tree = mixRgb(was.tree || now.tree, now.tree || was.tree, t);
+    mixed.treeAlpha = (was.tree ? 1 - t : 0) + (now.tree ? t : 0);
+    return mixed;
+}
+
+// Phase, colours and sun/moon positions for one moment. sunX and moonX run from -1 (left) to 1.
+function skyState() {
+    const height = sin(dayNightCycle);
+    const rising = cos(dayNightCycle) > 0;
+    const phase = abs(height) < TWILIGHT ? (rising ? 'dawn' : 'dusk') : height > 0 ? 'day' : 'night';
+
+    // Full twilight at the horizon, giving way smoothly to day above and night below
+    const twilight = 1 - smooth01(abs(height) / 0.7);
+    const base = height > 0 ? SKY.day : SKY.night;
+    const glow = rising ? SKY.dawn : SKY.dusk;
+    const sky = { phase, height };
+    for (let key of ['top', 'low', 'light']) sky[key] = mixRgb(base[key], glow[key], twilight);
+
+    // Sun and moon share one arc, half a cycle apart. With reduced motion they stay put and fade.
+    const still = reducedMotion.matches;
+    const angle = ((dayNightCycle % TWO_PI) + TWO_PI) % TWO_PI;
+    const across = a => (a > PI * 1.5 ? a - TWO_PI : a) / PI * 2 - 1;
+    sky.sunX = still ? 0 : across(angle);
+    sky.moonX = still ? 0 : across((angle + PI) % TWO_PI);
+    sky.sunLift = still ? 0.8 : height;
+    sky.moonLift = still ? 0.8 : -height;
+    sky.sunAlpha = smooth01((height + (still ? 0 : 0.35)) / 0.3);
+    sky.moonAlpha = smooth01((-height + (still ? 0 : 0.35)) / 0.3);
+    sky.stars = smooth01((-height - 0.1) / 0.5);
+    return sky;
+}
+
+// View-only: cloud cover eases to the weather's value, and cues remember what was last shown
+let shownCover = null;
+let shownSeason = null;
+let shownPhase = null;
+let seasonCardTime = 0; // Milliseconds left
+let phaseCueTime = 0;
+const SEASON_CARD_MS = 2800;
+const PHASE_CUE_MS = 1200;
+
+function resetSkyCues() {
+    shownCover = shownSeason = shownPhase = null;
+    seasonCardTime = phaseCueTime = 0;
+}
+
+// Notice season and phase changes. Held while paused; a long gap counts as one frame, so
+// returning from a background tab neither skips a card nor leaves one stuck.
+function updateSkyCues() {
+    if (gamePaused) return;
+    const dt = min(deltaTime, 100);
+    seasonCardTime = max(0, seasonCardTime - dt);
+    phaseCueTime = max(0, phaseCueTime - dt);
+
+    const season = seasonIndex();
+    if (shownSeason !== null && season !== shownSeason) seasonCardTime = SEASON_CARD_MS;
+    shownSeason = season;
+    const phase = skyState().phase;
+    if (shownPhase !== null && phase !== shownPhase) phaseCueTime = PHASE_CUE_MS;
+    shownPhase = phase;
+
+    const ease = reducedMotion.matches || shownCover === null ? 1 : dt / 1500;
+    shownCover = (shownCover || 0) + (weather.cloudCover - (shownCover || 0)) * min(1, ease);
+}
+
+// Brief season title, drawn in the plant area under any messages. It takes no input.
+function drawSeasonCard(area) {
+    if (seasonCardTime <= 0 || gamePaused) return;
+    const m = metrics();
+    const season = SEASONS[seasonIndex()];
+    const age = SEASON_CARD_MS - seasonCardTime;
+    const alpha = reducedMotion.matches ? 1 : min(1, age / 300, seasonCardTime / 500);
+    const messages = min(notifications.length, toastZone ? toastZone.max : 0);
+    const w = min(270 * m.k, area.w - m.pad * 2);
+    const h = 52 * m.k;
+    const x = area.x + (area.w - w) / 2;
+    const y = area.y + m.pad + messages * (32 * m.k + 5);
+
+    push();
+    drawingContext.globalAlpha = alpha;
+    fill(14, 24, 18, 225);
+    stroke(...season.grass);
+    strokeWeight(2);
+    rect(x, y, w, h, 10);
+    noStroke();
+    textFont('Carter One');
+    textStyle(NORMAL);
+    textAlign(CENTER, CENTER);
+    fill(255);
+    fitText(`${season.icon} ${season.name.toUpperCase()}`, x + w / 2, y + h * 0.36, w - 20, 22 * m.k);
+    fill(215, 230, 215);
+    fitText(`Day ${floor(gameTime / DAY_TICKS)} • ${season.note}`, x + w / 2, y + h * 0.75, w - 20, 13 * m.k);
+    pop();
+}
+
+// Phase over season, in words as well as icons. Outlined for a moment when the phase changes.
+function drawSkyIndicator(r) {
+    const m = metrics();
+    const phase = PHASES[skyState().phase];
+    const season = SEASONS[seasonIndex()];
+    push();
+    fill(40, 58, 46);
+    if (phaseCueTime > 0 || seasonCardTime > 0) {
+        stroke(255, 225, 130);
+        strokeWeight(2);
+    } else noStroke();
+    rect(r.x, r.y, r.w, r.h, 6);
+    noStroke();
+    textFont('Carter One');
+    textAlign(CENTER, CENTER);
+    fill(255, 240, 200);
+    fitText(`${phase.icon} ${phase.name}`, r.x + r.w / 2, r.y + r.h * 0.29, r.w - 6, min(13 * m.k, r.h * 0.42));
+    fill(215, 240, 215);
+    fitText(`${season.icon} ${season.name}`, r.x + r.w / 2, r.y + r.h * 0.73, r.w - 6, min(13 * m.k, r.h * 0.42));
+    pop();
+}
+
+function rgbCss(c, alpha = 1) {
+    return `rgba(${round(c[0])}, ${round(c[1])}, ${round(c[2])}, ${alpha})`;
+}
+
+// Soft light over the scenery and plants. Labels and controls are drawn after it.
+function drawSceneLight(field) {
+    if (growLocation !== 'outdoor') return; // Grow lamps light the indoor room
+    const light = mixRgb(skyState().light, [205, 212, 222], (shownCover || 0) * 0.35);
+    if (min(...light) > 253) return;
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = rgbCss(light);
+    ctx.fillRect(field.x, field.y, field.w, field.h);
+    ctx.restore();
+}
+
+// The land only changes with the season and the window, so it is painted once and reused.
+// While one season gives way to the next it is repainted in small steps.
+const LAND_H = 220; // Tall enough for the highest hill
+const LAND_STEPS = 24;
+let landCanvas = null;
+let landKey = '';
+
+function landLayer(H) {
+    const into = gameTime % (DAY_TICKS * SEASON_DAYS);
+    const blending = gameTime >= DAY_TICKS * SEASON_DAYS && into < DAY_TICKS / 2;
+    const step = blending ? floor(into / (DAY_TICKS / 2) * LAND_STEPS) : LAND_STEPS;
+    const scale = pixelDensity();
+    const key = [width, H, scale, seasonIndex(), step].join();
+    if (key === landKey) return landCanvas;
+    landKey = key;
+    landCanvas = landCanvas || document.createElement('canvas');
+    landCanvas.width = ceil(width * scale); // Also clears it
+    landCanvas.height = ceil(LAND_H * scale);
+    const ctx = landCanvas.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.translate(0, LAND_H - H);
+    paintLand(ctx, H, seasonPalette());
+    return landCanvas;
+}
+
+function paintLand(ctx, H, land) {
+    const horizon = H - 100;
+    const disc = (x, y, r) => {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, TWO_PI);
+        ctx.fill();
+    };
+
+    // Hills
+    const hill = (c, step, crest) => {
+        ctx.fillStyle = rgbCss(c);
+        ctx.beginPath();
+        ctx.moveTo(0, horizon);
+        for (let x = 0; x < width + step; x += step) ctx.lineTo(x, horizon - crest(x));
+        ctx.lineTo(width + step, horizon);
+        ctx.fill();
+    };
+    hill(land.farHill, 25, x => sin(x * 0.01 + 1) * 40 + 60);
+    hill(land.nearHill, 20, x => sin(x * 0.015 + 3) * 30 + 40);
+
+    // Trees along the fence, bare in winter
+    const trees = ceil(width / 150);
+    ctx.strokeStyle = rgbCss(land.snow > 0.5 ? [120, 108, 104] : [92, 66, 46]);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    const spots = [];
+    for (let i = 0; i < trees; i++) spots.push([(i + 0.2 + fxNoise(3, i) * 0.6) * width / trees, H - 112, 34 + fxNoise(4, i) * 16]);
+    for (let [x, y, tall] of spots) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y - tall);
+        for (let side of [-1, 1]) {
+            ctx.moveTo(x, y - tall * 0.5);
+            ctx.lineTo(x + side * tall * 0.28, y - tall * 0.95);
+        }
+    }
+    ctx.stroke();
+    if (land.treeAlpha > 0) {
+        ctx.fillStyle = rgbCss(land.tree, land.treeAlpha);
+        for (let [x, y, tall] of spots) {
+            disc(x, y - tall, tall * 0.36);
+            disc(x - tall * 0.27, y - tall * 0.78, tall * 0.28);
+            disc(x + tall * 0.27, y - tall * 0.78, tall * 0.28);
+        }
+    }
+
+    // Field, furrows and soil texture
+    const soil = mixRgb(land.soil, [225, 232, 240], land.snow * 0.06);
+    ctx.fillStyle = rgbCss(soil);
+    ctx.fillRect(0, H - 100, width, 100);
+    ctx.strokeStyle = rgbCss(land.soil.map(v => v * 0.75));
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 0; x < width; x += 40) {
+        ctx.moveTo(x, H - 95);
+        ctx.lineTo(width * (0.3 + 0.4 * x / width), H - 140);
+    }
+    ctx.stroke();
+    ctx.fillStyle = land.snow > 0.5 ? 'rgba(240, 246, 252, 0.16)' : rgbCss(land.soil.map(v => v * 0.8), 0.5);
+    ctx.beginPath();
+    for (let i = 0; i < 30; i++) {
+        const x = fxNoise(5, i) * width, y = H - 92 + fxNoise(6, i) * 88, w = 3 + fxNoise(7, i) * 6;
+        ctx.moveTo(x + w, y);
+        ctx.ellipse(x, y, w, w * 0.45, 0, 0, TWO_PI);
+    }
+    ctx.fill();
+
+    // Grass edge, or a snow bank
+    ctx.fillStyle = rgbCss(land.grass);
+    ctx.fillRect(0, H - 110, width, 15);
+    [0.78, 0.92, 1.05].forEach((shade, k) => {
+        ctx.strokeStyle = rgbCss(land.grass.map(v => min(255, v * shade)));
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = k; i < width / 8; i += 3) {
+            const tall = (10 + fxNoise(8, i) * 8) * (1 - land.snow * 0.5);
+            const lean = fxNoise(9, i) * 6 - 3;
+            ctx.moveTo(i * 8, H - 109);
+            ctx.quadraticCurveTo(i * 8 + lean * 0.3, H - 110 - tall * 0.6, i * 8 + lean, H - 110 - tall);
+        }
+        ctx.stroke();
+    });
+
+    // Fence
+    ctx.fillStyle = 'rgb(120, 80, 50)';
+    for (let x = 0; x < width; x += 100) ctx.fillRect(x, H - 160, 8, 50);
+    ctx.fillStyle = 'rgb(110, 75, 45)';
+    ctx.fillRect(0, H - 140, width, 6);
+    ctx.fillRect(0, H - 120, width, 6);
+    if (land.snow > 0) {
+        ctx.fillStyle = `rgba(245, 250, 255, ${land.snow})`;
+        ctx.fillRect(0, H - 142, width, 3);
+        ctx.fillRect(0, H - 122, width, 3);
+        for (let x = 0; x < width; x += 100) ctx.fillRect(x - 1, H - 163, 10, 4);
+    }
+
+    // Blossom, fallen leaves or snow clumps along the grass
+    land.litter.forEach((c, k) => {
+        ctx.fillStyle = rgbCss(c);
+        ctx.beginPath();
+        for (let i = k; i < 24; i += 3) {
+            const x = fxNoise(10, i) * width, y = H - 98 - fxNoise(11, i) * 16;
+            ctx.moveTo(x + 3.5, y);
+            ctx.ellipse(x, y, 3.5, 2.6, 0, 0, TWO_PI);
+        }
+        ctx.fill();
+    });
+}
+
+// H is the scene's height; the ground meets the control panel. Everything is placed by fixed
+// noise, so nothing flickers, and shapes of one colour share a path to stay cheap on phones.
+function drawOutdoorScene(H) {
+    const ctx = drawingContext;
+    const sky = skyState();
+    const cover = shownCover === null ? weather.cloudCover : shownCover;
+    const drift = reducedMotion.matches ? 0 : gameTime;
+    const horizon = H - 100;
+    ctx.save();
+
+    // Sky, greyer under cloud
+    const grey = mixRgb([150, 160, 172], sky.light, 0.3).map((v, i) => v * sky.light[i] / 255);
+    const top = mixRgb(sky.top, grey, cover * 0.45);
+    const low = mixRgb(sky.low, grey, cover * 0.45);
+    const gradient = ctx.createLinearGradient(0, 0, 0, horizon);
+    for (let t of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(t, rgbCss(mixRgb(top, low, t * t)));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, horizon + 1);
+
+    const disc = (x, y, r) => {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, TWO_PI);
+        ctx.fill();
+    };
+
+    if (sky.stars > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.85 * sky.stars * (1 - cover * 0.7)})`;
+        ctx.beginPath();
+        for (let i = 0; i < 50; i++) ctx.rect((i * 57.3) % width, (i * 37.9) % horizon, 1.8, 1.8);
+        ctx.fill();
+    }
+
+    // Sun and moon cross left to right and set behind the hills
+    const rise = H - 160;
+    const peak = min(55, rise * 0.4);
+    const place = (x, lift) => [width / 2 + x * (width / 2 - 50), rise - lift * (rise - peak)];
+    if (sky.moonAlpha > 0) {
+        const [x, y] = place(sky.moonX, sky.moonLift);
+        ctx.globalAlpha = sky.moonAlpha;
+        ctx.fillStyle = 'rgba(200, 212, 255, 0.16)';
+        disc(x, y, 38);
+        ctx.fillStyle = '#e6e8f6';
+        disc(x, y, 22);
+        ctx.fillStyle = 'rgba(176, 180, 206, 0.7)';
+        disc(x - 8, y - 5, 6);
+        disc(x + 6, y + 3, 4);
+        disc(x - 3, y + 10, 3);
+    }
+    if (sky.sunAlpha > 0) {
+        const [x, y] = place(sky.sunX, sky.sunLift);
+        const warm = mixRgb([255, 140, 70], [255, 248, 190], smooth01(sky.height / 0.6));
+        ctx.globalAlpha = sky.sunAlpha;
+        ctx.fillStyle = rgbCss(warm, 0.22);
+        disc(x, y, 52);
+        ctx.fillStyle = rgbCss(warm, 0.4);
+        disc(x, y, 40);
+        ctx.fillStyle = rgbCss(mixRgb(warm, [255, 255, 235], 0.5));
+        disc(x, y, 28);
+        ctx.strokeStyle = rgbCss(warm, 0.5);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < 12; i++) {
+            const a = i / 12 * TWO_PI + drift * 0.01;
+            ctx.moveTo(x + cos(a) * 35, y + sin(a) * 35);
+            ctx.lineTo(x + cos(a) * 50, y + sin(a) * 50);
+        }
+        ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Clouds: more, denser and greyer as cover rises. drawSceneLight tints them later.
+    ctx.fillStyle = rgbCss(mixRgb([255, 255, 255], [176, 184, 196], cover), 0.45 + cover * 0.4);
+    const clouds = 3 + round(cover * 5);
+    for (let i = 0; i < clouds; i++) {
+        const x = (i * 0.37 % 1 * (width + 200) + drift * 0.4) % (width + 200) - 100;
+        const y = 45 + sin(i * 2.5) * min(32, horizon * 0.12);
+        ctx.beginPath();
+        for (let [dx, dy, w, h] of [[0, 0, 45, 22], [-32, 8, 34, 18], [32, 8, 34, 18], [-14, -9, 28, 18], [16, -7, 28, 17]]) {
+            ctx.moveTo(x + dx + w, y + dy);
+            ctx.ellipse(x + dx, y + dy, w, h, 0, 0, TWO_PI);
+        }
+        ctx.fill();
+    }
+
+    ctx.drawImage(landLayer(H), 0, H - LAND_H, width, LAND_H);
+    ctx.restore();
+}
 
 // === FROST+ RULES ===
 // Outdoor plants gather exposure while it is frosty, and damage along with it: less for hardier
@@ -1062,7 +1473,8 @@ class Plant {
         return floor(baseYield * healthMultiplier * this.buds.length * 0.5);
     }
 
-    display() {
+    // The growing screen draws labels itself, after the scene's light has been laid over the plants
+    display(withLabels = true) {
         const cues = plantCues(this);
         const seed = fxSeed(this);
         const budget = fxBudget();
@@ -1102,7 +1514,7 @@ class Plant {
         this.drawParticles(view);
 
         pop();
-        this.drawLabels(cues);
+        if (withLabels) this.drawLabels(cues);
         pop();
     }
 
@@ -1821,7 +2233,8 @@ function loadGame() {
         // Restore player data
         player = saveData.player;
         gameTime = saveData.gameTime;
-        dayNightCycle = saveData.dayNightCycle;
+        dayNightCycle = saveData.dayNightCycle || 0;
+        resetSkyCues();
         growLocation = saveData.growLocation;
         selectedStrain = saveData.selectedStrain;
         weather = saveData.weather;
@@ -2897,6 +3310,7 @@ function layoutPlants(area) {
 
 function drawGrowingScreen() {
     const g = growingLayout();
+    updateSkyCues();
 
     // Scenery is drawn in field coordinates, its ground meeting the control panel
     push();
@@ -2907,7 +3321,14 @@ function drawGrowingScreen() {
     // Update and display plants
     for (let plant of plants) plant.update();
     layoutPlants(g.plantArea);
-    for (let plant of plants) plant.display();
+    for (let plant of plants) plant.display(false);
+    drawSceneLight(g.field);
+    for (let plant of plants) {
+        push();
+        translate(plant.x, plant.y);
+        plant.drawLabels(plantCues(plant));
+        pop();
+    }
 
     drawTopUI(g);
     drawPlantDetails(selectedPlant, g.details);
@@ -2923,6 +3344,7 @@ function drawGrowingScreen() {
         h: toastH,
         max: constrain(floor(g.plantArea.h * 0.4 / (toastH + 5)), 1, 3)
     };
+    drawSeasonCard(g.plantArea);
 }
 
 // H is the scenery height; the ground occupies its last ~100px.
@@ -3045,258 +3467,7 @@ function drawScenery(H) {
             ellipse(width / 2, hY, width * 0.8, 40);
         }
     } else {
-        // Outdoor environment - enhanced realistic graphics
-        let timeOfDay = (sin(dayNightCycle) + 1) / 2; // 0 = night, 1 = day
-
-        // Enhanced sky colors with more vibrant sunset/sunrise transitions
-        let dayTopColor = color(87, 167, 230);      // Bright blue
-        let dayBottomColor = color(165, 210, 240);  // Light blue horizon
-        let sunsetTopColor = color(255, 140, 100);  // Orange-pink
-        let sunsetBottomColor = color(255, 200, 150); // Peachy horizon
-        let nightTopColor = color(10, 15, 45);      // Deep night blue
-        let nightBottomColor = color(50, 55, 85);   // Lighter night horizon
-
-        let topColor, bottomColor;
-
-        // Determine sky colors based on time
-        if (timeOfDay > 0.6) {
-            // Full daytime
-            topColor = dayTopColor;
-            bottomColor = dayBottomColor;
-        } else if (timeOfDay > 0.4) {
-            // Sunrise
-            let sunriseMix = map(timeOfDay, 0.4, 0.6, 0, 1);
-            topColor = lerpColor(sunsetTopColor, dayTopColor, sunriseMix);
-            bottomColor = lerpColor(sunsetBottomColor, dayBottomColor, sunriseMix);
-        } else if (timeOfDay > 0.15) {
-            // Sunset
-            let sunsetMix = map(timeOfDay, 0.15, 0.4, 0, 1);
-            topColor = lerpColor(nightTopColor, sunsetTopColor, sunsetMix);
-            bottomColor = lerpColor(nightBottomColor, sunsetBottomColor, sunsetMix);
-        } else {
-            // Full nighttime
-            topColor = nightTopColor;
-            bottomColor = nightBottomColor;
-        }
-
-        // Gradient sky with smooth transitions
-        for (let y = 0; y < H - 100; y++) {
-            let inter = map(y, 0, H - 100, 0, 1);
-            let c = lerpColor(topColor, bottomColor, inter * inter); // Quadratic for more realistic
-            stroke(c);
-            line(0, y, width, y);
-        }
-
-        // Distant mountains/hills for depth
-        noStroke();
-        fill(70, 120, 90, 180 * timeOfDay);
-        beginShape();
-        vertex(0, H - 100);
-        for (let x = 0; x <= width; x += 50) {
-            let hillHeight = sin(x * 0.01 + 1) * 40 + 60;
-            vertex(x, H - 100 - hillHeight);
-        }
-        vertex(width, H - 100);
-        endShape(CLOSE);
-
-        // Second layer of closer hills
-        fill(90, 140, 100, 200 * timeOfDay);
-        beginShape();
-        vertex(0, H - 100);
-        for (let x = 0; x <= width; x += 40) {
-            let hillHeight = sin(x * 0.015 + 3) * 30 + 40;
-            vertex(x, H - 100 - hillHeight);
-        }
-        vertex(width, H - 100);
-        endShape(CLOSE);
-
-        // Beautiful clouds during day with variety
-        if (timeOfDay > 0.3) {
-            noStroke();
-            for (let i = 0; i < 7; i++) {
-                let cx = (i * 180 + gameTime * 0.4) % (width + 150) - 75;
-                let cy = 50 + sin(i * 2.5) * 50;
-                let cloudOpacity = 180 * timeOfDay;
-
-                // Fluffy cloud shape
-                fill(255, 255, 255, cloudOpacity * 0.9);
-                ellipse(cx, cy, 90, 45);
-                ellipse(cx - 30, cy + 8, 70, 40);
-                ellipse(cx + 30, cy + 8, 70, 40);
-                ellipse(cx - 15, cy - 5, 60, 35);
-                ellipse(cx + 15, cy - 5, 60, 35);
-
-                // Cloud highlights
-                fill(255, 255, 255, cloudOpacity);
-                ellipse(cx - 10, cy - 8, 40, 25);
-                ellipse(cx + 10, cy - 8, 40, 25);
-            }
-        }
-        
-        // Sun or Moon traveling in arc across sky
-        push();
-        // Calculate position in arc - goes from left to right
-        let arcProgress = (dayNightCycle % TWO_PI) / TWO_PI; // 0 to 1 through full cycle
-        
-        // X position: travels from left (50) to right (width - 50)
-        let celestialX = map(arcProgress, 0, 1, 50, width - 50);
-        
-        // Y position: arc shape - highest at middle of sky
-        // Use sine for arc, with adjustments for realistic trajectory
-        let arcHeight = sin(arcProgress * PI); // 0 at horizons, 1 at peak
-        let celestialY = map(arcHeight, 0, 1, H - 80, 60);
-        
-        if (timeOfDay > 0.2) {
-            // Sun with corona - only visible during day
-            noStroke();
-            fill(255, 255, 100, 80);
-            ellipse(celestialX, celestialY, 100, 100);
-            fill(255, 255, 150, 120);
-            ellipse(celestialX, celestialY, 80, 80);
-            fill(255, 255, 200);
-            ellipse(celestialX, celestialY, 60, 60);
-            fill(255, 255, 230);
-            ellipse(celestialX, celestialY, 50, 50);
-            
-            // Sun rays rotating
-            stroke(255, 255, 200, 100);
-            strokeWeight(2);
-            for (let i = 0; i < 12; i++) {
-                let angle = (i / 12) * TWO_PI + gameTime * 0.01;
-                let x1 = celestialX + cos(angle) * 35;
-                let y1 = celestialY + sin(angle) * 35;
-                let x2 = celestialX + cos(angle) * 50;
-                let y2 = celestialY + sin(angle) * 50;
-                line(x1, y1, x2, y2);
-            }
-        } else {
-            // Moon with craters - visible at night
-            // Moon follows same arc but on opposite side
-            let moonProgress = (arcProgress + 0.5) % 1; // Offset by half cycle
-            let moonX = map(moonProgress, 0, 1, 50, width - 50);
-            let moonArcHeight = sin(moonProgress * PI);
-            let moonY = map(moonArcHeight, 0, 1, H - 80, 60);
-            
-            noStroke();
-            fill(220, 220, 240, 200);
-            ellipse(moonX, moonY, 45, 45);
-            fill(200, 200, 220, 150);
-            ellipse(moonX - 8, moonY - 5, 12, 12);
-            ellipse(moonX + 6, moonY + 3, 8, 8);
-            ellipse(moonX - 3, moonY + 10, 6, 6);
-            
-            // Stars
-            fill(255, 255, 255, 200 * (1 - timeOfDay));
-            for (let i = 0; i < 50; i++) {
-                let sx = (i * 57.3) % width;
-                let sy = (i * 37.9) % (H - 100);
-                ellipse(sx, sy, 2, 2);
-            }
-        }
-        pop();
-
-        // Farm field ground layers with agricultural features
-        noStroke();
-
-        // Rich topsoil layer
-        fill(101, 67, 33);
-        rect(0, H - 95, width, 95);
-
-        // Plowed field furrows/crop rows
-        stroke(80, 50, 25);
-        strokeWeight(2);
-        let furrowSpacing = 40;
-        for (let i = 0; i < width; i += furrowSpacing) {
-            // Perspective furrows that get closer together in distance
-            let startX = i;
-            let endX = map(i, 0, width, width * 0.3, width * 0.7);
-            line(startX, H - 95, endX, H - 140);
-        }
-
-        // Soil texture variation between rows
-        noStroke();
-        for (let i = 0; i < 30; i++) {
-            fill(random(80, 120), random(50, 80), random(25, 45), random(30, 80));
-            let sx = random(width);
-            let sy = random(H - 95, H);
-            ellipse(sx, sy, random(5, 15), random(3, 8));
-        }
-
-        // Farm field edge with grass border
-        let grassBaseColor = lerpColor(color(65, 150, 30), color(85, 180, 40), timeOfDay);
-        fill(grassBaseColor);
-        rect(0, H - 110, width, 15);
-
-        // Grass texture patches along edge
-        fill(red(grassBaseColor) - 10, green(grassBaseColor) - 10, blue(grassBaseColor) - 10, 100);
-        for (let i = 0; i < 15; i++) {
-            let gx = random(width);
-            ellipse(gx, H - 105, random(20, 50), random(8, 12));
-        }
-
-        // Grass/weeds growing along field edge
-        for (let i = 0; i < width; i += 8) {
-            let bladeHeight = random(10, 18);
-            let bladeColor = lerpColor(
-                color(50, 130, 25),
-                color(80, 170, 35),
-                random()
-            );
-            stroke(bladeColor);
-            strokeWeight(random(1, 2.5));
-            let bendX = random(-3, 3);
-            let bendY = H - 110 - bladeHeight;
-
-            // Curved grass blade
-            noFill();
-            beginShape();
-            vertex(i, H - 110);
-            vertex(i + bendX * 0.3, H - 110 - bladeHeight * 0.3);
-            vertex(i + bendX * 0.6, H - 110 - bladeHeight * 0.7);
-            vertex(i + bendX, bendY);
-            endShape();
-        }
-
-        // Farm fence in background
-        noStroke();
-        fill(120, 80, 50);
-        // Fence posts
-        for (let i = 0; i < width; i += 100) {
-            rect(i, H - 160, 8, 50);
-        }
-        // Horizontal fence rails
-        fill(110, 75, 45);
-        rect(0, H - 140, width, 6);
-        rect(0, H - 120, width, 6);
-
-        // Wildflowers scattered in grass (daytime only)
-        if (timeOfDay > 0.5) {
-            noStroke();
-            for (let i = 0; i < 12; i++) {
-                let fx = (i * 67 + gameTime * 0.1) % width;
-                let fy = H - 110 - random(5, 12);
-
-                // Flower colors - yellows, purples, whites
-                let flowerColors = [
-                    color(255, 220, 50),
-                    color(200, 100, 255),
-                    color(255, 255, 255),
-                    color(255, 150, 200)
-                ];
-                let flowerColor = random(flowerColors);
-
-                // Flower petals
-                fill(flowerColor);
-                for (let p = 0; p < 5; p++) {
-                    let angle = (p / 5) * TWO_PI;
-                    ellipse(fx + cos(angle) * 2, fy + sin(angle) * 2, 4, 4);
-                }
-
-                // Flower center
-                fill(255, 200, 50);
-                ellipse(fx, fy, 3, 3);
-            }
-        }
+        drawOutdoorScene(H);
     }
 }
 
@@ -3326,15 +3497,16 @@ function drawTopUI(g) {
     const row = m.btn + 6; // First row shares its height with the pause button
     const pauseW = m.btn + m.pad * 2;
     const money = `💰 $${player.money}`;
-    const day = `📅 Day ${floor(gameTime / 180)}`;
+    const day = `📅 Day ${floor(gameTime / DAY_TICKS)}`;
     textAlign(LEFT, CENTER);
     let chipArea;
     if (g.twoRowHud) {
-        const half = (width - pauseW - m.pad) / 2;
+        const third = (width - pauseW - m.pad) / 3;
         fill(255, 215, 0);
-        fitText(money, m.pad, row / 2, half - m.pad, 18 * m.k);
+        fitText(money, m.pad, row / 2, third - m.pad, 18 * m.k);
         fill(180, 255, 180);
-        fitText(day, m.pad + half, row / 2, half - m.pad, 16 * m.k);
+        fitText(day, m.pad + third, row / 2, third - m.pad, 16 * m.k);
+        drawSkyIndicator({ x: m.pad + third * 2, y: 4, w: third - m.pad, h: row - 8 });
         chipArea = { x: m.pad, y: row, w: width - m.pad * 2, h: g.hudH - row - 5 };
     } else {
         const statW = min(170 * m.k, width * 0.2);
@@ -3342,7 +3514,9 @@ function drawTopUI(g) {
         fitText(money, m.pad, row * 0.3, statW - m.pad * 2, 18 * m.k);
         fill(180, 255, 180);
         fitText(day, m.pad, row * 0.72, statW - m.pad * 2, 14 * m.k);
-        const w = min(110 * m.k * 6, width - statW - pauseW);
+        const skyW = 82 * m.k;
+        drawSkyIndicator({ x: statW, y: 4, w: skyW, h: row - 8 });
+        const w = min(110 * m.k * 6, width - statW - skyW - m.pad - pauseW);
         chipArea = { x: width - pauseW - w, y: row * 0.2, w, h: row * 0.6 };
     }
 
