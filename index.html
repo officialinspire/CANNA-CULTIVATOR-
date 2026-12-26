@@ -26,6 +26,8 @@
     <meta name="twitter:description" content="CANNA-CULTIVATOR is a cannabis cultivation simulator. Grow, breed, and harvest your own strains in this immersive browser game.">
     <meta name="twitter:image" content="https://officialinspire.github.io/CANNA-CULTIVATOR-/CANNA-CULTIVATOR-TITLE-CARD.jpg">
 
+    <link rel="preload" href="assets/fonts/caprasimo.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="assets/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="styles.css">
     <!-- Deferred so the start screen never waits for them -->
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
@@ -34,8 +36,7 @@
 <body>
     <!-- Start screen: one full-window button -->
     <button id="tapToStart" type="button" autofocus>
-        <span class="tap-icon" aria-hidden="true">🌿</span>
-        <span class="tap-title">CANNA-CULTIVATOR</span>
+        <span class="tap-title" aria-label="CANNA-CULTIVATOR"><span>CANNA</span><span>CULTIVATOR</span></span>
         <span class="tap-instruction">Touch to Start</span>
     </button>
 

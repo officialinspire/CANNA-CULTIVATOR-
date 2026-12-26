@@ -2634,8 +2634,8 @@ class Plant {
 
 // === INTERFACE STYLE ===
 // Charcoal and forest surfaces, ivory text, mint for selection and focus, amber for the main action.
-const TITLE_FONT = 'Bangers';
-const UI_FONT = 'Figtree, system-ui, sans-serif'; // Loaded in two weights: 600 as normal, 800 as bold
+const TITLE_FONT = 'Caprasimo, Georgia, serif'; // One weight, for titles and the title screen's main buttons
+const UI_FONT = 'Figtree, system-ui, sans-serif'; // Two weights: 600 as normal, 800 as bold
 const UI = {
     bg: [17, 22, 20],
     surface: [27, 38, 32],
@@ -2657,6 +2657,25 @@ const BUTTON_LOOKS = {
     disabled: { fill: [30, 34, 32], edge: [50, 57, 53], ink: [142, 149, 141] }
 };
 
+// Line icons for the title's small buttons, on a 24 x 24 grid
+const MENU_ICONS = {
+    strains: 'M12 21V10M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13M12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5M7 21H17',
+    achievements: 'M7 4H17V9.5A5 5 0 0 1 7 9.5ZM7 5.5H3.5V7A3.5 3.5 0 0 0 7 10.5M17 5.5H20.5V7A3.5 3.5 0 0 1 17 10.5M12 14.5V18M8 20.5H16M9.5 20.5C9.5 19 10.5 18 12 18C13.5 18 14.5 19 14.5 20.5',
+    settings: 'M3 7H12M18 7H21M3 17H6M12 17H21M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2M9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2'
+};
+
+function drawMenuIcon(name, cx, cy, size) {
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.translate(cx - size / 2, cy - size / 2);
+    ctx.scale(size / 24, size / 24);
+    ctx.lineWidth = 2;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = rgbCss(UI.amber);
+    ctx.stroke(new Path2D(MENU_ICONS[name]));
+    ctx.restore();
+}
+
 // === BUTTON CLASS ===
 class Button {
     // look: a BUTTON_LOOKS name. A label may start with an icon and a space ('🛒 Shop').
@@ -2672,6 +2691,8 @@ class Button {
         this.selected = false; // Active tab or switch
         this.ghost = false;
         this.stacked = false; // Icon above the words, whatever the width
+        this.icon = ''; // A MENU_ICONS name, drawn in place of an emoji
+        this.titled = false; // Set in the title font
         this.note = ''; // Second line: a cost, a count, or why it cannot be used
         this.textSize = 0; // Label size shared by a group, or 0 to fit this button alone
         this.suggested = false; // Ringed in amber: what the selected plant needs
@@ -2739,6 +2760,20 @@ class Button {
         const cx = this.x + this.w / 2;
         const room = this.w - 10;
         const parts = /^(\P{L}+) (.*\p{L}.*)$/u.exec(this.label);
+        if (this.titled) {
+            textFont(TITLE_FONT);
+            textStyle(NORMAL);
+            fitText(this.label, cx, y + h * (this.note ? 0.36 : 0.5), room, min(h * (this.note ? 0.42 : 0.48), 25 * m.k));
+            if (!this.note) return;
+            textFont(UI_FONT);
+            fitText(this.note, cx, y + h * 0.76, room, min(13 * m.k, h * 0.26));
+            return;
+        }
+        if (this.icon) {
+            drawMenuIcon(this.icon, cx, y + h * 0.34, min(22 * m.k, h * 0.46));
+            fitText(this.label, cx, y + h * 0.77, this.w - 6, min(12.5 * m.k, h * 0.28));
+            return;
+        }
         if (this.note) {
             fitText(this.label, cx, y + h * 0.33, this.w - 6, this.textSize || min(15 * m.k, h * 0.36));
             textStyle(this.look === 'primary' && !this.dimmed ? BOLD : NORMAL);
@@ -3142,7 +3177,7 @@ function requestSave() {
         return;
     }
     openModal({
-        title: 'REPLACE SAVED GAME?',
+        title: 'Replace saved game?',
         text: 'There is one save slot, and it holds a different game. Replacing it cannot be undone.',
         rows: [['Saved game', saveCheck.summary], ['This game', gameSummary(player.money, gameTime, plants.length)]],
         confirm: 'Replace save', danger: true, run: saveGame
@@ -3161,7 +3196,7 @@ function requestQuit() {
         return;
     }
     openModal({
-        title: 'LEAVE THIS GAME?',
+        title: 'Leave this game?',
         text: ownsSave ? 'Anything since your last save will be lost.' : 'This game has not been saved, so all of it will be lost.',
         rows: [['This game', gameSummary(player.money, gameTime, plants.length)]],
         confirm: 'Leave game', danger: true, run: leave
@@ -4085,7 +4120,7 @@ function drawAchievementsScreen() {
     const grid = gridLayout(area, ACHIEVEMENTS.length, 265 * m.k, 78 * m.k, 420 * m.k, 120 * m.k);
     const { page, items } = pageOf('achievements', ACHIEVEMENTS.length, grid);
     const count = ACHIEVEMENTS.filter(a => a.id in record.earned).length;
-    drawHeader('ACHIEVEMENTS', `Earned: ${count} / ${ACHIEVEMENTS.length}`);
+    drawHeader('Achievements', `Earned: ${count} / ${ACHIEVEMENTS.length}`);
 
     for (let { index, cell } of items) {
         const a = ACHIEVEMENTS[index];
@@ -4249,11 +4284,13 @@ function setup() {
 }
 
 // Added from here, not index.html: a slow font server would hold back the load event p5 waits for
+// Declared in styles.css and served from assets/fonts. Text drawn on a canvas does not reliably
+// make a browser fetch a font, so ask for them here.
 function loadFonts() {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'https://fonts.googleapis.com/css2?family=Bangers&family=Figtree:wght@600;800&display=swap';
-    document.head.append(link);
+    if (!document.fonts) return;
+    for (let font of ['16px Caprasimo', '600 16px Figtree', '800 16px Figtree']) {
+        document.fonts.load(font).catch(() => console.log('Font unavailable:', font));
+    }
 }
 
 function draw() {
@@ -4595,7 +4632,77 @@ function drawTitleBackdrop(m) {
 
     // Darken behind the text and buttons
     if (m.portrait) linearScrim(0, 0, 0, height, [[0, 0.8], [0.3, 0.66], [0.45, 0], [0.55, 0], [0.75, 0.6], [1, 0.9]]);
-    else linearScrim(0, 0, width * 0.62, 0, [[0, 0.8], [0.6, 0.62], [0.75, 0.56], [1, 0]]);
+    else {
+        // Eased, so that the scene has no visible edge where the shade ends
+        linearScrim(0, 0, width * 0.66, 0, [[0, 0.68], [0.4, 0.64], [0.68, 0.56], [0.84, 0.24], [0.94, 0.06], [1, 0]]);
+        linearScrim(0, height * 0.4, 0, height, [[0, 0], [1, 0.45]]);
+    }
+    ctx.restore();
+}
+
+// The name in gold with a deep green edge, as on the title card: two lines set to one width, then
+// the subtitle between rules. sits: where it goes in any spare height, 0 top to 1 bottom.
+const WORDMARK = ['CANNA', 'CULTIVATOR'];
+
+function drawWordmark(box, sits) {
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+
+    // Measured by the ink, so both lines meet the same two edges
+    const lines = WORDMARK.map(word => {
+        ctx.font = `100px ${TITLE_FONT}`;
+        const ink = ctx.measureText(word);
+        return { word, left: ink.actualBoundingBoxLeft / 100, wide: (ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight) / 100,
+            tall: ink.actualBoundingBoxAscent / 100, low: ink.actualBoundingBoxDescent / 100 };
+    });
+    const edge = 0.016, drop = 0.018; // Green outline and depth, as shares of the width
+    const gap = 0.055, sub = 0.115;
+    const shares = lines.reduce((sum, line) => sum + (line.tall + line.low) / line.wide, 0) + gap + sub + edge * 2 + drop;
+    const full = min(box.w, box.h / shares);
+    const w = full * (1 - edge * 2);
+    const x = box.x + (sits === 0 ? (box.w - w) / 2 : full * edge);
+    let y = box.y + (box.h - full * shares) * sits + full * edge;
+
+    for (let line of lines) {
+        const size = w / line.wide;
+        const tall = line.tall * size;
+        const at = [line.word, x + line.left * size, y + tall];
+        ctx.font = `${size}px ${TITLE_FONT}`;
+        ctx.strokeStyle = ctx.fillStyle = '#0b2a19';
+        ctx.lineWidth = full * edge * 2;
+        const steps = ceil(full * drop);
+        for (let i = steps; i >= 0; i -= 2) ctx.strokeText(at[0], at[1], at[2] + i);
+        const gold = ctx.createLinearGradient(0, y, 0, y + tall);
+        gold.addColorStop(0, '#fff3c4');
+        gold.addColorStop(0.45, '#ffd25e');
+        gold.addColorStop(1, '#ee9a2e');
+        ctx.fillStyle = gold;
+        ctx.fillText(...at);
+        y += tall + line.low * size + full * gap;
+    }
+
+    // Subtitle, with rules out to the edges of the name
+    y += full * (drop + sub * 0.36);
+    ctx.font = `600 100px ${UI_FONT}`;
+    const words = 'Cannabis Cultivation Simulator';
+    const size = max(10, min(full * 0.052, 24));
+    const wordsW = ctx.measureText(words).width * size / 100;
+    ctx.font = `600 ${size}px ${UI_FONT}`;
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(3, 14, 9, 0.95)'; // The far trees come close behind it
+    ctx.shadowBlur = size * 0.6 * pixelDensity();
+    for (let pass = 0; pass < 2; pass++) {
+        ctx.fillStyle = rgbCss(UI.ink);
+        ctx.fillText(words, x + (w - wordsW) / 2, y);
+    }
+    const rule = (w - wordsW) / 2 - size * 0.7;
+    if (rule > size * 0.5) {
+        ctx.fillStyle = rgbCss(UI.amber);
+        for (let left of [x, x + w - rule]) ctx.fillRect(left, y - 1, rule, max(1.5, size * 0.09));
+    }
     ctx.restore();
 }
 
@@ -4608,22 +4715,22 @@ function drawTitleScreen() {
     drawTitleBackdrop(m);
 
     // The main action has the top row to itself: Continue with a save, otherwise New Game
-    const newGame = { id: 'new', label: 'New Game', action: () => {
+    const newGame = { id: 'new', label: 'New game', action: () => {
         playButtonSFX();
         gameState = 'strainSelect';
     } };
-    const rows = hasSavedGame() ? [[{ id: 'continue', label: '▶ Continue', note: saveCheck.summary, look: 'primary', action: () => {
+    const rows = hasSavedGame() ? [[{ id: 'continue', label: 'Continue', note: saveCheck.summary, look: 'primary', action: () => {
         playButtonSFX();
         loadGame();
     } }], [newGame]] : [[{ ...newGame, look: 'primary' }]];
-    rows.push([{ id: 'strains', label: '🧬 Strains', look: 'quiet', action: () => {
+    rows.push([{ id: 'strains', icon: 'strains', label: 'Strains', look: 'quiet', action: () => {
         playButtonSFX();
         const save = readSave();
         titleSavedPlayer = save && save.player;
         previousGameState = 'titleScreen';
         gameState = 'strainList';
-    } }, { id: 'achievements', label: '🏆 Achievements', look: 'quiet', action: () => openAchievements('titleScreen') },
-    { id: 'settings', label: '⚙️ Settings', look: 'quiet', action: () => {
+    } }, { id: 'achievements', icon: 'achievements', label: 'Achievements', look: 'quiet', action: () => openAchievements('titleScreen') },
+    { id: 'settings', icon: 'settings', label: 'Settings', look: 'quiet', action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
@@ -4643,7 +4750,8 @@ function drawTitleScreen() {
         const y = r === 0 ? top : top + mainH + m.gap + (r - 1) * (btnH + m.gap);
         return row.map((e, i) => {
             const btn = new Button(colX + i * (w + m.gap), y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
-            btn.stacked = row.length > 1;
+            btn.icon = e.icon || '';
+            btn.titled = !e.icon;
             if (e.note) btn.note = e.note;
             return btn;
         });
@@ -4653,33 +4761,10 @@ function drawTitleScreen() {
     const toastW = min(340 * m.k, m.portrait ? width - m.pad * 2 : width * 0.44);
     toastZone = { x: m.portrait ? (width - toastW) / 2 : width - toastW - m.pad, y: m.pad, w: toastW, h: 34 * m.k, max: 1 };
 
-    // Two-line title and subtitle above the buttons
+    // The name fills the space above the buttons
     const textTop = m.portrait ? toastZone.y + toastZone.h + m.pad : m.pad;
-    const free = top - m.gap - textTop;
-    textFont(TITLE_FONT);
-    textSize(100);
-    const lines = ['CANNA-', 'CULTIVATOR!'];
-    const size = min(colW * 0.97 / (textWidth(lines[1]) / 100), free * (m.portrait ? 0.24 : 0.34), 104 * m.k);
-    const lineH = size * 0.95;
-    const subSize = min(19 * m.k, max(11, size * 0.32));
-    const blockH = lineH * 2 + subSize * 1.8;
-    let y = textTop + (m.portrait ? 0 : max(0, (free - blockH) / 2)) + lineH / 2;
-    const textX = m.portrait ? width / 2 : colX;
-    textAlign(m.portrait ? CENTER : LEFT, CENTER);
-    strokeJoin(ROUND);
-    for (let [i, line] of lines.entries()) {
-        textSize(size);
-        stroke(4, 22, 12, 230);
-        strokeWeight(size * 0.13);
-        fill(...(i === 0 ? UI.mint : UI.ink));
-        text(line, textX, y);
-        y += lineH;
-    }
-    textFont(UI_FONT);
-    stroke(4, 22, 12, 200);
-    strokeWeight(3);
-    fill(...UI.ink);
-    fitText('Cannabis Cultivation Simulator', textX, y - lineH / 2 + subSize * 1.05, colW, subSize, 10);
+    const box = { x: colX, y: textTop, w: colW, h: top - m.gap * 1.5 - textTop };
+    drawWordmark(box, m.portrait ? 0 : 0.5);
     pop();
 }
 
@@ -4706,7 +4791,7 @@ function drawStrainSelect() {
     const m = metrics();
     // Always show the 3 starter strains on first selection
     const strains = STARTER_STRAINS;
-    const area = drawHeader('CHOOSE YOUR STARTER', 'Pick the strain for your first plant');
+    const area = drawHeader('Choose your starter', 'Pick the strain for your first plant');
     area.h -= m.btn + m.gap;
 
     const grid = gridLayout(area, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
@@ -4748,7 +4833,7 @@ function drawLocationSelect() {
     buttons = [];
 
     const m = metrics();
-    const area = drawHeader('CHOOSE A LOCATION', `Growing ${selectedStrain}`);
+    const area = drawHeader('Choose a location', `Growing ${selectedStrain}`);
     area.h -= m.btn + m.gap;
     const options = [
         {
@@ -5631,7 +5716,7 @@ function drawSeedSelectScreen() {
     const key = tab === 'frost' ? 'seeds-frost' : 'seeds';
     const grid = gridLayout(area, shown.length, cardW, 160 * m.k, 250 * m.k, 250 * m.k);
     const { page, items } = pageOf(key, shown.length, grid);
-    drawHeader('PLANT A SEED', `Seeds available: ${player.inventory.seeds.length}`);
+    drawHeader('Plant a seed', `Seeds available: ${player.inventory.seeds.length}`);
 
     for (let { index, cell } of items) {
         const g = shown[index];
@@ -5675,7 +5760,7 @@ function drawShop() {
         : gridLayout(area, count, min(190 * m.k, (area.w - m.gap) / 2), 92 * m.k, 280 * m.k, 140 * m.k);
     const key = selling ? 'sell' : 'buy';
     const { page, items: visible } = pageOf(key, count, grid);
-    drawHeader('GROW SHOP', `💰 Balance: $${player.money}`);
+    drawHeader('Grow shop', `💰 Balance: $${player.money}`);
 
     drawTabs(tabY, [{ id: 'buy', label: 'Buy supplies' }, { id: 'sell', label: `Sell harvest (${player.harvestedWeed.length})` }],
         shopTab, id => { shopTab = id; });
@@ -5768,7 +5853,7 @@ function buyItem(type, amount, cost) {
 // The one costly thing in the shop, bought once
 function confirmLights() {
     openModal({
-        title: 'BUY BETTER LIGHTS?',
+        title: 'Buy better lights?',
         text: growLocation === 'indoor' ? 'Raises the power of your grow lights to 150% for the rest of this game.'
             : 'Lights only help indoors, and you are growing outdoors.',
         rows: [['Price', '$200'], ['Balance after', `$${(player.money - 200).toLocaleString('en-US')}`]],
@@ -5858,7 +5943,7 @@ function drawPauseMenu() {
     const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
     const rows = ceil(entries.length / cols);
     const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470) * m.k);
-    const area = drawHeader('PAUSED', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
+    const area = drawHeader('Paused', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
     buttons = entries.map(([id, label, look, action], i) => {
@@ -5877,7 +5962,7 @@ function drawSettingsMenu() {
 
     const m = metrics();
     const inner = drawPanel(560 * m.k, 580 * m.k);
-    const area = drawHeader('SETTINGS', null, inner);
+    const area = drawHeader('Settings', null, inner);
     const free = area.h - m.btn - m.gap;
     const shareRow = free / 6 < m.btn; // Short windows: all the switches on one row
     const shareBack = free / 4 < m.btn; // The shortest: Back joins them
@@ -5990,7 +6075,7 @@ function drawStrainListMenu() {
     const key = strainTab === 'all' ? 'strains' : 'strains-' + strainTab;
     const grid = gridLayout(area, shown.length, cardW, 98 * m.k, 260 * m.k, 220 * m.k);
     const { page, items } = pageOf(key, shown.length, grid);
-    drawHeader('STRAIN COLLECTION', `Unlocked: ${unlocked.length} / ${allStrains.length}`);
+    drawHeader('Strain collection', `Unlocked: ${unlocked.length} / ${allStrains.length}`);
 
     if (shown.length === 0) {
         textFont(UI_FONT);
@@ -6029,7 +6114,7 @@ function drawHybridizationScreen() {
     } };
 
     if (breedable.length < 2) {
-        drawHeader('HYBRIDIZATION LAB', 'Cross-breed two plants to create new strains');
+        drawHeader('Hybridization lab', 'Cross-breed two plants to create new strains');
         textFont(UI_FONT);
         fill(...UI.ink);
         fitParagraph('You need at least 2 plants at harvest stage to hybridize!', area, 18 * m.k);
@@ -6041,7 +6126,7 @@ function drawHybridizationScreen() {
     const grid = gridLayout(area, breedable.length, 150 * m.k, 140 * m.k, 240 * m.k, 280 * m.k);
     const { page, items } = pageOf('hybrid', breedable.length, grid);
     const bothPicked = parents[0] && parents[1];
-    drawHeader('HYBRIDIZATION LAB', bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
+    drawHeader('Hybridization lab', bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
         'Select two plants to cross-breed');
 
     textFont(UI_FONT);
