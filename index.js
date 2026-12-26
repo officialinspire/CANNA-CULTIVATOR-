@@ -806,17 +806,19 @@ const LEAFLETS = {
     7: [[0, 1], [0.52, 0.88], [1.07, 0.66], [1.75, 0.4]],
     9: [[0, 1], [0.4, 0.92], [0.83, 0.76], [1.32, 0.55], [1.95, 0.34]]
 };
-// How full the flowers are: spread is a cola's half-width for a length of 1
+// How a strain's budDensity reads: spread is a cola's half-width for a length of 1, rows how many
+// tiers of clusters it stacks, nug a cluster's size against the width there (small ones leave the
+// stem showing between them), resin the trichomes on each bract
 const FLOWER_FORMS = {
-    'loose': { spread: 0.2, rows: 6, calyx: 0.44, resin: 14 },
-    'medium': { spread: 0.25, rows: 7, calyx: 0.46, resin: 18 },
-    'dense': { spread: 0.29, rows: 8, calyx: 0.46, resin: 22 },
-    'very dense': { spread: 0.33, rows: 9, calyx: 0.46, resin: 26 },
-    'crystalline': { spread: 0.33, rows: 9, calyx: 0.46, resin: 60 }
+    'loose': { spread: 0.23, rows: 3, nug: 0.62, resin: 1 },
+    'medium': { spread: 0.26, rows: 3, nug: 0.74, resin: 1.3 },
+    'dense': { spread: 0.29, rows: 4, nug: 0.76, resin: 1.6 },
+    'very dense': { spread: 0.33, rows: 4, nug: 0.84, resin: 2 },
+    'crystalline': { spread: 0.33, rows: 4, nug: 0.84, resin: 5 }
 };
 
-// The main cola is drawn much larger, so it is built from more, smaller calyxes
-const topCola = form => ({ ...form, rows: round(form.rows * 1.6), calyx: form.calyx * 0.7, resin: form.resin * 1.6, pistils: 0.36 });
+// The main cola is drawn much larger, so it stacks more, smaller clusters
+const topCola = form => ({ ...form, rows: form.rows + 1, nug: form.nug * 0.92 });
 
 // Artwork is lit from one side only; the scene's own light is laid over it afterwards
 const ART_LIGHT = '255, 250, 226';
@@ -834,7 +836,7 @@ function plantSprite(key, px, paint) {
         const ctx = sprite.getContext('2d');
         ctx.scale(size, size);
         ctx.lineCap = ctx.lineJoin = 'round';
-        paint(ctx);
+        paint(ctx, size);
         plantArt.set(id, sprite);
     }
     return sprite;
@@ -850,7 +852,7 @@ function strainTones(base) {
     const cool = base[2] > base[1]; // Purple, pink or blue
     return {
         leaf: mixRgb([52, 128, 50], vivid.map(v => v * 0.68), cool ? (spread / max(...base) > 0.42 ? 0.74 : 0.14) : 0.36),
-        flower: mixRgb([170, 200, 118], vivid.map(v => v * 0.92), cool ? 0.62 : 0.4)
+        flower: mixRgb([170, 200, 118], vivid.map(v => v * 0.92), cool ? 0.66 : 0.55)
     };
 }
 
@@ -951,100 +953,211 @@ function leafSprite(px, count, halfWidth, color, lit, { scorched, bitten, frost 
     });
 }
 
-// Female cola: base at (0, 0), tip at (0, -1), as stacked calyxes with sugar leaves between them
+// Female cola: base at (0, 0), tip at (0, -1). A stack of nug clusters, each a fan of pointed
+// bracts, with small sugar leaves, pistils and resin. Everything is placed by fixed noise and
+// painted once. ripeness runs 0 to 1, and only a harvest-ready plant reaches 1.
 const COLA_BOX = { size: 1.3, x: 0.65, y: 1.17 };
+
+// Where the clusters sit, topmost first so that lower ones overlap the feet of those above
+function colaClusters(form, ripeness, noise) {
+    const swell = lerp(0.6, 1, ripeness);
+    // Cone with a rounded shoulder near the bottom
+    const spreadAt = u => form.spread * (u < 0.2 ? 0.8 + u : 1 - 0.72 * pow((u - 0.2) / 0.8, 1.4));
+    const clusters = [];
+    const add = (x, u, r, tilt) => clusters.push({ x, y: -0.1 - u * 0.72, r, tilt, u, n: clusters.length });
+    add(0, 1, form.spread * form.nug * 0.8 * swell, 0);
+    for (let row = form.rows - 1; row >= 0; row--) {
+        const u = row / form.rows;
+        const wide = spreadAt(u);
+        const r = i => wide * form.nug * swell * (0.84 + noise(row * 7 + i) * 0.34); // Uneven, so no side is straight
+        for (let side of row % 2 ? [-1, 1] : [1, -1]) {
+            const k = side > 0 ? 1 : 2;
+            add(side * wide * 0.52 * lerp(0.8, 1, ripeness), u + (noise(row * 7 + k + 2) - 0.5) * 0.5 / form.rows, r(k), side * 0.62);
+        }
+        add((noise(row * 7 + 5) - 0.5) * wide * 0.4, u + 0.3 / form.rows, r(6), (noise(row * 7 + 6) - 0.5) * 0.4);
+    }
+    return clusters;
+}
+
+// One bract of length 1 from (0, 0) to its point at (0, -1), shared by them all
+const BRACT = new Path2D('M0 -1 C0.187 -0.74 0.425 -0.3 0.17 0 Q0 0.12 -0.17 0 C-0.425 -0.3 -0.187 -0.74 0 -1');
+
 function colaSprite(px, variant, form, color, leafColor, ripeness, lit, frost) {
-    const key = ['cola', variant, form.rows, form.resin, color.map(round), leafColor.map(round), ripeness, lit, frost].join('|');
-    return plantSprite(key, px * COLA_BOX.size, ctx => {
+    const key = ['cola', variant, form.rows, form.nug, form.resin, color.map(round), leafColor.map(round), ripeness, lit, frost].join('|');
+    return plantSprite(key, px * COLA_BOX.size, (ctx, size) => {
         const noise = i => fxNoise(variant * 3.7 + 1, i);
+        const dot = COLA_BOX.size / size; // One device pixel. Small sprites get fewer, bolder strokes.
+        const small = size < 110;
+        const thick = (width, least) => max(width, least * dot);
         ctx.scale(1 / COLA_BOX.size, 1 / COLA_BOX.size);
         ctx.translate(COLA_BOX.x, COLA_BOX.y);
-        // Cone with a rounded shoulder near the bottom
-        const spreadAt = u => form.spread * (u < 0.2 ? 0.72 + u * 1.4 : 1 - 0.74 * pow((u - 0.2) / 0.8, 1.5));
-        const sugarLeaf = (u, side, angle, len) => {
-            ctx.save();
-            ctx.translate(side * spreadAt(u) * 0.45, -u * 0.9);
-            ctx.rotate(side * angle);
-            paintLeaflet(ctx, len, len * 0.17, leafColor, lit);
-            ctx.restore();
-        };
-        ctx.strokeStyle = cssRgb(leafColor, 0.55);
-        ctx.lineWidth = 0.05;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, -0.85);
-        ctx.stroke();
-        [0.08, 0.3, 0.52, 0.72].forEach((u, i) => {
-            for (let side of [-1, 1]) sugarLeaf(u, side, 1.5 - u * 0.9, (0.42 - u * 0.22) * (0.9 + noise(i + 5) * 0.2));
-        });
+        const clusters = colaClusters(form, ripeness, noise);
+        const green = mixRgb(leafColor, color, 0.35);
 
-        const calyxes = [];
-        for (let r = 0; r < form.rows; r++) {
-            const u = r / (form.rows - 1);
-            const half = spreadAt(u);
-            const across = u > 0.93 ? 1 : max(2, round(half / form.spread * 1.38 / form.calyx) + (r % 2));
-            for (let k = 0; k < across; k++) {
-                const at = across === 1 ? 0 : k / (across - 1) * 2 - 1;
-                calyxes.push({ x: at * half * 0.72, y: -0.07 - u * 0.83 + abs(at) * 0.035, tilt: at * 0.55, r: form.spread * form.calyx * (1 - u * 0.4), n: calyxes.length });
-            }
-        }
-        for (let c of calyxes) {
+        const sugarLeaf = (c, angle, len) => {
             ctx.save();
             ctx.translate(c.x, c.y);
-            ctx.rotate(c.tilt);
-            ctx.fillStyle = cssRgb(color, 0.84 + noise(c.n + 20) * 0.3);
-            ctx.strokeStyle = cssRgb(color, 0.42, 0.8);
-            ctx.lineWidth = 0.014;
-            ctx.beginPath(); // Teardrop, pointing up
-            ctx.moveTo(0, -c.r * 1.25);
-            ctx.bezierCurveTo(c.r * 0.95, -c.r * 0.45, c.r * 0.9, c.r * 0.8, 0, c.r * 0.8);
-            ctx.bezierCurveTo(-c.r * 0.9, c.r * 0.8, -c.r * 0.95, -c.r * 0.45, 0, -c.r * 1.25);
-            ctx.fill();
-            ctx.stroke();
+            ctx.rotate(angle);
+            paintLeaflet(ctx, len, len * 0.15, green, lit);
+            // Resin silvers the tips once ripe
+            if (ripeness > 0.5) {
+                ctx.strokeStyle = 'rgba(255, 250, 226, 0.5)';
+                ctx.lineWidth = thick(0.012, 0.7);
+                ctx.beginPath();
+                ctx.moveTo(len * 0.04, -len * 0.7);
+                ctx.lineTo(0, -len);
+                ctx.stroke();
+            }
             ctx.restore();
+        };
+
+        ctx.strokeStyle = cssRgb(leafColor, 0.55);
+        ctx.lineWidth = 0.045;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -0.8);
+        ctx.stroke();
+        for (let c of clusters) {
+            if (abs(c.tilt) < 0.5) continue; // One from under each side cluster, shorter towards the tip
+            const len = (0.13 + form.spread * 0.6 - 0.12 * c.u) * (0.8 + noise(c.n + 10) * 0.45);
+            sugarLeaf(c, Math.sign(c.tilt) * (1.35 - 0.55 * c.u + (noise(c.n + 30) - 0.5) * 0.4), len);
         }
 
-        // Light one side of the whole flower and shade the other
+        // Strain colour with some greener bracts, each in four steps from shaded to lit
+        const bodies = [0.03, 0.15, 0.27].map(mix => [0, 1, 2, 3].map(step => {
+            const tone = mixRgb(color, green, mix), facing = step / 3;
+            const body = ctx.createLinearGradient(0, 0, 0, -1);
+            body.addColorStop(0, cssRgb(tone, 0.56 + 0.16 * facing));
+            body.addColorStop(0.55, cssRgb(tone, 0.9 + 0.2 * facing));
+            body.addColorStop(1, cssRgb(mixRgb(tone, [255, 252, 220], 0.24 + 0.16 * ripeness), 1.02 + 0.12 * facing));
+            return body;
+        }));
+        const edge = cssRgb(color, 0.34, small ? 0.6 : 0.85);
+        const outline = thick(0.009, 0.6);
+        const bracts = [];
+        const fan = small ? [-1.15, 1.15, -0.5, 0.5, 0] : [-1.5, 1.5, -1.1, 1.1, -0.72, 0.72, -0.35, 0.35, 0];
+        const front = small ? [0] : [-1, 1, -0.45, 0.5, 0];
+        for (let c of clusters) {
+            const own = [];
+            const place = (spread, len, drop, i) => own.push({
+                x: c.x + sin(c.tilt) * -drop, y: c.y + drop,
+                angle: c.tilt + spread + (noise(c.n * 17 + i + 100) - 0.5) * 0.24,
+                len: c.r * len * (0.88 + noise(c.n * 17 + i + 300) * 0.28),
+                n: c.n * 17 + i, crest: i < 9 && abs(spread) < 0.6, r: c.r // crest: stands at the top of its cluster
+            });
+            fan.forEach((a, i) => place(a, 1.18 - abs(a) * 0.14, 0, i));
+            front.forEach((a, i) => place(a, 0.74, c.r * (0.3 + 0.1 * (i % 2)), i + 9));
+
+            // The dark hollow behind each cluster is what separates it from its neighbours
+            ctx.fillStyle = cssRgb(color, 0.3, 0.45 + 0.2 * ripeness);
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y - c.r * 0.2, c.r * 0.78, c.n ? c.r * 0.92 : c.r * 0.6, c.tilt, 0, TWO_PI);
+            ctx.fill();
+            ctx.strokeStyle = edge;
+            for (let b of own) {
+                const facing = 0.5 + 0.5 * constrain((b.x / form.spread + sin(b.angle) * 0.6) * lit, -1, 1);
+                ctx.save();
+                ctx.translate(b.x, b.y);
+                ctx.rotate(b.angle);
+                ctx.scale(small ? b.len * 1.15 : b.len, b.len);
+                ctx.fillStyle = bodies[floor(noise(b.n + 500) * 2.99)][round(facing * 3)];
+                ctx.fill(BRACT);
+                ctx.lineWidth = outline / b.len;
+                ctx.stroke(BRACT);
+                ctx.restore();
+            }
+            bracts.push(...own);
+        }
+
+        // Shade the far side of the whole flower and its foot
         ctx.globalCompositeOperation = 'source-atop';
         const shade = ctx.createLinearGradient(-lit * form.spread, 0, lit * form.spread, 0);
-        shade.addColorStop(0, 'rgba(12, 24, 26, 0.42)');
-        shade.addColorStop(0.5, 'rgba(12, 24, 26, 0)');
-        shade.addColorStop(1, `rgba(${ART_LIGHT}, 0.3)`);
+        shade.addColorStop(0, 'rgba(12, 20, 30, 0.3)');
+        shade.addColorStop(0.55, 'rgba(12, 20, 30, 0)');
+        shade.addColorStop(1, `rgba(${ART_LIGHT}, 0.16)`);
         ctx.fillStyle = shade;
         ctx.fillRect(-1, -1.3, 2, 1.6);
         ctx.globalCompositeOperation = 'source-over';
-        for (let side of [-1, 1]) sugarLeaf(0.16 + noise(9) * 0.06, side, 1.05, 0.26);
 
-        // Pistils: cream in flower, turning orange as it ripens. Only some calyxes show them.
-        ctx.strokeStyle = cssRgb(mixRgb([255, 232, 190], [232, 122, 42], ripeness));
-        ctx.lineWidth = 0.018;
-        ctx.beginPath();
-        for (let c of calyxes) {
-            if (noise(c.n + 60) > (form.pistils || 0.5)) continue;
-            for (let side of [-1, 1]) {
-                const lean = c.tilt + side * (0.35 + noise(c.n + 90 + side) * 0.5);
-                const len = c.r * (0.65 + noise(c.n + 120 + side) * 0.35);
-                const x = c.x, y = c.y - c.r;
-                ctx.moveTo(x, y);
-                ctx.quadraticCurveTo(x + sin(lean) * len * 0.4, y - len * 0.75, x + sin(lean) * len, y - cos(lean) * len);
-            }
-        }
-        ctx.stroke();
-
-        // Trichomes: pale resin specks, thick once ripe
-        ctx.fillStyle = 'rgba(255, 255, 240, 0.9)';
-        for (let i = 0; i < form.resin * (0.25 + 0.75 * ripeness); i++) {
-            const u = noise(i + 200);
-            ctx.beginPath();
-            ctx.arc((noise(i + 270) * 2 - 1) * spreadAt(u) * 0.85, -0.05 - u * 0.86, 0.011 + noise(i + 340) * 0.007, 0, TWO_PI);
-            ctx.fill();
-        }
-        if (frost) {
-            ctx.globalCompositeOperation = 'source-atop';
-            ctx.fillStyle = 'rgba(222, 240, 255, 0.4)';
-            ctx.fillRect(-1, -1.3, 2, 1.6);
-        }
+        paintPistils(ctx, bracts, small ? 1.9 : 1, ripeness, noise, thick); // Small sprites have fewer bracts to carry them
+        paintTrichomes(ctx, bracts, form, ripeness, lit, noise, thick);
+        if (frost) paintBudFrost(ctx, bracts, noise, thick);
     });
+}
+
+const bractTip = (b, along = 1) => [b.x + sin(b.angle) * b.len * along, b.y - cos(b.angle) * b.len * along];
+
+// Curled hairs from the bract tips: long and cream while flowering, copper and drawn in when ripe
+function paintPistils(ctx, bracts, share, ripeness, noise, thick) {
+    const hairs = new Path2D();
+    for (let b of bracts) {
+        if (noise(b.n + 700) > share * lerp(0.24, 0.15, ripeness)) continue;
+        const [x, y] = bractTip(b, 0.75);
+        for (let side of [-1, 1]) {
+            const lean = b.angle * 0.8 + side * (0.4 + noise(b.n + 740 + side) * 0.6);
+            const len = b.r * lerp(1.05, 0.62, ripeness) * (0.7 + noise(b.n + 780 + side) * 0.6);
+            const curl = side * len * 0.35 * ripeness;
+            // Held inside COLA_BOX, so none is cut off at the sprite's edge
+            const ex = constrain(x + sin(lean) * len, -0.6 - min(0, curl), 0.6 - max(0, curl));
+            const ey = constrain(y - cos(lean) * len, -1.08, 0.06);
+            hairs.moveTo(x, y);
+            hairs.bezierCurveTo(x + sin(b.angle) * len * 0.5, y - len * 0.45, ex + curl, ey - len * 0.1, ex + curl * 0.4, ey + len * 0.12 * ripeness);
+        }
+    }
+    ctx.strokeStyle = cssRgb(mixRgb([176, 150, 96], [104, 40, 12], ripeness), 1, 0.65);
+    ctx.lineWidth = thick(0.017, 1.3);
+    ctx.stroke(hairs);
+    ctx.strokeStyle = cssRgb(mixRgb([255, 246, 214], [226, 116, 44], ripeness));
+    ctx.lineWidth = thick(0.009, 0.75);
+    ctx.stroke(hairs);
+}
+
+// Resin: warm, round, pin-sized heads scattered along the lit edges of the bracts
+function paintTrichomes(ctx, bracts, form, ripeness, lit, noise, thick) {
+    const each = form.resin * (0.2 + 0.8 * ripeness);
+    const r = thick(0.0055, 0.5);
+    ctx.fillStyle = `rgba(255, 252, 232, ${0.6 + 0.3 * ripeness})`;
+    ctx.beginPath();
+    for (let b of bracts) {
+        for (let i = 0; i < each; i++) {
+            if (each - i < noise(b.n * 5 + i + 900)) break; // The fraction left over is a chance
+            const t = 0.3 + noise(b.n * 5 + i + 1400) * 0.62;
+            const off = lit * b.len * 0.36 * (1 - t) * (0.2 + noise(b.n * 5 + i + 1900) * 1.1);
+            const x = b.x + sin(b.angle) * b.len * t + cos(b.angle) * off;
+            const y = b.y - cos(b.angle) * b.len * t + sin(b.angle) * off;
+            ctx.moveTo(x + r, y);
+            ctx.arc(x, y, r * (0.8 + noise(b.n + i + 2400) * 0.5), 0, TWO_PI);
+        }
+    }
+    ctx.fill();
+}
+
+// Frost: a cool wash and silver rime along the edges that face up, never dots like resin
+function paintBudFrost(ctx, bracts, noise, thick) {
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(190, 216, 246, 0.3)';
+    ctx.fillRect(-1, -1.3, 2, 1.6);
+    ctx.globalCompositeOperation = 'source-over';
+    const rime = new Path2D(), needles = new Path2D();
+    for (let b of bracts) {
+        if (!b.crest || cos(b.angle) < 0.4) continue;
+        const [tx, ty] = bractTip(b);
+        for (let side of [-1, 1]) { // Both shoulders of the bract, down from its point
+            const at = (along, off) => [b.x + sin(b.angle) * b.len * along + cos(b.angle) * off * side, b.y - cos(b.angle) * b.len * along + sin(b.angle) * off * side];
+            rime.moveTo(tx, ty);
+            rime.quadraticCurveTo(...at(0.82, b.len * 0.14), ...at(0.62, b.len * 0.27));
+        }
+        if (noise(b.n + 2900) < 0.3) for (let lean of [-0.6, 0, 0.6]) {
+            const len = b.len * 0.2;
+            needles.moveTo(tx, ty);
+            needles.lineTo(tx + sin(b.angle * 0.5 + lean) * len, max(-1.12, ty - cos(b.angle * 0.5 + lean) * len));
+        }
+    }
+    ctx.strokeStyle = 'rgba(226, 239, 255, 0.92)';
+    ctx.lineWidth = thick(0.012, 0.85);
+    ctx.stroke(rime);
+    ctx.lineWidth = thick(0.007, 0.6);
+    ctx.stroke(needles);
 }
 
 // Male flowers: a loose cluster hanging from (0, 0), 1 deep. Round sacs, then open pale petals.
@@ -2351,7 +2464,7 @@ class Plant {
             paintRimed(cues.rime, frost => ctx.drawImage(sacSprite(px, i % 3, cues.ready, lit, frost),
                 -SAC_BOX.x, -SAC_BOX.y, SAC_BOX.size, SAC_BOX.size));
         } else {
-            const ripeness = round(shape.bloom * 4) / 4;
+            const ripeness = cues.ready ? 1 : min(3, floor(shape.bloom * 4)) / 4; // Full only at harvest
             const color = strainTones(this.baseColor).flower;
             const form = FLOWER_FORMS[strainDatabase[this.strain].budDensity];
             const spriteFor = frost => colaSprite(px, i % 3, flower.share === 1 ? topCola(form) : form, color,
