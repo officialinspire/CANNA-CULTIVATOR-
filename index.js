@@ -2646,6 +2646,7 @@ const BUTTON_LOOKS = {
     secondary: { fill: [39, 82, 57], edge: [104, 158, 124], ink: UI.ink },
     quiet: { fill: [40, 49, 45], edge: [104, 122, 110], ink: UI.ink },
     selected: { fill: UI.mint, edge: [214, 255, 234], ink: [8, 38, 24] },
+    danger: { fill: [146, 54, 40], edge: UI.warn, ink: UI.ink }, // Confirms a loss
     dimmed: { fill: [27, 44, 35], edge: [60, 84, 70], ink: [186, 194, 176] }, // Pressable, but not useful yet
     disabled: { fill: [30, 34, 32], edge: [50, 57, 53], ink: [142, 149, 141] }
 };
@@ -2975,6 +2976,7 @@ function updateDawn() {
 
 // === HAPTICS ===
 const HAPTICS = { // Milliseconds on, off, on... A higher rank may interrupt a lower one.
+    tap: { rank: -1, pattern: [10] },
     success: { rank: 0, pattern: [25] },
     reject: { rank: 1, pattern: [45, 60, 45] },
     achievement: { rank: 2, pattern: [25, 50, 25, 50, 80] }
@@ -3119,6 +3121,47 @@ function updateWeather() {
 }
 
 // === SAVE/LOAD SYSTEM ===
+let ownsSave = false; // The stored save, if any, is an earlier point in this same game
+let progressSaved = false; // Nothing has happened since the last save
+
+function gameSummary(money, time, plantCount) {
+    return `Day ${floor(time / DAY_TICKS)} • $${money.toLocaleString('en-US')} • ${plantCount} plant${plantCount === 1 ? '' : 's'}`;
+}
+
+// Saving over this game's own save is routine. Saving over another game asks first.
+function requestSave() {
+    if (ownsSave || !hasSavedGame()) {
+        playButtonSFX();
+        saveGame();
+        return;
+    }
+    openModal({
+        title: 'REPLACE SAVED GAME?',
+        text: 'There is one save slot, and it holds a different game. Replacing it cannot be undone.',
+        rows: [['Saved game', saveCheck.summary], ['This game', gameSummary(player.money, gameTime, plants.length)]],
+        confirm: 'Replace save', danger: true, run: saveGame
+    });
+}
+
+function requestQuit() {
+    const leave = () => {
+        gameState = 'titleScreen';
+        gamePaused = false;
+        switchToMenuMusic();
+    };
+    if (progressSaved) {
+        playButtonSFX();
+        leave();
+        return;
+    }
+    openModal({
+        title: 'LEAVE THIS GAME?',
+        text: ownsSave ? 'Anything since your last save will be lost.' : 'This game has not been saved, so all of it will be lost.',
+        rows: [['This game', gameSummary(player.money, gameTime, plants.length)]],
+        confirm: 'Leave game', danger: true, run: leave
+    });
+}
+
 function saveGame() {
     try {
         let saveData = {
@@ -3156,6 +3199,7 @@ function saveGame() {
         };
 
         localStorage.setItem('cannaCultivatorSave', JSON.stringify(saveData));
+        ownsSave = progressSaved = true;
         addNotification('💾 Game saved successfully!', 'success');
         return true;
     } catch (e) {
@@ -3211,6 +3255,7 @@ function loadGame() {
         }
 
         gameState = 'growing';
+        ownsSave = true;
         switchToGameplayMusic();
         addNotification('📂 Game loaded successfully!', 'success');
         if (credited.length) announceAchievements(credited, ' credited from your save');
@@ -3238,14 +3283,17 @@ function readSave() {
     }
 }
 
-let saveCheck = { raw: null, usable: false }; // The title asks every frame; only re-parse on change
+let saveCheck = { raw: null, usable: false, summary: '' }; // The title asks every frame; only re-parse on change
 
 function hasSavedGame() {
     let raw = null;
     try {
         raw = localStorage.getItem('cannaCultivatorSave');
     } catch (e) { /* storage blocked */ }
-    if (raw !== saveCheck.raw) saveCheck = { raw, usable: readSave() !== null };
+    if (raw !== saveCheck.raw) {
+        const save = readSave();
+        saveCheck = { raw, usable: save !== null, summary: save ? gameSummary(save.player.money, save.gameTime, save.plants.length) : '' };
+    }
     return saveCheck.usable;
 }
 
@@ -4203,7 +4251,8 @@ function draw() {
     background(20, 40, 30);
 
     // Only update game time if not paused
-    if (!gamePaused) {
+    if (!gamePaused && !modal) {
+        if (PLAY_STATES.includes(gameState)) progressSaved = false;
         advanceClock();
         dayNightCycle += 0.006; // Slower, more relaxing day/night cycle - full cycle every ~1047 frames (about 17.5 seconds at 60fps)
 
@@ -4245,11 +4294,165 @@ function draw() {
 
     // Display buttons
     for (let btn of buttons) {
+        if (!modal) btn.checkHover(pointer.x, pointer.y);
+        btn.display();
+    }
+    if (modal) notificationBounds = [];
+    drawModal();
+    drawFocusRing();
+    if (gameState === 'titleScreen') drawTitleFade();
+    drawTransition();
+}
+
+// === SCREEN CHANGES ===
+// The game moves to a new screen at once. Only the picture lags: the old one fades out and the
+// new one fades in, so nothing is left half done if the window turns or the tab is hidden.
+const FADE_OUT_MS = 110;
+const FADE_IN_MS = 150;
+const INPUT_GUARD_MS = 300; // A second tap of a double tap must not land on what has just appeared
+let transition = null; // { snap, mark, dissolve, time }
+const REPEAT_REACH = 48; // Taps this close together are repeats of one another
+let inputLockedUntil = 0;
+let lockPoint = null; // Where the last accepted press landed, or null if it was a key
+let lockKey = null; // The last accepted key, or null if it was a press
+let snapCanvas = null; // Reused
+
+function lockInput() {
+    inputLockedUntil = performance.now() + INPUT_GUARD_MS;
+    pressed.held = false;
+}
+
+// Someone still tapping the same spot has not read the new screen yet, so the wait starts again
+function holdOffRepeats(x, y) {
+    if (lockPoint && dist(x, y, lockPoint.x, lockPoint.y) <= REPEAT_REACH) lockInput();
+}
+
+function inputLocked() {
+    return transition !== null || performance.now() < inputLockedUntil;
+}
+
+// Call after gameState has changed and before the next frame, while the canvas shows the old
+// screen. mark: the control that was pressed, lit as the old screen goes.
+function beginTransition(from, mark) {
+    if (reducedMotion.matches) return;
+    const view = drawingContext.canvas;
+    snapCanvas = snapCanvas || document.createElement('canvas');
+    snapCanvas.width = view.width;
+    snapCanvas.height = view.height;
+    snapCanvas.getContext('2d').drawImage(view, 0, 0);
+    // The pause menu lies over the field, so it dissolves instead of going through dark
+    const dissolve = [from, gameState].every(state => state === 'growing' || state === 'paused');
+    transition = { mark: { x: mark.x, y: mark.y, w: mark.w, h: mark.h }, dissolve, time: 0 };
+}
+
+function drawTransition() {
+    if (!transition) return;
+    const { mark, dissolve } = transition;
+    transition.time += min(deltaTime, 50);
+    const out = transition.time / FADE_OUT_MS;
+    const into = (transition.time - FADE_OUT_MS) / FADE_IN_MS;
+    if (reducedMotion.matches || (dissolve ? transition.time >= FADE_IN_MS : into >= 1)) {
+        transition = null;
+        return;
+    }
+    const ctx = drawingContext;
+    const fits = snapCanvas.width === ctx.canvas.width && snapCanvas.height === ctx.canvas.height; // Not after a turn
+    push();
+    noStroke();
+    if (fits && (dissolve || out < 1)) {
+        ctx.save();
+        ctx.globalAlpha = dissolve ? 1 - transition.time / FADE_IN_MS : 1;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(snapCanvas, 0, 0);
+        ctx.restore();
+        fill(...UI.mint, 70 * (1 - min(1, out)));
+        rect(mark.x, mark.y, mark.w, mark.h, 9);
+    }
+    if (!dissolve) {
+        fill(...UI.bg, 255 * (out < 1 && fits ? out : 1 - max(0, into)));
+        rect(0, 0, width, height);
+    }
+    pop();
+}
+
+// === MODAL ===
+// For a decision with a cost. Anything routine is a toast. While one is open the clock holds, the
+// screen behind is drawn but its controls are not in buttons, and so nothing there can be reached.
+let modal = null; // { title, text, rows, confirm, danger, run, focusAfter, opener, age }
+
+// rows: [label, value] pairs. run: what Confirm does. focusAfter: where the keyboard goes after
+// confirming, if the control that opened the modal will no longer be usable.
+function openModal(options) {
+    playButtonSFX();
+    modal = { rows: [], danger: false, ...options, opener: pressed.id, age: 0 };
+    focusId = 'modal-cancel'; // The safe choice
+    focusState = gameState;
+}
+
+function closeModal(focus) {
+    focusId = focus;
+    focusState = gameState;
+    modal = null;
+    playButtonSFX();
+}
+
+function drawModal() {
+    if (!modal) return;
+    const m = metrics();
+    modal.age = reducedMotion.matches ? 1 : min(1, modal.age + min(deltaTime, 50) / 120);
+    const maxW = min(440 * m.k, width - m.pad * 2);
+    const inset = m.pad * 1.25;
+    const inner = maxW - inset * 2;
+    const titleH = 32 * m.k;
+    const size = 15 * m.k;
+    const rowH = 25 * m.k;
+    const btnH = m.btn + 4;
+
+    push();
+    drawingContext.globalAlpha = modal.age;
+    noStroke();
+    fill(...UI.bg, 190);
+    rect(0, 0, width, height);
+
+    // As tall as its words need, up to the window
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    textSize(size);
+    const textH = ceil(textWidth(modal.text) * 1.12 / inner) * size * 1.25 + 4;
+    const area = drawPanel(maxW, titleH + textH + rowH * modal.rows.length + btnH + m.gap * 3 + inset * 2);
+    textFont(TITLE_FONT);
+    fill(...UI.ink);
+    textAlign(CENTER, CENTER);
+    fitText(modal.title, area.x + area.w / 2, area.y + titleH / 2, area.w, 27 * m.k, 12);
+
+    const btnY = area.y + area.h - btnH;
+    const top = area.y + titleH + m.gap;
+    const free = btnY - m.gap - top;
+    const rows = min(rowH, free * 0.6 / max(1, modal.rows.length));
+    textFont(UI_FONT);
+    fill(...UI.ink);
+    fitParagraph(modal.text, { x: area.x, y: top, w: area.w, h: free - rows * modal.rows.length }, size, 10);
+    modal.rows.forEach(([name, value], i) => {
+        const y = btnY - m.gap - rows * (modal.rows.length - i - 0.5);
+        fill(...UI.edge);
+        rect(area.x, y - rows / 2, area.w, 1);
+        drawStat(name, value, area.x, y, area.w, min(size, rows * 0.7));
+    });
+
+    const w = (area.w - m.gap) / 2;
+    const { opener, run, focusAfter } = modal;
+    buttons = [
+        new Button(area.x, btnY, w, btnH, 'Cancel', () => closeModal(opener), 'quiet', 'modal-cancel'),
+        new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
+            closeModal(focusAfter || opener);
+            run();
+        }, modal.danger ? 'danger' : 'primary', 'modal-confirm')
+    ];
+    for (let btn of buttons) {
         btn.checkHover(pointer.x, pointer.y);
         btn.display();
     }
-    drawFocusRing();
-    if (gameState === 'titleScreen') drawTitleFade();
+    pop();
 }
 
 // === TITLE SCREEN ===
@@ -4400,7 +4603,7 @@ function drawTitleScreen() {
         playButtonSFX();
         gameState = 'strainSelect';
     } };
-    const rows = hasSavedGame() ? [[{ id: 'continue', label: '▶ Continue', look: 'primary', action: () => {
+    const rows = hasSavedGame() ? [[{ id: 'continue', label: '▶ Continue', note: saveCheck.summary, look: 'primary', action: () => {
         playButtonSFX();
         loadGame();
     } }], [newGame]] : [[{ ...newGame, look: 'primary' }]];
@@ -4432,6 +4635,7 @@ function drawTitleScreen() {
         return row.map((e, i) => {
             const btn = new Button(colX + i * (w + m.gap), y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
             btn.stacked = row.length > 1;
+            if (e.note) btn.note = e.note;
             return btn;
         });
     });
@@ -4609,6 +4813,7 @@ function startGrowing(location) {
     if (achievements) player.achievements = achievements;
     plants = [];
     selectedPlant = null;
+    ownsSave = progressSaved = false;
     gameTime = 0;
     dayNightCycle = 0;
     weather = newWeather();
@@ -5449,7 +5654,7 @@ function drawShop() {
         { name: 'Phosphorus', icon: '🌸', amount: '20 units', cost: 30, action: () => buyItem('phosphorus', 20, 30) },
         { name: 'Potassium', icon: '🍌', amount: '20 units', cost: 30, action: () => buyItem('potassium', 20, 30) },
         { name: 'Pest spray', icon: '🔫', amount: '5 uses', cost: 40, action: () => buyItem('pesticide', 5, 40) },
-        { name: 'Better lights', icon: '💡', amount: lightsMaxed ? 'At 150%' : 'Up to 150%', cost: 200, soldOut: lightsMaxed, action: () => upgradeLights() }
+        { name: 'Better lights', icon: '💡', amount: lightsMaxed ? 'At 150%' : 'Up to 150%', cost: 200, soldOut: lightsMaxed, action: confirmLights }
     ];
     const count = selling ? player.harvestedWeed.length : items.length;
 
@@ -5516,8 +5721,10 @@ function drawShop() {
             fitText(`$${item.cost}`, r.x + r.w - inset, mid, priceW, 18 * m.k);
             const short = item.cost - player.money;
             const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn,
-                item.soldOut ? '✓ Owned' : short > 0 ? `Need $${short} more` : 'Buy', item.action, 'primary', 'buy-' + index);
-            btn.enabled = short <= 0 && !item.soldOut;
+                item.soldOut ? '✓ Owned' : short > 0 ? `Need $${short} more` : 'Buy',
+                short > 0 ? () => addNotification(`You need $${short} more for ${item.name.toLowerCase()}`, 'error') : item.action, 'primary', 'buy-' + index);
+            btn.enabled = !item.soldOut;
+            btn.dimmed = short > 0;
             buttons.push(btn);
         }
     }
@@ -5541,11 +5748,23 @@ function buyItem(type, amount, cost) {
             player.inventory.nutrients[type] += amount;
         }
         
+        actionDone();
         const stock = type === 'water' || type === 'pesticide' ? player.inventory[type] : player.inventory.nutrients[type];
         addNotification(`✅ Bought ${amount} ${type === 'pesticide' ? 'pest spray' : type}. You have ${floor(stock)}.`, 'success');
     } else {
         addNotification('❌ Not enough money!', 'error');
     }
+}
+
+// The one costly thing in the shop, bought once
+function confirmLights() {
+    openModal({
+        title: 'BUY BETTER LIGHTS?',
+        text: growLocation === 'indoor' ? 'Raises the power of your grow lights to 150% for the rest of this game.'
+            : 'Lights only help indoors, and you are growing outdoors.',
+        rows: [['Price', '$200'], ['Balance after', `$${(player.money - 200).toLocaleString('en-US')}`]],
+        confirm: 'Buy for $200', run: upgradeLights, focusAfter: 'escape'
+    });
 }
 
 function upgradeLights() {
@@ -5554,6 +5773,7 @@ function upgradeLights() {
             player.money -= 200;
             player.inventory.lights.power = 150;
             player.inventory.lights.type = 'advanced';
+            actionDone();
             addNotification('✅ Lights upgraded to 150%!', 'success');
             recordAchievement();
         } else {
@@ -5604,10 +5824,7 @@ function drawPauseMenu() {
             gameState = savedGameplayState || previousGameState || 'growing';
             gamePaused = false;
         }],
-        ['save', '💾 Save game', 'secondary', () => {
-            playButtonSFX();
-            saveGame();
-        }],
+        ['save', '💾 Save game', 'secondary', requestSave],
         ['strains', '🧬 Strain collection', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
@@ -5625,21 +5842,14 @@ function drawPauseMenu() {
             previousGameState = 'paused';
             gameState = 'settings';
         }],
-        ['menu', '🏠 Main menu', 'quiet', () => {
-            playButtonSFX();
-            if (confirm('Return to main menu? Make sure to save first!')) {
-                gameState = 'titleScreen';
-                gamePaused = false;
-                switchToMenuMusic();
-            }
-        }]
+        ['menu', '🏠 Main menu', 'quiet', requestQuit]
     ];
 
     const cols = m.short ? 2 : 1;
     const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
     const rows = ceil(entries.length / cols);
     const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470) * m.k);
-    const area = drawHeader('PAUSED', null, inner);
+    const area = drawHeader('PAUSED', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
     buttons = entries.map(([id, label, look, action], i) => {
@@ -5709,7 +5919,7 @@ function drawSettingsMenu() {
         const x = shareRow ? area.x + (row - 3) * (w + m.gap) : area.x + area.w - w;
         const state = on ? 'On' : 'Off';
         if (!shareRow) label(row, name);
-        const btn = new Button(x, y - btnH / 2, w, btnH, !usable ? shareRow ? `No ${name.toLowerCase()}` : 'Unavailable' : (on ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
+        const btn = new Button(x, y - btnH / 2, w, btnH, !usable ? shareRow ? `No ${name.toLowerCase()}` : 'Unavailable' : (on && !shareBack ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
             playButtonSFX();
             audioSettings[key] = !audioSettings[key];
             storeAudioSettings();
@@ -5955,6 +6165,7 @@ function performHybridization(parent1, parent2) {
 let pointer = { x: -1, y: -1 }; // Canvas coordinates, for hover
 let pressed = { id: null, state: '', held: false, until: 0 }; // The button being pressed, or just pressed
 let focusId = null; // Keyboard-focused target; buttons are rebuilt each frame, ids are stable
+let focusVisible = false; // Ringed only while the keyboard is in use
 let focusState = null; // Screen that focusId belongs to
 
 // p5's mousePressed/touchStarted are deliberately not defined: with both, one tap could
@@ -5972,7 +6183,8 @@ function setupInput(canvas) {
     canvas.addEventListener('pointerdown', e => {
         if (!e.isPrimary || e.button !== 0) return;
         track(e);
-        focusId = null;
+        focusVisible = false;
+        if (!modal && !inputLocked()) focusId = null;
         handlePress(pointer.x, pointer.y);
     });
     canvas.addEventListener('pointerup', e => {
@@ -5993,16 +6205,25 @@ function setupInput(canvas) {
 // arriving before the next frame cannot land on controls that are gone.
 function activate(target) {
     const before = gameState;
+    const asked = modal;
     pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
     target.action();
-    if (gameState !== before) {
-        buttons = [];
-        notificationBounds = [];
-    }
+    buzz('tap'); // Gives way to a pulse from the action itself
+    if (gameState === before && modal === asked) return; // Tabs, pages and the like stay immediate
+    buttons = [];
+    notificationBounds = [];
+    lockInput();
+    if (gameState !== before) beginTransition(before, target);
 }
 
 function handlePress(x, y) {
     resumeAudio();
+    if (inputLocked()) {
+        holdOffRepeats(x, y);
+        return;
+    }
+    lockPoint = { x, y };
+    lockKey = null;
     // Check if tap/click is on a notification (tap to clear)
     for (let b of notificationBounds) {
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -6020,7 +6241,7 @@ function handlePress(x, y) {
     }
 
     // Handle plant selection in growing screen
-    if (gameState === 'growing') {
+    if (gameState === 'growing' && !modal) {
         const { details: d, field } = growingLayout();
         if (y < field.y || y > field.y + field.h) return; // Gaps between controls
         if (selectedPlant && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h) return;
@@ -6032,7 +6253,7 @@ function handlePress(x, y) {
 function handleRelease(x, y) {
     const { id, state } = pressed;
     pressed.held = false;
-    if (state !== gameState) return;
+    if (state !== gameState || inputLocked()) return;
     const btn = buttons.find(b => b.id === id && b.isClicked(x, y));
     if (!btn) return;
     resumeAudio();
@@ -6040,6 +6261,7 @@ function handleRelease(x, y) {
 }
 
 function selectPlant(plant) {
+    if (plant && plant !== selectedPlant) playButtonSFX();
     for (let p of plants) p.selected = p === plant;
     selectedPlant = plant;
 }
@@ -6047,7 +6269,7 @@ function selectPlant(plant) {
 // Everything the keyboard can reach on the current screen
 function focusTargets() {
     const targets = buttons.filter(b => b.enabled);
-    if (gameState === 'growing') {
+    if (gameState === 'growing' && !modal) {
         plants.forEach((plant, i) => targets.unshift({
             id: 'plant-slot-' + i, ...plant.bounds(), action: () => selectPlant(plant)
         }));
@@ -6058,12 +6280,20 @@ function focusTargets() {
 function handleKey(e) {
     if (gameState === 'openingCredits' || e.ctrlKey || e.metaKey || e.altKey) return;
     resumeAudio();
+    if (inputLocked()) {
+        if (e.key === lockKey) lockInput(); // Held down or pressed again, as with holdOffRepeats
+        if (/^(Enter| |Escape|Tab|Page(Up|Down)|Arrow\w+)$/.test(e.key)) e.preventDefault();
+        return;
+    }
+    focusVisible = true;
+    lockPoint = null;
+    lockKey = e.key;
     const press = id => {
         const btn = buttons.find(b => b.id === id && b.enabled);
         if (btn && !e.repeat) activate(btn);
         if (btn) e.preventDefault();
     };
-    if (e.key === 'Escape') return press('escape');
+    if (e.key === 'Escape') return press(modal ? 'modal-cancel' : 'escape');
     if (e.key === 'PageUp') return press('prev');
     if (e.key === 'PageDown') return press('next');
 
@@ -6084,7 +6314,7 @@ function handleKey(e) {
 
     let next = at === -1 ? (back ? targets.length - 1 : 0) : at + (back ? -1 : 1);
     if (next < 0 || next >= targets.length) {
-        if (e.key === 'Tab') { // Let Tab leave the canvas at either end
+        if (e.key === 'Tab' && !modal) { // Let Tab leave the canvas at either end
             focusId = null;
             return;
         }
@@ -6095,7 +6325,7 @@ function handleKey(e) {
 }
 
 function drawFocusRing() {
-    if (focusId === null || focusState !== gameState) return;
+    if (!focusVisible || focusId === null || focusState !== gameState) return;
     const t = focusTargets().find(t => t.id === focusId);
     if (!t) return;
     push();
@@ -6146,6 +6376,7 @@ function setupIntroVideoHandling() {
 
         fadeAlpha = 255;
         gameState = 'titleScreen';
+        lockInput();
         focusCanvas();
     }
 

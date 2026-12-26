@@ -218,6 +218,10 @@ On very narrow screens, **More** pages through the care buttons.
 - Requires skill and timing
 - Expert-level gameplay
 
+## 💾 Saving
+
+**Save game** in the pause menu writes to the one save slot in your browser. **Continue** on the title shows the day, money and plants it holds. Saving over a different game, or leaving with unsaved progress, asks first.
+
 ## 🔊 Sound and Vibration
 
 Outdoors you hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
