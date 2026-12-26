@@ -1,6 +1,6 @@
 // === GAME STATE ===
 let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements
-let player = {
+const newPlayer = () => ({
     money: 500,
     inventory: {
         seeds: [
@@ -17,7 +17,8 @@ let player = {
     harvestedWeed: [],
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
-};
+});
+let player = newPlayer();
 
 let plants = [];
 let maxPlants = 4;
@@ -44,14 +45,15 @@ let wantGameplayMusic = false;
 let fadeAlpha = 255; // For fade-in effect on title screen
 
 // === WEATHER SYSTEM ===
-let weather = {
+const newWeather = () => ({
     current: 'clear', // clear, cloudy, rainy, frost
     temperature: 70,
     humidity: 50,
     cloudCover: 0,
     rainIntensity: 0,
     frostWarning: false
-};
+});
+let weather = newWeather();
 
 // === STRAIN DATABASE ===
 // 36 unique cannabis strains with breeding system
@@ -1894,7 +1896,17 @@ class Plant {
         textAlign(CENTER, CENTER);
         fitText(this.stage.toUpperCase(), 0, 19 * unit, this.slotW - 6, 11 * unit);
         fill(...(this.gender === 'female' ? [255, 150, 200] : [150, 150, 255]));
-        fitText(`${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`, 0, 33 * unit, this.slotW - 6, 11 * unit);
+        const name = `${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`;
+        const nameW = this.slotW - 6;
+        textSize(9);
+        if (textWidth(name) <= nameW) fitText(name, 0, 33 * unit, nameW, 11 * unit);
+        else {
+            // Too long for one readable line: break at the space nearest the middle
+            const spaces = [...name].flatMap((ch, i) => ch === ' ' && i > 1 ? [i] : []);
+            const cut = spaces.sort((a, b) => abs(a - name.length / 2) - abs(b - name.length / 2))[0] || name.length;
+            fitText(name.slice(0, cut), 0, 29 * unit, nameW, 9 * unit);
+            fitText(name.slice(cut + 1), 0, 38.5 * unit, nameW, 9 * unit);
+        }
         pop();
 
         // Worded tags, so no state depends on colour or movement alone
@@ -3535,6 +3547,16 @@ function drawLocationSelect() {
 
 function startGrowing(location) {
     playButtonSFX();
+    // Drop anything left from a game quit to the menu; only achievements carry over
+    const { achievements } = player;
+    player = newPlayer();
+    if (achievements) player.achievements = achievements;
+    plants = [];
+    selectedPlant = null;
+    gameTime = 0;
+    dayNightCycle = 0;
+    weather = newWeather();
+    resetSkyCues();
     growLocation = location;
 
     // Create first plant (layoutPlants positions it)
@@ -3598,8 +3620,8 @@ function drawGrowingScreen() {
     drawScenery(g.field.h + 40);
     pop();
 
-    // Update and display plants
-    for (let plant of plants) plant.update();
+    // This is also the backdrop of the pause menu, where plants must hold still
+    if (!gamePaused) for (let plant of plants) plant.update();
     layoutPlants(g.plantArea);
     for (let plant of plants) plant.display(false);
     drawSceneLight(g.field);
@@ -4151,7 +4173,7 @@ function drawShop() {
     const tabY = measure.y;
     const area = { ...measure, y: tabY + m.btn + m.gap, h: measure.h - (m.btn + m.gap) * 2 };
     const grid = selling
-        ? gridLayout(area, count, 270 * m.k, 56 * m.k, 460 * m.k, 64 * m.k)
+        ? gridLayout(area, count, 300 * m.k, 56 * m.k, 460 * m.k, 64 * m.k)
         : gridLayout(area, count, 150 * m.k, 92 * m.k, 260 * m.k, 140 * m.k);
     const key = selling ? 'sell' : 'buy';
     const { page, items: visible } = pageOf(key, count, grid);
@@ -4171,7 +4193,7 @@ function drawShop() {
     for (let { index, cell: r } of visible) {
         if (selling) {
             const weed = player.harvestedWeed[index];
-            const btnW = min(130 * m.k, r.w * 0.38);
+            const btnW = min(130 * m.k, r.w * 0.34);
             drawCard(r, [30, 50, 30], [139, 195, 74]);
             fill(200, 255, 200);
             textAlign(LEFT, CENTER);
