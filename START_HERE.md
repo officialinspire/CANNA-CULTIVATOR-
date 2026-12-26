@@ -49,7 +49,7 @@ You now have a complete cannabis cultivation simulator game with extensive docum
 - Mobile-optimized UI
 - Black canvas background (✅ Already implemented in styles.css)
 - Perfectly centered menus
-- Fonts: Bangers for titles, Figtree for labels, stats and controls
+- Fonts (in `assets/fonts`): Caprasimo for titles, Figtree for labels, stats and controls
 
 ### 🔧 Features Documented (Not Yet Coded):
 The following features are fully documented in the guides but need to be added to index.js:

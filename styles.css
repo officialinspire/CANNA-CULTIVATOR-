@@ -1,3 +1,25 @@
+/* Both fonts are under the SIL Open Font License; see the OFL files beside them. Figtree is one
+   variable file used at two weights: normal text takes 600 and bold takes 800. */
+@font-face {
+    font-family: Caprasimo;
+    src: url(assets/fonts/caprasimo.woff2) format('woff2');
+    font-display: swap;
+}
+
+@font-face {
+    font-family: Figtree;
+    font-weight: 600;
+    src: url(assets/fonts/figtree.woff2) format('woff2');
+    font-display: swap;
+}
+
+@font-face {
+    font-family: Figtree;
+    font-weight: 800;
+    src: url(assets/fonts/figtree.woff2) format('woff2');
+    font-display: swap;
+}
+
 * {
     margin: 0;
     padding: 0;
@@ -88,7 +110,7 @@ body, button, div {
 #tapToStart {
     z-index: 2000;
     flex-direction: column;
-    gap: min(20px, 4vmin);
+    gap: min(36px, 6.5vmin);
     border: 0;
     outline: none; /* Focus shows on .tap-instruction */
     background: radial-gradient(circle at 50% 40%, #1d4a32 0%, #111614 72%);
@@ -96,17 +118,28 @@ body, button, div {
     touch-action: manipulation;
 }
 
-.tap-icon {
-    font-size: min(80px, 18vmin);
-    line-height: 1.1;
+.tap-title {
+    font-family: Caprasimo, Georgia, serif;
+    font-size: min(5.6vw, 13vmin, 88px);
+    line-height: 0.92;
+    color: #ffd25e;
+    -webkit-text-stroke: 0.14em #0b2a19;
+    paint-order: stroke fill;
+    text-shadow: 0 0.05em 0 #0b2a19;
 }
 
-.tap-title {
-    font-family: 'Bangers', Impact, sans-serif;
-    font-size: min(64px, 11vmin);
-    color: #faf3e0;
-    text-shadow: 0 0 24px rgba(138, 240, 190, 0.35);
-    letter-spacing: 3px;
+.tap-title span {
+    display: block;
+}
+
+.tap-title span:first-child {
+    font-size: 1.76em; /* As wide as the line below */
+}
+
+@media (orientation: portrait) {
+    .tap-title {
+        font-size: min(12vw, 88px);
+    }
 }
 
 .tap-instruction,
