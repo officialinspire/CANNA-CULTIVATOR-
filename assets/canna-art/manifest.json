@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "menu": {
+    "backdrop": "menu/canna-menu-greenhouse.webp",
+    "width": 1600,
+    "height": 900
+  },
+  "plantEffects": {
+    "image": "plant/canna-plant-fx-atlas.webp",
+    "columns": 2,
+    "rows": 2,
+    "cellWidth": 512,
+    "cellHeight": 512,
+    "frames": [
+      "leaf-vein",
+      "bud-glints",
+      "frost-crystals",
+      "water-droplets"
+    ]
+  },
+  "strains": [
+    {
+      "name": "Northern Lights",
+      "id": "northern-lights",
+      "card": "strains/northern-lights-card.webp",
+      "badge": "strains/northern-lights-badge.webp"
+    },
+    {
+      "name": "Sour Diesel",
+      "id": "sour-diesel",
+      "card": "strains/sour-diesel-card.webp",
+      "badge": "strains/sour-diesel-badge.webp"
+    },
+    {
+      "name": "Purple Haze",
+      "id": "purple-haze",
+      "card": "strains/purple-haze-card.webp",
+      "badge": "strains/purple-haze-badge.webp"
+    },
+    {
+      "name": "White Widow",
+      "id": "white-widow",
+      "card": "strains/white-widow-card.webp",
+      "badge": "strains/white-widow-badge.webp"
+    },
+    {
+      "name": "Blue Dream",
+      "id": "blue-dream",
+      "card": "strains/blue-dream-card.webp",
+      "badge": "strains/blue-dream-badge.webp"
+    },
+    {
+      "name": "Green Crack",
+      "id": "green-crack",
+      "card": "strains/green-crack-card.webp",
+      "badge": "strains/green-crack-badge.webp"
+    },
+    {
+      "name": "Granddaddy Purple",
+      "id": "granddaddy-purple",
+      "card": "strains/granddaddy-purple-card.webp",
+      "badge": "strains/granddaddy-purple-badge.webp"
+    },
+    {
+      "name": "OG Kush",
+      "id": "og-kush",
+      "card": "strains/og-kush-card.webp",
+      "badge": "strains/og-kush-badge.webp"
+    },
+    {
+      "name": "Girl Scout Cookies",
+      "id": "girl-scout-cookies",
+      "card": "strains/girl-scout-cookies-card.webp",
+      "badge": "strains/girl-scout-cookies-badge.webp"
+    },
+    {
+      "name": "Jack Herer",
+      "id": "jack-herer",
+      "card": "strains/jack-herer-card.webp",
+      "badge": "strains/jack-herer-badge.webp"
+    },
+    {
+      "name": "AK-47",
+      "id": "ak-47",
+      "card": "strains/ak-47-card.webp",
+      "badge": "strains/ak-47-badge.webp"
+    },
+    {
+      "name": "Gorilla Glue #4",
+      "id": "gorilla-glue-4",
+      "card": "strains/gorilla-glue-4-card.webp",
+      "badge": "strains/gorilla-glue-4-badge.webp"
+    },
+    {
+      "name": "Gelato",
+      "id": "gelato",
+      "card": "strains/gelato-card.webp",
+      "badge": "strains/gelato-badge.webp"
+    },
+    {
+      "name": "Zkittlez",
+      "id": "zkittlez",
+      "card": "strains/zkittlez-card.webp",
+      "badge": "strains/zkittlez-badge.webp"
+    },
+    {
+      "name": "Wedding Cake",
+      "id": "wedding-cake",
+      "card": "strains/wedding-cake-card.webp",
+      "badge": "strains/wedding-cake-badge.webp"
+    },
+    {
+      "name": "Alaskan Ice",
+      "id": "alaskan-ice",
+      "card": "strains/alaskan-ice-card.webp",
+      "badge": "strains/alaskan-ice-badge.webp"
+    },
+    {
+      "name": "Durban Poison",
+      "id": "durban-poison",
+      "card": "strains/durban-poison-card.webp",
+      "badge": "strains/durban-poison-badge.webp"
+    },
+    {
+      "name": "Chemdog",
+      "id": "chemdog",
+      "card": "strains/chemdog-card.webp",
+      "badge": "strains/chemdog-badge.webp"
+    },
+    {
+      "name": "Strawberry Cough",
+      "id": "strawberry-cough",
+      "card": "strains/strawberry-cough-card.webp",
+      "badge": "strains/strawberry-cough-badge.webp"
+    },
+    {
+      "name": "Runtz",
+      "id": "runtz",
+      "card": "strains/runtz-card.webp",
+      "badge": "strains/runtz-badge.webp"
+    },
+    {
+      "name": "Sunset Sherbet",
+      "id": "sunset-sherbet",
+      "card": "strains/sunset-sherbet-card.webp",
+      "badge": "strains/sunset-sherbet-badge.webp"
+    },
+    {
+      "name": "Pineapple Express",
+      "id": "pineapple-express",
+      "card": "strains/pineapple-express-card.webp",
+      "badge": "strains/pineapple-express-badge.webp"
+    },
+    {
+      "name": "Tangie",
+      "id": "tangie",
+      "card": "strains/tangie-card.webp",
+      "badge": "strains/tangie-badge.webp"
+    },
+    {
+      "name": "Do-Si-Dos",
+      "id": "do-si-dos",
+      "card": "strains/do-si-dos-card.webp",
+      "badge": "strains/do-si-dos-badge.webp"
+    },
+    {
+      "name": "MAC (Miracle Alien Cookies)",
+      "id": "mac-miracle-alien-cookies",
+      "card": "strains/mac-miracle-alien-cookies-card.webp",
+      "badge": "strains/mac-miracle-alien-cookies-badge.webp"
+    },
+    {
+      "name": "Mimosa",
+      "id": "mimosa",
+      "card": "strains/mimosa-card.webp",
+      "badge": "strains/mimosa-badge.webp"
+    },
+    {
+      "name": "Gelatti",
+      "id": "gelatti",
+      "card": "strains/gelatti-card.webp",
+      "badge": "strains/gelatti-badge.webp"
+    },
+    {
+      "name": "Godfather OG",
+      "id": "godfather-og",
+      "card": "strains/godfather-og-card.webp",
+      "badge": "strains/godfather-og-badge.webp"
+    },
+    {
+      "name": "Bruce Banner",
+      "id": "bruce-banner",
+      "card": "strains/bruce-banner-card.webp",
+      "badge": "strains/bruce-banner-badge.webp"
+    },
+    {
+      "name": "White Truffle",
+      "id": "white-truffle",
+      "card": "strains/white-truffle-card.webp",
+      "badge": "strains/white-truffle-badge.webp"
+    },
+    {
+      "name": "Forbidden Fruit",
+      "id": "forbidden-fruit",
+      "card": "strains/forbidden-fruit-card.webp",
+      "badge": "strains/forbidden-fruit-badge.webp"
+    },
+    {
+      "name": "Biscotti",
+      "id": "biscotti",
+      "card": "strains/biscotti-card.webp",
+      "badge": "strains/biscotti-badge.webp"
+    },
+    {
+      "name": "London Pound Cake",
+      "id": "london-pound-cake",
+      "card": "strains/london-pound-cake-card.webp",
+      "badge": "strains/london-pound-cake-badge.webp"
+    },
+    {
+      "name": "Apple Fritter",
+      "id": "apple-fritter",
+      "card": "strains/apple-fritter-card.webp",
+      "badge": "strains/apple-fritter-badge.webp"
+    },
+    {
+      "name": "Ice Cream Cake",
+      "id": "ice-cream-cake",
+      "card": "strains/ice-cream-cake-card.webp",
+      "badge": "strains/ice-cream-cake-badge.webp"
+    },
+    {
+      "name": "Pink Rozay",
+      "id": "pink-rozay",
+      "card": "strains/pink-rozay-card.webp",
+      "badge": "strains/pink-rozay-badge.webp"
+    },
+    {
+      "name": "CANNA GOLD",
+      "id": "canna-gold",
+      "card": "strains/canna-gold-card.webp",
+      "badge": "strains/canna-gold-badge.webp"
+    }
+  ],
+  "achievements": {
+    "image": "achievements/canna-achievements-atlas.webp",
+    "columns": 3,
+    "rows": 3,
+    "cellWidth": 400,
+    "cellHeight": 400,
+    "frames": [
+      "first-grow",
+      "first-harvest",
+      "first-sale",
+      "indoor",
+      "outdoor",
+      "frost-plus",
+      "breeding",
+      "collection",
+      "seasons"
+    ]
+  }
+}
