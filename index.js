@@ -649,7 +649,6 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Sprites cut from the effects atlas. x/y/w/h are atlas pixels, size is the cached width.
 const FX_SPRITES = {
-    vein: { x: 90, y: 60, w: 360, h: 370, size: 96 },
     glint: { x: 792, y: 179, w: 56, h: 56, size: 48 },
     flake: { x: 281, y: 656, w: 52, h: 54, size: 48 },
     drop: { x: 783, y: 741, w: 68, h: 70, size: 48 }
@@ -682,18 +681,6 @@ function loadPlantFx() {
 
 function paintFallbackSprite(ctx, name, r, w, h) {
     ctx.lineCap = 'round';
-    if (name === 'vein') {
-        // Same anchor as the atlas frame: base at 47% / 91%, tip near the top
-        ctx.strokeStyle = 'rgba(225, 245, 150, 0.9)';
-        for (let [x, y, weight] of [[0.54, 0.03, 3], [0.03, 0.41, 2], [0.96, 0.46, 2], [0.08, 0.87, 1.5], [0.82, 0.82, 1.5]]) {
-            ctx.lineWidth = weight;
-            ctx.beginPath();
-            ctx.moveTo(w * 0.47, h * 0.91);
-            ctx.lineTo(w * x, h * y);
-            ctx.stroke();
-        }
-        return;
-    }
     ctx.translate(w / 2, h / 2);
     if (name === 'drop') {
         ctx.fillStyle = 'rgba(165, 210, 240, 0.75)';
@@ -744,7 +731,6 @@ function fxBudget() {
     const total = reducedMotion.matches ? 0 : small ? 12 : 32;
     return {
         sprites: small ? 5 : 10,
-        trichomes: small ? 10 : 20,
         flutter: !small && !reducedMotion.matches,
         particles: min(small ? 4 : 8, floor(total / max(1, plants.length)))
     };
@@ -789,22 +775,325 @@ function plantCues(plant) {
     };
 }
 
-// Leaf outline in units of leaf.size: right half from tip to base, mirrored for the left
-const LEAF_EDGE = [[0, -1], [0.15, -0.7], [0.2, -0.4], [0.63, -0.5], [0.73, -0.2], [0.88, 0], [0.73, 0.01], [0.5, 0.02], [0.3, 0.02], [0, 0.01]];
-function leafHalf(side) {
-    const p = new Path2D();
-    LEAF_EDGE.forEach(([x, y], i) => i ? p.lineTo(x * side, y) : p.moveTo(0, y));
-    p.closePath();
-    return p;
+// === PLANT ARTWORK ===
+// Fan leaves and flowers are painted once into small canvases and reused until their colour,
+// lit side or condition changes. Plant.shape() decides where they go; nothing here touches a plant.
+
+// How each strain's leafShape reads as a whole plant. width is a leaflet's half-width for a middle
+// leaflet of length 1; low and high are the canopy's spread at the bottom and top; lift is the
+// upward angle of the side shoots.
+const PLANT_FORMS = {
+    wide: { leaflets: 7, width: 0.15, size: 1.05, low: 1, high: 0.34, lift: 0.28 },
+    medium: { leaflets: 7, width: 0.115, size: 1, low: 0.9, high: 0.32, lift: 0.45 },
+    narrow: { leaflets: 9, width: 0.072, size: 1.1, low: 0.68, high: 0.34, lift: 0.7 }
+};
+// Leaflets from the middle outwards: [angle, length]
+const LEAFLETS = {
+    5: [[0, 1], [0.66, 0.8], [1.42, 0.5]],
+    7: [[0, 1], [0.52, 0.88], [1.07, 0.66], [1.75, 0.4]],
+    9: [[0, 1], [0.4, 0.92], [0.83, 0.76], [1.32, 0.55], [1.95, 0.34]]
+};
+// How full the flowers are: spread is a cola's half-width for a length of 1
+const FLOWER_FORMS = {
+    'loose': { spread: 0.2, rows: 6, calyx: 0.44, resin: 14 },
+    'medium': { spread: 0.25, rows: 7, calyx: 0.46, resin: 18 },
+    'dense': { spread: 0.29, rows: 8, calyx: 0.46, resin: 22 },
+    'very dense': { spread: 0.33, rows: 9, calyx: 0.46, resin: 26 },
+    'crystalline': { spread: 0.33, rows: 9, calyx: 0.46, resin: 60 }
+};
+
+// The main cola is drawn much larger, so it is built from more, smaller calyxes
+const topCola = form => ({ ...form, rows: round(form.rows * 1.6), calyx: form.calyx * 0.7, resin: form.resin * 1.6, pistils: 0.36 });
+
+// Artwork is lit from one side only; the scene's own light is laid over it afterwards
+const ART_LIGHT = '255, 250, 226';
+
+const plantArt = new Map(); // key -> canvas
+function plantSprite(key, px, paint) {
+    // The next size up from what the screen needs, so a growing plant rarely repaints
+    const size = [48, 72, 108, 160, 240, 360].find(s => s >= px) || 480;
+    const id = `${size}|${key}`;
+    let sprite = plantArt.get(id);
+    if (!sprite) {
+        if (plantArt.size >= 300) plantArt.clear();
+        sprite = document.createElement('canvas');
+        sprite.width = sprite.height = size;
+        const ctx = sprite.getContext('2d');
+        ctx.scale(size, size);
+        ctx.lineCap = ctx.lineJoin = 'round';
+        paint(ctx);
+        plantArt.set(id, sprite);
+    }
+    return sprite;
 }
-const LEAF_RIGHT = leafHalf(1);
-const LEAF_LEFT = leafHalf(-1);
-const LEAF_SHAPE = new Path2D();
-LEAF_EDGE.forEach(([x, y], i) => i ? LEAF_SHAPE.lineTo(x, y) : LEAF_SHAPE.moveTo(x, y));
-[...LEAF_EDGE].reverse().forEach(([x, y]) => LEAF_SHAPE.lineTo(-x, y));
-LEAF_SHAPE.closePath();
-const LEAF_VEINS = new Path2D('M0 -0.4 L0.63 -0.5 M0 -0.2 L0.73 -0.2 M0 0 L0.88 0 M0 -0.4 L-0.63 -0.5 M0 -0.2 L-0.73 -0.2 M0 0 L-0.88 0 M0 -0.7 L0.11 -0.76 M0 -0.7 L-0.11 -0.76');
-const LEAF_TIPS = new Path2D('M0 -1 L0.09 -0.82 L-0.09 -0.82 Z M0.63 -0.5 L0.67 -0.35 L0.5 -0.46 Z M-0.63 -0.5 L-0.67 -0.35 L-0.5 -0.46 Z M0.88 0 L0.78 -0.12 L0.74 0 Z M-0.88 0 L-0.78 -0.12 L-0.74 0 Z');
+
+// Healthy colours for a strain. The database colours are pale tints, so they are deepened and laid
+// over green: strongly purple strains turn purple all over, the rest keep green leaves and carry
+// their colour in the flowers.
+function strainTones(base) {
+    const spread = max(...base) - min(...base);
+    const mean = (base[0] + base[1] + base[2]) / 3;
+    const vivid = base.map(v => constrain(mean + (v - mean) * constrain(130 / max(1, spread), 1, 2.5), 0, 255));
+    const cool = base[2] > base[1]; // Purple, pink or blue
+    return {
+        leaf: mixRgb([52, 128, 50], vivid.map(v => v * 0.68), cool ? (spread / max(...base) > 0.42 ? 0.74 : 0.14) : 0.36),
+        flower: mixRgb([170, 200, 118], vivid.map(v => v * 0.92), cool ? 0.62 : 0.4)
+    };
+}
+
+const cssRgb = (c, k = 1, a = 1) => `rgba(${c.map(v => constrain(round(v * k), 0, 255)).join(', ')}, ${a})`;
+
+// One serrated leaflet from (0, 0) to (0, -len). side: 1 right half, -1 left half, 0 both.
+function leafletPath(len, halfWidth, side) {
+    const teeth = 7;
+    const edge = dir => {
+        const points = [];
+        for (let i = 1; i <= teeth; i++) {
+            const t = i / (teeth + 1);
+            const w = halfWidth * pow(sin(PI * pow(t, 0.8)), 0.85);
+            points.push([dir * w, -t * len], [dir * w * 0.74, -(t + 0.015) * len]);
+        }
+        return points;
+    };
+    const path = new Path2D();
+    path.moveTo(0, 0);
+    if (side >= 0) edge(1).forEach(([x, y]) => path.lineTo(x, y));
+    path.lineTo(0, -len);
+    if (side <= 0) edge(-1).reverse().forEach(([x, y]) => path.lineTo(x, y));
+    path.closePath();
+    return path;
+}
+
+function paintLeaflet(ctx, len, halfWidth, color, lit) {
+    const both = leafletPath(len, halfWidth, 0);
+    ctx.fillStyle = cssRgb(color, 0.92);
+    ctx.fill(both);
+    // Folded along the midrib: one half faces the light, the other falls away
+    ctx.fillStyle = cssRgb(color, 0.62, 0.75);
+    ctx.fill(leafletPath(len, halfWidth, -lit));
+    ctx.fillStyle = `rgba(${ART_LIGHT}, 0.18)`;
+    ctx.fill(leafletPath(len, halfWidth, lit));
+    ctx.strokeStyle = cssRgb(color, 0.38, 0.9);
+    ctx.lineWidth = 0.02;
+    ctx.stroke(both);
+
+    ctx.strokeStyle = cssRgb(mixRgb(color, [240, 255, 205], 0.55), 1, 0.45);
+    ctx.lineWidth = 0.011;
+    ctx.beginPath();
+    for (let t = 0.2; t < 0.8; t += 0.14) {
+        for (let side of [-1, 1]) {
+            ctx.moveTo(0, -t * len);
+            ctx.lineTo(side * halfWidth * 0.62, -(t + 0.1) * len);
+        }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = cssRgb(mixRgb(color, [240, 255, 205], 0.62));
+    ctx.lineWidth = 0.028;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -len * 0.93);
+    ctx.stroke();
+}
+
+// Fan leaf: the leaflets meet at (0, 0) and the middle one is 1 long. Only the top of
+// the square, down to LEAF_BOX.used, has anything in it.
+const LEAF_BOX = { size: 2.1, x: 1.05, y: 1.05, used: 1.4 };
+function leafSprite(px, count, halfWidth, color, lit, { scorched, bitten, frost }) {
+    const key = ['leaf', count, halfWidth, color.map(round), lit, scorched, bitten, frost].join('|');
+    return plantSprite(key, px * LEAF_BOX.size, ctx => {
+        ctx.scale(1 / LEAF_BOX.size, 1 / LEAF_BOX.size);
+        ctx.translate(LEAF_BOX.x, LEAF_BOX.y);
+        // Outermost first, so the middle leaflet lies on top
+        for (let [angle, len] of [...LEAFLETS[count]].reverse()) {
+            for (let side of angle ? [-1, 1] : [1]) {
+                ctx.save();
+                ctx.rotate(angle * side);
+                paintLeaflet(ctx, len, halfWidth * (0.55 + 0.45 * len), color, lit);
+                if (scorched) {
+                    ctx.fillStyle = 'rgba(112, 66, 30, 0.9)';
+                    ctx.save();
+                    ctx.clip(leafletPath(len, halfWidth * (0.55 + 0.45 * len), 0));
+                    ctx.fillRect(-1, -len, 2, len * 0.24);
+                    ctx.restore();
+                }
+                if (frost) {
+                    const outline = leafletPath(len, halfWidth * (0.55 + 0.45 * len), 0);
+                    ctx.fillStyle = 'rgba(214, 236, 255, 0.4)';
+                    ctx.fill(outline);
+                    ctx.strokeStyle = 'rgba(245, 251, 255, 0.95)';
+                    ctx.lineWidth = 0.03;
+                    ctx.stroke(outline);
+                }
+                ctx.restore();
+            }
+        }
+        if (bitten) {
+            ctx.fillStyle = 'rgba(48, 30, 18, 0.85)';
+            for (let [x, y, r] of [[0.03, -0.45, 0.06], [-0.26, -0.42, 0.05], [0.36, -0.34, 0.055], [0.02, -0.72, 0.04]]) {
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, TWO_PI);
+                ctx.fill();
+            }
+        }
+    });
+}
+
+// Female cola: base at (0, 0), tip at (0, -1), as stacked calyxes with sugar leaves between them
+const COLA_BOX = { size: 1.3, x: 0.65, y: 1.17 };
+function colaSprite(px, variant, form, color, leafColor, ripeness, lit, frost) {
+    const key = ['cola', variant, form.rows, form.resin, color.map(round), leafColor.map(round), ripeness, lit, frost].join('|');
+    return plantSprite(key, px * COLA_BOX.size, ctx => {
+        const noise = i => fxNoise(variant * 3.7 + 1, i);
+        ctx.scale(1 / COLA_BOX.size, 1 / COLA_BOX.size);
+        ctx.translate(COLA_BOX.x, COLA_BOX.y);
+        // Cone with a rounded shoulder near the bottom
+        const spreadAt = u => form.spread * (u < 0.2 ? 0.72 + u * 1.4 : 1 - 0.74 * pow((u - 0.2) / 0.8, 1.5));
+        const sugarLeaf = (u, side, angle, len) => {
+            ctx.save();
+            ctx.translate(side * spreadAt(u) * 0.45, -u * 0.9);
+            ctx.rotate(side * angle);
+            paintLeaflet(ctx, len, len * 0.17, leafColor, lit);
+            ctx.restore();
+        };
+        ctx.strokeStyle = cssRgb(leafColor, 0.55);
+        ctx.lineWidth = 0.05;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -0.85);
+        ctx.stroke();
+        [0.08, 0.3, 0.52, 0.72].forEach((u, i) => {
+            for (let side of [-1, 1]) sugarLeaf(u, side, 1.5 - u * 0.9, (0.42 - u * 0.22) * (0.9 + noise(i + 5) * 0.2));
+        });
+
+        const calyxes = [];
+        for (let r = 0; r < form.rows; r++) {
+            const u = r / (form.rows - 1);
+            const half = spreadAt(u);
+            const across = u > 0.93 ? 1 : max(2, round(half / form.spread * 1.38 / form.calyx) + (r % 2));
+            for (let k = 0; k < across; k++) {
+                const at = across === 1 ? 0 : k / (across - 1) * 2 - 1;
+                calyxes.push({ x: at * half * 0.72, y: -0.07 - u * 0.83 + abs(at) * 0.035, tilt: at * 0.55, r: form.spread * form.calyx * (1 - u * 0.4), n: calyxes.length });
+            }
+        }
+        for (let c of calyxes) {
+            ctx.save();
+            ctx.translate(c.x, c.y);
+            ctx.rotate(c.tilt);
+            ctx.fillStyle = cssRgb(color, 0.84 + noise(c.n + 20) * 0.3);
+            ctx.strokeStyle = cssRgb(color, 0.42, 0.8);
+            ctx.lineWidth = 0.014;
+            ctx.beginPath(); // Teardrop, pointing up
+            ctx.moveTo(0, -c.r * 1.25);
+            ctx.bezierCurveTo(c.r * 0.95, -c.r * 0.45, c.r * 0.9, c.r * 0.8, 0, c.r * 0.8);
+            ctx.bezierCurveTo(-c.r * 0.9, c.r * 0.8, -c.r * 0.95, -c.r * 0.45, 0, -c.r * 1.25);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // Light one side of the whole flower and shade the other
+        ctx.globalCompositeOperation = 'source-atop';
+        const shade = ctx.createLinearGradient(-lit * form.spread, 0, lit * form.spread, 0);
+        shade.addColorStop(0, 'rgba(12, 24, 26, 0.42)');
+        shade.addColorStop(0.5, 'rgba(12, 24, 26, 0)');
+        shade.addColorStop(1, `rgba(${ART_LIGHT}, 0.3)`);
+        ctx.fillStyle = shade;
+        ctx.fillRect(-1, -1.3, 2, 1.6);
+        ctx.globalCompositeOperation = 'source-over';
+        for (let side of [-1, 1]) sugarLeaf(0.16 + noise(9) * 0.06, side, 1.05, 0.26);
+
+        // Pistils: cream in flower, turning orange as it ripens. Only some calyxes show them.
+        ctx.strokeStyle = cssRgb(mixRgb([255, 232, 190], [232, 122, 42], ripeness));
+        ctx.lineWidth = 0.018;
+        ctx.beginPath();
+        for (let c of calyxes) {
+            if (noise(c.n + 60) > (form.pistils || 0.5)) continue;
+            for (let side of [-1, 1]) {
+                const lean = c.tilt + side * (0.35 + noise(c.n + 90 + side) * 0.5);
+                const len = c.r * (0.65 + noise(c.n + 120 + side) * 0.35);
+                const x = c.x, y = c.y - c.r;
+                ctx.moveTo(x, y);
+                ctx.quadraticCurveTo(x + sin(lean) * len * 0.4, y - len * 0.75, x + sin(lean) * len, y - cos(lean) * len);
+            }
+        }
+        ctx.stroke();
+
+        // Trichomes: pale resin specks, thick once ripe
+        ctx.fillStyle = 'rgba(255, 255, 240, 0.9)';
+        for (let i = 0; i < form.resin * (0.25 + 0.75 * ripeness); i++) {
+            const u = noise(i + 200);
+            ctx.beginPath();
+            ctx.arc((noise(i + 270) * 2 - 1) * spreadAt(u) * 0.85, -0.05 - u * 0.86, 0.011 + noise(i + 340) * 0.007, 0, TWO_PI);
+            ctx.fill();
+        }
+        if (frost) {
+            ctx.globalCompositeOperation = 'source-atop';
+            ctx.fillStyle = 'rgba(222, 240, 255, 0.4)';
+            ctx.fillRect(-1, -1.3, 2, 1.6);
+        }
+    });
+}
+
+// Male flowers: a loose cluster hanging from (0, 0), 1 deep. Round sacs, then open pale petals.
+const SAC_BOX = { size: 1.3, x: 0.65, y: 0.12 };
+function sacSprite(px, variant, open, lit, frost) {
+    const key = ['sacs', variant, open, lit, frost].join('|');
+    return plantSprite(key, px * SAC_BOX.size, ctx => {
+        const noise = i => fxNoise(variant * 5.3 + 2, i);
+        ctx.scale(1 / SAC_BOX.size, 1 / SAC_BOX.size);
+        ctx.translate(SAC_BOX.x, SAC_BOX.y);
+        const sacs = [[-0.2, 0.2], [0.21, 0.24], [0, 0.34], [-0.36, 0.42], [0.36, 0.48], [-0.15, 0.56], [0.17, 0.64], [-0.3, 0.74], [0.02, 0.84]]
+            .map(([x, y], i) => [x + (noise(i) - 0.5) * 0.08, y + (noise(i + 20) - 0.5) * 0.06]);
+        ctx.strokeStyle = 'rgb(128, 150, 84)';
+        ctx.lineWidth = 0.035;
+        ctx.beginPath();
+        for (let [x, y] of sacs) {
+            ctx.moveTo(0, max(0, y - 0.32));
+            ctx.quadraticCurveTo(x * 0.5, y - 0.26, x, y - 0.08);
+        }
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 0.6);
+        ctx.stroke();
+        sacs.forEach(([x, y], i) => {
+            ctx.save();
+            ctx.translate(x, y);
+            if (open && i % 2 === 0) {
+                ctx.fillStyle = 'rgb(236, 236, 188)';
+                ctx.strokeStyle = 'rgba(126, 132, 70, 0.9)';
+                ctx.lineWidth = 0.016;
+                for (let k = 0; k < 5; k++) {
+                    ctx.rotate(TWO_PI / 5);
+                    ctx.beginPath();
+                    ctx.ellipse(0, -0.095, 0.045, 0.1, 0, 0, TWO_PI);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+                ctx.fillStyle = 'rgb(226, 190, 70)';
+                ctx.beginPath();
+                ctx.arc(0, 0, 0.05, 0, TWO_PI);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = 'rgb(186, 204, 112)';
+                ctx.strokeStyle = 'rgba(92, 112, 50, 0.95)';
+                ctx.lineWidth = 0.022;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 0.1, 0.13, 0, 0, TWO_PI);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = `rgba(${ART_LIGHT}, 0.6)`;
+                ctx.beginPath();
+                ctx.ellipse(lit * 0.035, -0.04, 0.03, 0.05, 0, 0, TWO_PI);
+                ctx.fill();
+            }
+            ctx.restore();
+        });
+        if (frost) {
+            ctx.globalCompositeOperation = 'source-atop';
+            ctx.fillStyle = 'rgba(222, 240, 255, 0.4)';
+            ctx.fillRect(-1, -0.2, 2, 1.5);
+        }
+    });
+}
 
 // === CALENDAR, SKY AND SEASONS ===
 // All of this is read from the two existing clocks and never saved. gameTime counts days and
@@ -1258,7 +1547,6 @@ class Plant {
         this.potency = strainDatabase[strain].potency;
         this.baseColor = strainDatabase[strain].color;
         this.currentColor = [...this.baseColor];
-        this.leaves = [];
         this.buds = [];
         this.lastWatered = 0;
         this.lastFed = 0;
@@ -1270,27 +1558,107 @@ class Plant {
         this.viewScale = 1;
         this.slotW = 100;
         this.labelH = 44;
-        this.generateLeaves();
     }
 
-    generateLeaves() {
-        this.leaves = [];
-        let numLeaves = floor(this.height / 10) + 2;
-        let leafShape = strainDatabase[this.strain].leafShape;
+    // The game's strain colours are bright tints; a healthy plant wears them over green, while the
+    // colours updateColor() sets for a problem show as they are.
+    leafColor() {
+        const n = this.nutrients;
+        const problem = min(n.nitrogen, n.phosphorus, n.potassium) < 30 || this.water > 90 || this.water < 20;
+        if (problem) return this.currentColor;
+        const k = this.pests > 40 ? 0.7 : 1;
+        return strainTones(this.baseColor).leaf.map(v => v * k);
+    }
 
-        // Leaf characteristics based on strain
-        let leafWidthMultiplier = leafShape === 'wide' ? 1.3 : leafShape === 'narrow' ? 0.7 : 1.0;
-        let leafSizeBase = leafShape === 'wide' ? 12 : leafShape === 'narrow' ? 8 : 10;
+    // Where every part goes, in plant units with the soil at y = 0. It depends only on the plant's
+    // own state, so parts hold their places and move only as the plant grows. Nodes fill in from the
+    // bottom; each new one starts at nothing and grows out as the plant gets taller.
+    shape() {
+        const seed = fxSeed(this);
+        const data = strainDatabase[this.strain];
+        const form = PLANT_FORMS[data.leafShape];
+        const noise = i => fxNoise(seed, i) - 0.5;
+        const male = this.gender === 'male';
+        const h = this.height;
+        const reach = this.halfWidth() - 3 - this.width * 0.06; // Sway must stay inside bounds()
+        const bushy = this.stage === 'seedling' ? 0 : constrain((this.age - 1000) / 700, 0.3, 1);
+        const ripe = this.stage === 'harvest';
+        const bloom = ripe ? 1 : this.stage === 'flowering' ? constrain((this.age - 3000) / (data.flowering * 3), 0, 1) : -1;
+        const blooming = bloom >= 0;
+        const open = max(0, bloom); // Everything eases from vegetative to ripe with this, so no part jumps
+        const top = -h * lerp(0.86, 0.66, open); // The main cola ends up standing clear of the leaves
+        const leafSize = (6 + h * 0.25) * form.size * lerp(1, 0.88, open);
+        const leaflets = bushy ? form.leaflets : 5;
+        const leaves = [], shoots = [], flowers = [];
 
-        for (let i = 0; i < numLeaves; i++) {
-            this.leaves.push({
-                x: random(-this.width * leafWidthMultiplier, this.width * leafWidthMultiplier),
-                y: -this.height * (i / numLeaves),
-                size: random(leafSizeBase, leafSizeBase + 5),
-                angle: random(-PI/4, PI/4),
-                shape: leafShape
-            });
+        // angle 0 points the middle leaflet up, PI / 2 to the right. Kept inside the plant's bounds.
+        const addLeaf = (x0, y0, x, y, angle, size, extra = {}) => {
+            const limit = max(0, reach - size * max(0.8, abs(sin(angle))));
+            const highest = -h - 17 + size * max(0.45, cos(angle));
+            leaves.push({ x0, y0, x: constrain(x, -limit, limit), y: max(y, highest), angle, size, leaflets, flat: 1, ...extra });
+        };
+
+        const count = min(6, 1.9 + h / 42);
+        const nodes = [];
+        for (let i = 0; i < count; i++) {
+            const grown = min(1, count - i);
+            const f = pow((i + 1) / (count + 0.6), 0.9);
+            const node = { x: (i % 2 ? 1 : -1) * this.width * 0.012, y: top * f };
+            nodes.push(node);
+            const back = i % 2 === 1; // Leaf pairs turn a quarter at each node, so every other pair is seen end on
+            const spread = lerp(form.low, form.high, f) * (male ? 0.86 : 1) * (back ? 0.8 : 1);
+            for (let side of [-1, 1]) {
+                const vary = noise(i * 9 + side + 3);
+                const size = leafSize * (1.08 - 0.42 * f) * grown * (1 + vary * 0.16);
+                if (bushy) {
+                    const length = reach * spread * 0.62 * bushy * grown * (1 + vary * 0.14);
+                    const lift = form.lift + f * 0.35 + 0.2 * open + vary * 0.2;
+                    const tip = { x: node.x + side * cos(lift) * length, y: node.y - sin(lift) * length };
+                    const mid = { x: lerp(node.x, tip.x, 0.55), y: lerp(node.y, tip.y, 0.42) };
+                    shoots.push({ x0: node.x, y0: node.y, mid, tip, weight: this.width * 0.05 * grown });
+                    addLeaf(tip.x, tip.y, tip.x + side * size * 0.12, tip.y - size * 0.05,
+                        side * lerp(1.05 + 0.2 * (1 - f), 1.9, open), size * 0.8);
+                    if (blooming) flowers.push({ x: tip.x, y: tip.y, tilt: side * 0.16, share: male ? 0.42 : 0.64 - 0.26 * f, rank: 1 - f });
+                    if (blooming && (male ? f > 0.3 : f > 0.5)) flowers.push({ x: node.x + side * this.width * 0.07, y: node.y, tilt: side * 0.5, share: male ? 0.38 : 0.36, rank: 2 - f });
+                }
+                // The big fan leaf at the node, on its own petiole
+                const petiole = size * (bushy ? 0.55 : 0.4);
+                addLeaf(node.x, node.y, node.x + side * petiole, node.y + petiole * (bushy ? 0.15 : -0.35),
+                    side * ((bushy ? 2 : 1.3) - 0.6 * f + vary * 0.2), size, { back, flat: back ? 0.8 : 1 });
+            }
         }
+
+        const tip = leafSize * 0.62;
+        if (!blooming) {
+            for (let side of [-1, 1]) addLeaf(0, top, side * tip * 0.1, top, side * 0.75, tip);
+            addLeaf(0, top, 0, top, noise(70) * 0.2, tip * 1.05);
+        } else if (male) {
+            addLeaf(0, top, 0, top, noise(70) * 0.3, tip * 0.8);
+            flowers.push({ x: 0, y: top, tilt: 0, share: 0.5, rank: -1 });
+        } else {
+            for (let side of [-1, 1]) addLeaf(0, top, side * tip * 0.1, top * 0.99, side * 1.5, tip * 1.1);
+            flowers.push({ x: 0, y: top * 0.94, tilt: noise(71) * 0.08, share: 1, rank: -1 });
+        }
+
+        // Top cola first, then branch tips, then the axils; more buds fill more places
+        flowers.sort((a, b) => a.rank - b.rank);
+        const shown = male ? flowers.length : 7 + this.budCount();
+        const full = h * 0.42 * lerp(0.18, 1, pow(open, 1.2));
+        const placed = flowers.slice(0, shown).reverse().map((flower, i) => {
+            const size = full * flower.share * (male ? 0.72 : 1);
+            return { ...flower, i, size, y: male ? flower.y : max(flower.y, -h - 16 + size * 1.12) };
+        });
+        return {
+            top, nodes, shoots, leaves, bloom,
+            seedLeaves: bushy < 1 ? 1 - bushy : 0,
+            flowers: placed
+        };
+    }
+
+    // Saves hold a ripe plant's yield but not its buds, so after loading work out how many there were
+    budCount() {
+        if (this.buds.length || this.stage !== 'harvest' || !(this.yield > 0)) return this.buds.length;
+        return constrain(round(this.yield / (this.height * 0.25)), 4, 16);
     }
 
     update() {
@@ -1308,7 +1676,6 @@ class Plant {
             if (this.stage === 'vegetative') growthRate *= 1.5;
             this.height += growthRate * 0.05 * timeSpeed;
             this.width = this.height * 0.4;
-            if (floor(this.age) % 100 === 0) this.generateLeaves();
         }
 
         // Generate buds during flowering - slower, density varies by strain
@@ -1488,7 +1855,7 @@ class Plant {
         const reach = this.width * (this.location === 'outdoor' ? 0.06 : 0.035);
         const sway = t ? (sin(t * 1.1 + seed) * 0.7 + sin(t * 0.53 + seed * 2) * 0.3) * reach : 0;
         const bend = y => sway * pow(constrain(-y / this.height, 0, 1), 1.5);
-        const view = { cues, seed, budget, light, lit, t, bend, buds: this.visibleBuds(seed) };
+        const view = { cues, seed, budget, light, lit, t, bend, shape: this.shape() };
 
         push();
         translate(this.x, this.y);
@@ -1507,11 +1874,12 @@ class Plant {
         }
 
         this.drawPot(view);
+        // Leaves that face away sit behind the stem; flowers go on last so none are hidden
+        const { leaves, flowers } = view.shape;
+        leaves.forEach((leaf, i) => leaf.back && this.drawLeaf(leaf, i, view));
         this.drawStem(view);
-        this.leaves.forEach((leaf, i) => this.drawLeaf(leaf, i, view));
-        if (this.stage === 'flowering' || this.stage === 'harvest') {
-            view.buds.forEach((bud, i) => this.drawBud(bud, i, view));
-        }
+        leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
+        for (let flower of flowers) this.drawFlower(flower, view);
         this.drawSurfaceFx(view);
         this.drawParticles(view);
 
@@ -1520,28 +1888,18 @@ class Plant {
         pop();
     }
 
-    // Saves hold a ripe plant's yield but not its buds, so after loading draw stand-ins for them
-    visibleBuds(seed) {
-        if (this.buds.length || this.stage !== 'harvest' || !(this.yield > 0)) return this.buds;
-        const count = constrain(round(this.yield / (this.height * 0.25)), 4, 16);
-        return Array.from({ length: count }, (_, i) => ({
-            x: (fxNoise(seed, i + 500) - 0.5) * this.width,
-            y: -this.height * (0.2 + fxNoise(seed, i + 530) * 0.6),
-            size: 8 + fxNoise(seed, i + 560) * 4
-        }));
-    }
-
     drawPot({ cues, seed }) {
+        const potW = min(this.width, 14 + this.width * 0.4); // Half its rim. A full-grown plant outspreads its pot.
         // Pot rim highlight
         fill(180, 130, 70);
         noStroke();
-        ellipse(0, -7, this.width * 2.2, 12);
+        ellipse(0, -7, potW * 2.2, 12);
         
         // Pot rim
         fill(160, 110, 60);
         stroke(120, 80, 40);
         strokeWeight(2);
-        ellipse(0, -5, this.width * 2, 10);
+        ellipse(0, -5, potW * 2, 10);
         
         // Pot body with gradient effect
         noStroke();
@@ -1550,8 +1908,8 @@ class Plant {
             let gradientColor = map(i, 0, 5, 139, 110);
             fill(gradientColor, gradientColor * 0.65, gradientColor * 0.31);
             beginShape();
-            let width1 = this.width * (2 - i * 0.06);
-            let width2 = this.width * (2 - (i + 1) * 0.06);
+            let width1 = potW * (2 - i * 0.06);
+            let width2 = potW * (2 - (i + 1) * 0.06);
             vertex(-width1 / 2, gradientY);
             vertex(width1 / 2, gradientY);
             vertex(width2 / 2, gradientY + 5);
@@ -1561,312 +1919,190 @@ class Plant {
         
         // Pot shadow and base
         fill(80, 50, 30);
-        ellipse(0, 22, this.width * 1.7, 8);
+        ellipse(0, 22, potW * 1.7, 8);
 
         // Soil: pale and cracked when dry, dark with a sheen when wet
         const wet = constrain(this.water / 100, 0, 1);
         fill(...(cues.dry ? [158, 120, 80] : [lerp(125, 72, wet), lerp(86, 46, wet), lerp(48, 24, wet)]));
-        ellipse(0, 0, this.width * 1.9, 20);
+        ellipse(0, 0, potW * 1.9, 20);
         fill(...(cues.dry ? [125, 90, 58] : [lerp(98, 52, wet), lerp(64, 32, wet), lerp(34, 16, wet)]));
         for (let i = 0; i < 8; i++) {
             const n = k => fxNoise(seed, i * 4 + k);
-            ellipse((n(0) * 1.6 - 0.8) * this.width, n(1) * 14 - 7, 3 + n(2) * 4, 2 + n(3) * 3);
+            ellipse((n(0) * 1.6 - 0.8) * potW, n(1) * 14 - 7, 3 + n(2) * 4, 2 + n(3) * 3);
         }
         if (cues.dry) {
             stroke(88, 58, 34);
             strokeWeight(1);
             for (let side of [-1, 1]) {
-                line(side * this.width * 0.2, 3, side * this.width * 0.45, 6);
-                line(side * this.width * 0.45, 6, side * this.width * 0.7, 2);
-                line(side * this.width * 0.45, 6, side * this.width * 0.5, 8);
+                line(side * potW * 0.2, 3, side * potW * 0.45, 6);
+                line(side * potW * 0.45, 6, side * potW * 0.7, 2);
+                line(side * potW * 0.45, 6, side * potW * 0.5, 8);
             }
             noStroke();
         } else if (cues.watered || cues.soaked || cues.rain) {
             fill(150, 200, 235, 90);
-            ellipse(-this.width * 0.35, 4, this.width * 0.7, 5);
-            ellipse(this.width * 0.45, 2, this.width * 0.4, 4);
+            ellipse(-potW * 0.35, 4, potW * 0.7, 5);
+            ellipse(potW * 0.45, 2, potW * 0.4, 4);
         }
         if (cues.frost) {
             fill(232, 244, 255, 150);
-            ellipse(0, -1, this.width * 1.7, 13);
+            ellipse(0, -1, potW * 1.7, 13);
         }
     }
 
-    drawStem({ light, lit, bend, cues }) {
-        // Main stem, thinner towards the top
-        const segments = 5;
-        const at = i => -this.height * (i / segments);
-        const thick = i => this.width * (0.25 - i * 0.03);
-        for (let i = 0; i < segments; i++) {
-            const y1 = at(i), y2 = at(i + 1), x1 = bend(y1), x2 = bend(y2);
-            const w = thick(i);
-            const f = i / segments;
-            const base = [lerp(95, 115, f), lerp(110, 135, f), lerp(80, 100, f)];
-
-            // Shaded edge, body, then the edge facing the light
-            stroke(base[0] - 22, base[1] - 22, base[2] - 16);
-            strokeWeight(w);
-            line(x1 - lit * w * 0.3, y1, x2 - lit * w * 0.3, y2);
-            stroke(...base);
-            strokeWeight(w * 0.8);
-            line(x1, y1, x2, y2);
-            const glow = 15 + 30 * light.strength;
-            stroke(base[0] + glow, base[1] + glow, base[2] + glow * 0.7);
-            strokeWeight(w * 0.42);
-            line(x1 + lit * w * 0.24, y1, x2 + lit * w * 0.24, y2);
-        }
-        // Growth nodes: a dark crease with a lit lip under it, inside the stem's outline
-        noFill();
-        for (let i = 1; i < segments; i++) {
-            const y = at(i), x = bend(y), w = thick(i);
-            strokeWeight(max(0.6, w * 0.1));
-            stroke(58, 74, 50, 170);
-            arc(x, y, w * 1.1, w * 0.5, 0, PI);
-            stroke(180, 200, 150, 120 * light.strength);
-            arc(x, y + w * 0.14, w * 0.9, w * 0.4, 0, PI);
-        }
-
-        // Branches, lit from above
-        const thickness = this.width * 0.08;
-        for (let i = 1; i < this.leaves.length; i += 2) {
-            const leaf = this.leaves[i];
-            const x = bend(leaf.y);
-            const tipX = x + leaf.x * 0.6;
-            stroke(74, 90, 64);
-            strokeWeight(thickness);
-            line(x, leaf.y, tipX, leaf.y - 3);
-            stroke(100, 120, 85);
-            strokeWeight(thickness * 0.8);
-            line(x, leaf.y, tipX, leaf.y - 3);
-            stroke(...(cues.frost ? [225, 240, 255, 200] : [165, 188, 135, 170 * light.strength]));
-            strokeWeight(thickness * 0.25);
-            line(x, leaf.y - thickness * 0.25, tipX, leaf.y - 3 - thickness * 0.25);
-        }
-    }
-
-    // Leaf position as drawn, sway included
-    leafX(leaf, bend) {
-        const limit = this.width * 1.3;
-        return constrain(leaf.x + bend(leaf.y), -limit, limit);
-    }
-
-    drawLeaf(leaf, i, { cues, seed, budget, light, lit, t, bend }) {
+    drawStem({ shape, light, lit, bend, cues }) {
         const ctx = drawingContext;
-        const s = leaf.size;
-        const spotted = cues.pests && fxNoise(seed, i + 100) < 0.3;
-        const c = spotted ? [100, 80, 60] : this.currentColor;
-        const tone = (k, a) => `rgba(${floor(c[0] * k)}, ${floor(c[1] * k)}, ${floor(c[2] * k)}, ${a})`;
-
-        // Thirsty or failing leaves sag outwards; healthy ones flutter a little
-        const droop = cues.dry || cues.weak ? (leaf.x < 0 ? -0.3 : 0.3) : 0;
-        const flutter = budget.flutter ? sin(t * 1.7 + i * 1.3 + seed) * 0.04 : 0;
-
+        const { top, nodes, shoots } = shape;
+        const green = mixRgb([104, 128, 70], this.leafColor(), 0.25);
+        const w = max(1.6, this.width * 0.085);
         ctx.save();
-        ctx.translate(this.leafX(leaf, bend), leaf.y);
-        ctx.rotate(leaf.angle + droop + flutter);
-        ctx.scale(s, s);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
 
-        ctx.translate(0, 2 / s);
-        ctx.fillStyle = tone(0.5, 0.31);
-        ctx.fill(LEAF_SHAPE);
-        ctx.translate(0, -2 / s);
-        ctx.fillStyle = tone(1, 1);
-        ctx.fill(LEAF_SHAPE);
-
-        // Folded along the midrib: one half faces the light, the other falls away
-        ctx.fillStyle = tone(0.55, 0.28);
-        ctx.fill(lit > 0 ? LEAF_LEFT : LEAF_RIGHT);
-        ctx.fillStyle = `rgba(${light.rgb}, ${0.2 * light.strength})`;
-        ctx.fill(lit > 0 ? LEAF_RIGHT : LEAF_LEFT);
-
-        // Veins: drawn lines, then the glowing vein sprite at low opacity
-        ctx.strokeStyle = tone(0.6, 0.7);
-        ctx.lineWidth = 0.55 / s;
-        ctx.stroke(LEAF_VEINS);
-        ctx.lineWidth = 1 / s;
-        ctx.beginPath();
-        ctx.moveTo(0, -0.95);
-        ctx.lineTo(0, 0.15);
-        ctx.stroke();
-        if (!spotted) {
-            ctx.globalAlpha = cues.dry || cues.weak || cues.frost ? 0.2 : 0.5;
-            ctx.drawImage(fxSprites.vein, -0.49, -0.97, 1.05, 1.08);
-            ctx.globalAlpha = 1;
-        }
-
-        // Highlight and edge
-        ctx.fillStyle = `rgba(${light.rgb}, ${0.22 * light.strength})`;
-        ctx.beginPath();
-        ctx.ellipse(lit * 0.13, -0.5, 0.1, 0.2, 0, 0, TWO_PI);
-        ctx.fill();
-        ctx.strokeStyle = tone(0.7, 0.6);
-        ctx.lineWidth = 0.4 / s;
-        ctx.stroke(LEAF_SHAPE);
-
-        if (cues.dry || cues.weak || cues.lacking) { // Scorched tips
-            ctx.fillStyle = 'rgba(112, 66, 30, 0.9)';
-            ctx.fill(LEAF_TIPS);
-        }
-        if (cues.pests) { // Bite marks
-            ctx.fillStyle = 'rgba(48, 30, 18, 0.85)';
-            for (let k = 0; k < 3; k++) {
+        const path = points => {
+            ctx.beginPath();
+            points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+        };
+        // Side shoots leave the nodes and curve up; a dark edge under each, then the lit upper side
+        for (let { x0, y0, mid, tip, weight } of shoots) {
+            const curve = lift => {
                 ctx.beginPath();
-                ctx.arc((fxNoise(seed, i * 7 + k) - 0.5) * 0.7, -0.12 - fxNoise(seed, i * 7 + k + 3) * 0.3, 0.055, 0, TWO_PI);
-                ctx.fill();
-            }
+                ctx.moveTo(x0 + bend(y0), y0 + lift);
+                ctx.quadraticCurveTo(mid.x + bend(mid.y), mid.y + abs(tip.x - x0) * 0.08 + lift, tip.x + bend(tip.y), tip.y + lift);
+                ctx.stroke();
+            };
+            ctx.strokeStyle = cssRgb(green, 0.5);
+            ctx.lineWidth = weight + 1.2;
+            curve(0);
+            ctx.strokeStyle = cues.frost ? 'rgb(214, 230, 240)' : cssRgb(green, 1.05);
+            ctx.lineWidth = weight * 0.75;
+            curve(-weight * 0.15);
         }
-        if (cues.frost) { // Icy film with a bright rim
-            ctx.fillStyle = 'rgba(214, 236, 255, 0.42)';
-            ctx.fill(LEAF_SHAPE);
-            ctx.strokeStyle = 'rgba(245, 251, 255, 0.95)';
-            ctx.lineWidth = 0.9 / s;
-            ctx.stroke(LEAF_SHAPE);
+
+        // Main stem in three widths, thinner towards the top
+        const line = [[0, 2], ...nodes.map(n => [n.x + bend(n.y), n.y]), [bend(top), top]];
+        for (let i = 1; i < line.length; i++) {
+            const thick = w * (1.15 - 0.65 * i / line.length);
+            path([line[i - 1], line[i]]);
+            ctx.strokeStyle = cssRgb(green, 0.5);
+            ctx.lineWidth = thick + 1.4;
+            ctx.stroke();
+        }
+        for (let i = 1; i < line.length; i++) {
+            const thick = w * (1.15 - 0.65 * i / line.length);
+            path([line[i - 1], line[i]]);
+            ctx.strokeStyle = cssRgb(green);
+            ctx.lineWidth = thick;
+            ctx.stroke();
+            path([line[i - 1], line[i]].map(([x, y]) => [x + lit * thick * 0.22, y]));
+            ctx.strokeStyle = `rgba(${light.rgb}, ${0.15 + 0.3 * light.strength})`;
+            ctx.lineWidth = thick * 0.3;
+            ctx.stroke();
+        }
+        // Nodes: a swollen ring where each pair of leaves and shoots meets the stem
+        nodes.forEach((n, i) => {
+            const thick = w * (1.15 - 0.65 * (i + 1) / line.length);
+            ctx.fillStyle = cssRgb(green, 1.15);
+            ctx.strokeStyle = cssRgb(green, 0.5);
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            ctx.ellipse(n.x + bend(n.y), n.y, thick * 0.85, thick * 0.5, 0, 0, TWO_PI);
+            ctx.fill();
+            ctx.stroke();
+        });
+
+        // The two plain, round leaves a seedling starts with
+        if (shape.seedLeaves) {
+            const size = 6 * shape.seedLeaves;
+            const y = nodes[0].y * 0.55;
+            ctx.fillStyle = cssRgb(this.leafColor(), 1.15);
+            ctx.strokeStyle = cssRgb(this.leafColor(), 0.5);
+            ctx.lineWidth = 0.7;
+            for (let side of [-1, 1]) {
+                ctx.beginPath();
+                ctx.ellipse(side * size + bend(y), y - 1, size, size * 0.45, side * -0.2, 0, TWO_PI);
+                ctx.fill();
+                ctx.stroke();
+            }
         }
         ctx.restore();
     }
 
-    drawBud(bud, index, { cues, seed, budget, light, lit, bend }) {
+    drawLeaf(leaf, i, { cues, seed, budget, lit, t, bend }) {
+        if (leaf.size < 1.5) return;
         const ctx = drawingContext;
-        const size = bud.size;
-        const noise = i => fxNoise(seed + index * 0.37, i);
-        push();
-        translate(bud.x + bend(bud.y), bud.y);
+        const form = PLANT_FORMS[strainDatabase[this.strain].leafShape];
+        const side = leaf.angle < 0 ? -1 : 1;
+        // Thirsty or failing leaves hang; healthy ones flutter a little
+        const wilt = cues.dry || cues.weak ? side * max(0, 2.75 - abs(leaf.angle)) * 0.6 : 0;
+        const flutter = budget.flutter ? sin(t * 1.7 + i * 1.3 + seed) * 0.03 : 0;
+        const spotted = cues.pests && fxNoise(seed, i + 100) < 0.3;
+        const color = spotted ? [100, 80, 60] : this.leafColor();
+        const x = leaf.x + bend(leaf.y);
 
-        if (this.gender === 'female') {
-            // Dense layered buds with depth
-            noStroke();
+        ctx.strokeStyle = cssRgb(mixRgb(this.leafColor(), [150, 110, 70], 0.3), leaf.back ? 0.65 : 0.85);
+        ctx.lineWidth = max(0.8, leaf.size * 0.05);
+        ctx.beginPath();
+        ctx.moveTo(leaf.x0 + bend(leaf.y0), leaf.y0);
+        ctx.lineTo(x, leaf.y);
+        ctx.stroke();
 
-            // Base calyx structure (bottom layer)
-            fill(105, 165, 105, 220);
-            ellipse(-3, 3, size * 1.3, size * 1.5);
-            ellipse(3, 3, size * 1.3, size * 1.5);
-            ellipse(0, 0, size * 1.2, size * 1.4);
+        const sprite = leafSprite(leaf.size * this.viewScale * pixelDensity(), leaf.leaflets, form.width,
+            leaf.back ? color.map(v => v * 0.74) : color, lit,
+            { scorched: !!(cues.dry || cues.weak || cues.lacking), bitten: cues.pests, frost: cues.frost });
+        ctx.save();
+        ctx.translate(x, leaf.y);
+        ctx.rotate(leaf.angle + wilt + flutter);
+        ctx.scale(leaf.size * leaf.flat, leaf.size);
+        ctx.drawImage(sprite, 0, 0, sprite.width, sprite.height * LEAF_BOX.used / LEAF_BOX.size,
+            -LEAF_BOX.x, -LEAF_BOX.y, LEAF_BOX.size, LEAF_BOX.used);
+        ctx.restore();
+    }
 
-            // Middle layer
-            fill(140, 200, 140, 200);
-            ellipse(-2, -1, size * 1.1, size * 1.2);
-            ellipse(2, -1, size * 1.1, size * 1.2);
-            ellipse(0, -3, size, size * 1.1);
-
-            // Top layer
-            fill(160, 220, 160, 180);
-            ellipse(-1.5, -4, size * 0.9, size);
-            ellipse(1.5, -4, size * 0.9, size);
-            ellipse(0, -6, size * 0.8, size * 0.9);
-
-            // Overlapping calyx scales, and light on the side that faces it
-            ctx.strokeStyle = 'rgba(70, 125, 75, 0.55)';
-            ctx.lineWidth = 0.6;
-            ctx.beginPath();
-            for (let [x, y] of [[-0.3, 0.3], [0.3, 0.3], [0, 0.05], [-0.28, -0.2], [0.28, -0.2], [0, -0.42]]) {
-                ctx.moveTo((x - 0.22) * size, y * size);
-                ctx.quadraticCurveTo(x * size, (y + 0.32) * size, (x + 0.22) * size, y * size);
-            }
-            ctx.stroke();
-            ctx.fillStyle = `rgba(${light.rgb}, ${0.32 * light.strength})`;
-            ctx.beginPath();
-            ctx.ellipse(lit * size * 0.25, -size * 0.35, size * 0.24, size * 0.42, lit * 0.3, 0, TWO_PI);
-            ctx.fill();
-
-            // Sugar leaves
-            fill(180, 230, 180, 160);
-            for (let i = 0; i < 6; i++) {
-                let angle = (i / 6) * TWO_PI;
-                push();
-                translate(cos(angle) * size * 0.5, sin(angle) * size * 0.5);
-                rotate(angle);
-                triangle(-2, 0, 2, 0, 0, -size * 0.4);
-                pop();
-            }
-
-            // Pistils: pale orange in flower, deep amber once ready
-            const shades = cues.ready ? ['rgba(205, 95, 35, 0.95)', 'rgba(235, 135, 55, 0.95)'] : ['rgba(255, 175, 100, 0.86)', 'rgba(255, 215, 160, 0.86)'];
-            shades.forEach((shade, half) => {
-                ctx.strokeStyle = shade;
-                ctx.lineWidth = cues.ready ? 0.9 : 0.6;
-                ctx.beginPath();
-                for (let i = half; i < 12; i += 2) {
-                    const angle = noise(i) * TWO_PI;
-                    const len = size * (0.5 + noise(i + 20) * 0.4);
-                    const end = angle + (noise(i + 40) - 0.5) * 0.6;
-                    ctx.moveTo(0, 0);
-                    ctx.quadraticCurveTo(cos(angle) * len * 0.5, sin(angle) * len * 0.5, cos(end) * len, sin(end) * len);
-                }
-                ctx.stroke();
-            });
-
-            // Trichomes: resin heads on short stalks
-            if (cues.ready) {
-                const spots = [];
-                for (let i = 0; i < budget.trichomes; i++) {
-                    spots.push([(noise(i + 60) * 1.2 - 0.6) * size, (noise(i + 90) * 1.4 - 0.8) * size]);
-                }
-                ctx.strokeStyle = 'rgba(240, 240, 255, 0.7)';
-                ctx.lineWidth = 0.4;
-                ctx.fillStyle = 'rgba(255, 255, 232, 0.92)';
-                ctx.beginPath();
-                for (let [x, y] of spots) {
-                    ctx.moveTo(x, y);
-                    ctx.lineTo(x, y - 2);
-                }
-                ctx.stroke();
-                ctx.beginPath();
-                for (let [x, y] of spots) {
-                    ctx.moveTo(x + 1.1, y - 2);
-                    ctx.arc(x, y - 2, 1.1, 0, TWO_PI);
-                }
-                ctx.fill();
-            }
-            if (cues.frost) {
-                fill(222, 240, 255, 95);
-                noStroke();
-                ellipse(0, -4, size * 1.2, size * 1.3);
-            }
+    drawFlower(flower, { shape, cues, lit, bend }) {
+        const ctx = drawingContext;
+        const { size, i } = flower;
+        const px = size * this.viewScale * pixelDensity();
+        ctx.save();
+        ctx.translate(flower.x + bend(flower.y), flower.y);
+        if (this.gender === 'male') {
+            ctx.scale(size, size);
+            ctx.drawImage(sacSprite(px, i % 3, cues.ready, lit, cues.frost), -SAC_BOX.x, -SAC_BOX.y, SAC_BOX.size, SAC_BOX.size);
         } else {
-            // Male pollen sacs - hanging cluster
-            // Stem
-            stroke(200, 210, 180);
-            strokeWeight(1.5);
-            line(0, -size * 0.3, 0, size * 0.8);
-
-            // Pollen sacs
-            noStroke();
-            fill(220, 220, 180);
-            ellipse(-2, size * 0.2, size * 0.6, size * 0.9);
-            ellipse(2, size * 0.3, size * 0.6, size * 0.9);
-            ellipse(0, size * 0.5, size * 0.55, size * 0.85);
-            ellipse(-1.5, size * 0.7, size * 0.5, size * 0.8);
-            ellipse(1.5, size * 0.8, size * 0.5, size * 0.8);
-
-            // Highlights on sacs
-            fill(240, 240, 210, 180);
-            ellipse(-2, size * 0.15, size * 0.3, size * 0.45);
-            ellipse(2, size * 0.25, size * 0.3, size * 0.45);
-            ellipse(0, size * 0.45, size * 0.28, size * 0.4);
+            const ripeness = round(shape.bloom * 4) / 4;
+            const color = strainTones(this.baseColor).flower;
+            const form = FLOWER_FORMS[strainDatabase[this.strain].budDensity];
+            const sprite = colaSprite(px, i % 3, flower.share === 1 ? topCola(form) : form, color,
+                this.leafColor(), ripeness, lit, cues.frost);
+            ctx.rotate(flower.tilt);
+            ctx.scale(size, size);
+            ctx.drawImage(sprite, -COLA_BOX.x, -COLA_BOX.y, COLA_BOX.size, COLA_BOX.size);
         }
-        pop();
+        ctx.restore();
     }
 
     // Droplets, frost crystals and ripe glints resting on the plant. These stay without motion.
-    drawSurfaceFx({ cues, seed, budget, t, bend, buds }) {
+    drawSurfaceFx({ shape, cues, seed, budget, t, bend }) {
         const unit = 1 / this.viewScale; // Keeps sprites legible when a tall plant is scaled down
+        const leaves = shape.leaves.filter(leaf => !leaf.back && leaf.size > 5);
         const onLeaves = (name, count, size, alpha) => {
-            const step = max(1, this.leaves.length / count);
-            for (let k = 0; k * step < this.leaves.length; k++) {
-                const leaf = this.leaves[floor(k * step)];
+            const step = max(1, leaves.length / count);
+            for (let k = 0; k * step < leaves.length; k++) {
+                const leaf = leaves[floor(k * step)];
                 const px = max(size * 0.6, min(size * unit, 17)) * (0.75 + fxNoise(seed, k + 200) * 0.5);
-                drawFxSprite(name, this.leafX(leaf, bend) + (fxNoise(seed, k + 230) - 0.5) * leaf.size * 0.7,
-                    leaf.y - leaf.size * 0.3, px, alpha, name === 'flake' ? fxNoise(seed, k + 260) * PI : 0);
+                const along = leaf.size * (0.3 + fxNoise(seed, k + 230) * 0.3);
+                drawFxSprite(name, leaf.x + bend(leaf.y) + sin(leaf.angle) * along, leaf.y - cos(leaf.angle) * along,
+                    px, alpha, name === 'flake' ? fxNoise(seed, k + 260) * PI : 0);
             }
         };
         if (cues.frost) onLeaves('flake', budget.sprites, 13, 1);
         else if (cues.watered || cues.rain) onLeaves('drop', budget.sprites, 7, cues.rain ? 0.9 : 0.45 + 0.5 * cues.watered);
 
         if (cues.ready && this.gender === 'female') {
-            buds.slice(0, budget.sprites).forEach((bud, k) => {
+            shape.flowers.slice(-budget.sprites).forEach((flower, k) => {
                 const twinkle = t ? 0.6 + 0.4 * sin(t * 2 + k * 2.1 + seed) : 0.9;
-                drawFxSprite('glint', bud.x + bend(bud.y) + (fxNoise(seed, k + 300) - 0.5) * bud.size,
-                    bud.y - bud.size * 0.5, min(17 * unit, 24), twinkle);
+                drawFxSprite('glint', flower.x + bend(flower.y) + (fxNoise(seed, k + 300) - 0.5) * flower.size * 0.3,
+                    flower.y - flower.size * (0.35 + fxNoise(seed, k + 330) * 0.4), min(11 * unit, 20), twinkle * 0.85);
             });
         }
     }
@@ -2281,7 +2517,6 @@ function loadGame() {
             plant.frostPlus = !!pData.frostPlus;
             plant.frostExposure = pData.frostExposure || 0;
             plant.frostDamage = pData.frostDamage || 0;
-            plant.generateLeaves();
             plants.push(plant);
         }
 

@@ -101,8 +101,10 @@
 ### Graphics Improvements:
 - ⚫ **Black canvas background** (reduced eye strain)
 - **5-layer pot gradient** for depth
-- **Segmented stems** with highlights
-- **Detailed leaf veins** and structure
+- **Branching plants** with visible nodes, side shoots and serrated fan leaves of 5 to 9 leaflets
+- **Four clear stages**: small seedling, bushy vegetative plant, budding tips, then full colas
+- **Strain differences** in leaf width, canopy shape, flower density and color
+- **Male and female flowers**: hanging pollen sacs or orange-haired colas
 - **Frost coloring** on damaged leaves (blue tint)
 - **Enhanced trichomes** on harvest-ready buds
 
