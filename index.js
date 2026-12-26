@@ -804,6 +804,26 @@ LEAF_SHAPE.closePath();
 const LEAF_VEINS = new Path2D('M0 -0.4 L0.63 -0.5 M0 -0.2 L0.73 -0.2 M0 0 L0.88 0 M0 -0.4 L-0.63 -0.5 M0 -0.2 L-0.73 -0.2 M0 0 L-0.88 0 M0 -0.7 L0.11 -0.76 M0 -0.7 L-0.11 -0.76');
 const LEAF_TIPS = new Path2D('M0 -1 L0.09 -0.82 L-0.09 -0.82 Z M0.63 -0.5 L0.67 -0.35 L0.5 -0.46 Z M-0.63 -0.5 L-0.67 -0.35 L-0.5 -0.46 Z M0.88 0 L0.78 -0.12 L0.74 0 Z M-0.88 0 L-0.78 -0.12 L-0.74 0 Z');
 
+// === FROST+ RULES ===
+// Outdoor plants gather exposure while it is frosty, and damage along with it: less for hardier
+// strains. A plant harvested with enough exposure and little enough damage is FROST+.
+const FROST = {
+    exposurePerTick: 0.3, // 54 over one full game day (180 ticks) of frost
+    damagePerExposure: 0.5, // Before resistance
+    minExposure: 50, // FROST+ needs at least this much exposure...
+    maxDamage: 20, // ...and less than this much damage
+    warnDamage: 15,
+    warmDamage: 30, // What the Warm button takes off
+    warmExposure: 50,
+    potencyBonus: 5,
+    priceBonus: 5
+};
+
+// Share of frost damage a strain shrugs off. Easy strains are the hardiest.
+function frostResistance(strain) {
+    return { easy: 0.8, medium: 0.5 }[strainDatabase[strain].difficulty] || 0.3;
+}
+
 // === PLANT CLASS ===
 class Plant {
     constructor(strain, location, x, y) {
@@ -831,6 +851,8 @@ class Plant {
         this.lastFed = 0;
         this.selected = false;
         this.frostPlus = false; // Grown from a FROST+ seed
+        this.frostExposure = 0; // 0-100
+        this.frostDamage = 0; // 0-100
         // View-only, set by layoutPlants and never saved
         this.viewScale = 1;
         this.slotW = 100;
@@ -921,6 +943,8 @@ class Plant {
             addNotification(`🐛 Pests detected on ${this.strain}!`, 'warning');
         }
 
+        this.updateFrost();
+
         // Calculate health
         this.calculateHealth();
 
@@ -931,6 +955,38 @@ class Plant {
         if (this.stage === 'harvest' && this.yield === 0) {
             this.yield = this.calculateYield();
         }
+    }
+
+    updateFrost() {
+        // Plants still update behind the pause menu, but frost must not bite there
+        if (gamePaused || this.location !== 'outdoor' || weather.current !== 'frost') return;
+        const wasReady = this.earnedFrostPlus();
+        const before = this.frostDamage;
+        this.frostExposure = min(100, this.frostExposure + FROST.exposurePerTick * timeSpeed);
+        this.frostDamage = min(100, this.frostDamage +
+            FROST.exposurePerTick * timeSpeed * FROST.damagePerExposure * (1 - frostResistance(this.strain)));
+
+        if (!wasReady && this.earnedFrostPlus()) {
+            addNotification(`❄️ ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
+        }
+        if (before < FROST.warnDamage && this.frostDamage >= FROST.warnDamage) {
+            addNotification(`🔥 Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
+        }
+    }
+
+    earnedFrostPlus() {
+        return this.frostExposure >= FROST.minExposure && this.frostDamage < FROST.maxDamage;
+    }
+
+    // FROST+ by its seed, or earned in this plant's own lifetime
+    isFrostPlus() {
+        return this.frostPlus || this.earnedFrostPlus();
+    }
+
+    warm() {
+        this.frostDamage = max(0, this.frostDamage - FROST.warmDamage);
+        this.frostExposure = max(0, this.frostExposure - FROST.warmExposure);
+        addNotification(`🔥 Warmed ${this.strain}`, 'success', this.strain);
     }
 
     calculateHealth() {
@@ -951,6 +1007,9 @@ class Plant {
         healthFactors.push(100 - this.pests);
 
         this.health = healthFactors.reduce((a, b) => a + b, 0) / healthFactors.length;
+
+        // Frost damage weighs as much as pests do
+        this.health = max(0, this.health - this.frostDamage / 4);
     }
 
     updateColor() {
@@ -1429,7 +1488,7 @@ class Plant {
         // Worded tags, so no state depends on colour or movement alone
         const tags = [];
         if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
-        if (this.frostPlus) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
+        if (this.isFrostPlus()) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
         if (cues.frost) tags.push(['FROST', [205, 232, 255], [15, 45, 80]]);
         if (cues.dry) tags.push(['DRY', [225, 120, 45], [40, 15, 0]]);
         if (cues.pests) tags.push(['PESTS', [215, 75, 65], [255, 255, 255]]);
@@ -1695,12 +1754,6 @@ function updateWeather() {
                 weather.current = 'frost';
                 weather.frostWarning = true;
                 addNotification('⚠️ FROST WARNING! Protect your plants!', 'warning');
-
-                // Frost damage
-                setTimeout(() => {
-                    plant.health = max(20, plant.health - random(20, 40));
-                    addNotification(`❄️ Frost damaged ${plant.strain}!`, 'error');
-                }, 3000);
             }
         }
     }
@@ -1734,7 +1787,10 @@ function saveGame() {
                 potency: p.potency,
                 lastWatered: p.lastWatered,
                 lastFed: p.lastFed,
-                frostPlus: p.frostPlus || undefined // Left out of the save unless set
+                // Left out of the save unless set
+                frostPlus: p.frostPlus || undefined,
+                frostExposure: p.frostExposure || undefined,
+                frostDamage: p.frostDamage || undefined
             })),
             gameTime: gameTime,
             dayNightCycle: dayNightCycle,
@@ -1797,6 +1853,8 @@ function loadGame() {
             plant.lastWatered = pData.lastWatered;
             plant.lastFed = pData.lastFed;
             plant.frostPlus = !!pData.frostPlus;
+            plant.frostExposure = pData.frostExposure || 0;
+            plant.frostDamage = pData.frostDamage || 0;
             plant.generateLeaves();
             plants.push(plant);
         }
@@ -2210,10 +2268,14 @@ function drawFrostPlusTag(x, y, w, h) {
 let pickedCard = null; // 'screen:strain' of the card the player has picked out
 let pickedPart = 0; // Which part of its stats is showing
 
-function strainFacts(name) {
+function frostPotency(potency, frostPlus) {
+    return min(100, potency + (frostPlus ? FROST.potencyBonus : 0));
+}
+
+function strainFacts(name, frostPlus) {
     const d = strainDatabase[name];
     return [
-        `Potency: ${d.potency}%`, `Rarity: ${d.rarity}`, `Diff: ${d.difficulty}`, `Value: $${d.price}/g`,
+        `Potency: ${frostPotency(d.potency, frostPlus)}%`, `Rarity: ${d.rarity}`, `Diff: ${d.difficulty}`, `Value: $${d.price + (frostPlus ? FROST.priceBonus : 0)}/g`,
         `Growth: ${d.growthRate}x`, `Flower: ${d.flowering}d`, `Leaf: ${d.leafShape}`, `Buds: ${d.budDensity}`
     ];
 }
@@ -2274,7 +2336,7 @@ function drawStrainCard(r, o) {
     if (tall) drawStrainPortrait(o.name, { x: body.x, y: body.y, w: artW, h: body.h });
     else drawStrainBadge(o.name, body.x + artW / 2, body.y + body.h / 2, artW);
 
-    const facts = strainFacts(o.name);
+    const facts = strainFacts(o.name, o.frostPlus && o.count); // FROST+ seeds show their bonuses; the catalog shows base stats
     // On very short cards FROST+ shares a line with the seed count instead of having its own tag
     const tight = body.h < 13 * m.k * (2 + (o.count ? 1 : 0) + (o.frostPlus ? 1 : 0));
     const tagged = o.frostPlus && !tight;
@@ -2341,7 +2403,7 @@ function drawTabs(y, tabs, active, choose) {
     return m.btn + m.gap;
 }
 
-// Strains the player has harvested in frost
+// Strains the player has harvested as FROST+
 function frostPlusStrains(owner) {
     return owner.frostPlusStrains || [];
 }
@@ -3346,6 +3408,10 @@ function setupGrowingButtons(g) {
             selectedPlant.treatPests();
             inv.pesticide -= 1;
         }),
+        ...(growLocation !== 'outdoor' ? [] : [
+            care('warm', '🔥', !selectedPlant || selectedPlant.frostExposure > 0, '❌ This plant has no frost to treat!',
+                [192, 57, 43], () => selectedPlant.warm())
+        ]),
         { id: 'shop', label: '🏪', color: [241, 196, 15], ready: true, action: () => {
             playButtonSFX();
             gameState = 'shop';
@@ -3369,7 +3435,8 @@ function setupGrowingButtons(g) {
 
     const rows = g.controlRows === 2 ? [tools, main] : [[...tools, ...main]];
     const panelW = min(width, 1200 * m.k);
-    const gap = min(m.gap, 6 * m.k);
+    // Seven tools on a narrow phone need the space more than the gaps do
+    const gap = min(m.gap, (panelW < 360 ? 4 : 6) * m.k);
     rows.forEach((row, r) => {
         // On a shared row the two worded buttons take a wider share
         const units = row.map(b => rows.length === 1 && main.includes(b) ? 1.6 : 1);
@@ -3425,21 +3492,27 @@ function drawPlantDetails(plant, r) {
         [`💡 ${floor(plant.light)}%`, [255, 215, 100]],
         [`🐛 ${floor(plant.pests)}%`, [255, 100, 100]]
     ];
+    const frost = plant.location !== 'outdoor' ? [] : [[
+        [`❄️ ${floor(plant.frostExposure)}/${FROST.minExposure}`, [205, 232, 255]],
+        [`Dmg: ${floor(plant.frostDamage)}%`, plant.frostDamage < FROST.warnDamage ? green
+            : plant.frostDamage < FROST.maxDamage ? [255, 255, 100] : [255, 120, 120]],
+        [`Resist: ${frostResistance(plant.strain) * 100}%`, green]
+    ]];
     const ready = plant.stage === 'harvest' ? [[`🌿 READY! ${plant.yield}g`, [255, 230, 100]]] : [];
 
     const compact = m.portrait || r.h < 130 * m.k;
     const rows = compact
-        ? [[name, ...ready], [stage, age], [health, tall], [...npk, ...status]]
-        : [[name], [stage], [age], [health], [tall], npk, status, ...(ready.length ? [ready] : [])];
+        ? [[name, ...ready], [stage, age], [health, tall], ...frost, [...npk, ...status]]
+        : [[name], [stage], [age], [health], [tall], npk, status, ...frost, ...(ready.length ? [ready] : [])];
 
     const inset = 10;
     const lineH = (r.h - inset * 1.2) / rows.length;
 
     // Badge beside the first rows: on the left when compact, on the right otherwise
     const badgeRows = compact ? rows.length - 1 : 4;
-    const badge = min(lineH * badgeRows, r.w * 0.36, 84 * m.k);
+    const badge = min(lineH * badgeRows * (compact ? 0.9 : 1), r.w * 0.36, 84 * m.k);
     drawStrainBadge(plant.strain, compact ? r.x + inset + badge / 2 : r.x + r.w - inset - badge / 2,
-        r.y + inset * 0.6 + lineH * badgeRows / 2 + (compact ? 0 : lineH / 2), badge, plant.frostPlus);
+        r.y + inset * 0.6 + lineH * badgeRows / 2 + (compact ? 0 : lineH / 2), badge, plant.isFrostPlus());
 
     textAlign(LEFT, CENTER);
     noStroke();
@@ -3458,9 +3531,8 @@ function drawPlantDetails(plant, r) {
 }
 
 function harvestPlant(plant) {
-    // FROST+ is earned by harvesting in frost and passes on through that harvest's seeds.
-    // It is a label only: price, quality and breeding are unaffected.
-    const frostPlus = plant.frostPlus || weather.current === 'frost';
+    // FROST+ (see FROST above) passes on through this harvest's seeds. Breeding rules ignore it.
+    const frostPlus = plant.isFrostPlus();
     const mark = frostPlus ? { frostPlus: true } : {};
     const label = (frostPlus ? 'FROST+ ' : '') + plant.strain;
     if (frostPlus && !frostPlusStrains(player).includes(plant.strain)) {
@@ -3470,7 +3542,7 @@ function harvestPlant(plant) {
     if (plant.gender === 'female') {
         let harvestedAmount = plant.yield;
         let quality = floor(plant.health);
-        let pricePerGram = floor(strainDatabase[plant.strain].price * (quality / 100));
+        let pricePerGram = floor(strainDatabase[plant.strain].price * (quality / 100)) + (frostPlus ? FROST.priceBonus : 0);
 
         player.harvestedWeed.push({
             strain: plant.strain,
@@ -3481,6 +3553,7 @@ function harvestPlant(plant) {
         });
 
         addNotification(`✂️ Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
+        if (frostPlus) addNotification(`❄️ FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
 
         // Collect 1-2 seeds from healthy female plants (70%+ health)
         if (plant.health >= 70) {
@@ -3959,7 +4032,7 @@ function drawHybridizationScreen() {
         const textX = r.x + swatch + 18;
         textAlign(LEFT, CENTER);
         fill(210);
-        const lines = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, `Health: ${floor(plant.health)}%`, `Potency: ${floor(plant.potency)}%`];
+        const lines = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, `Health: ${floor(plant.health)}%`, `Potency: ${floor(frostPotency(plant.potency, plant.isFrostPlus()))}%`];
         if (picked) lines.push(`PARENT ${slot + 1} ✓`);
         lines.forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / lines.length,
             r.x + r.w - textX - 6, min(13 * m.k, bodyH / lines.length * 0.85)));

@@ -67,6 +67,8 @@
    - Northern Lights: 80% resistant (hardy)
    - Sour Diesel: 50% resistant (moderate)
    - Purple Haze: 30% resistant (sensitive)
+   - Every other strain follows its difficulty: easy 80%, medium 50%, hard and above 30%
+4. One full day of frost gives about 54 exposure
 
 ### Creating Frost-Resistant Strains:
 **The Sweet Spot Strategy:**
@@ -79,6 +81,7 @@
 - **+5 potency** boost
 - **+$5 per gram** value increase
 - Unique collectible strain
+- Seeds from a FROST+ harvest grow FROST+ plants
 
 ### Frost Management:
 - 🔥 **Warm button** (outdoor only)

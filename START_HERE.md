@@ -60,11 +60,7 @@ The following features are fully documented in the guides but need to be added t
    - Weather changes every 2000-5000 frames
    - Rain auto-waters plants
 
-2. **Frost Genetics**
-   - Strain-specific frost resistance
-   - Frost damage accumulation
-   - FROST+ genetics bonus
-   - +$5/gram value for frost-resistant weed
+2. **Frost Genetics** - now in the game (see README.md)
 
 3. **Indoor Lighting Effects**
    - 3 grow lights with purple/pink glow
@@ -85,8 +81,6 @@ The following features are fully documented in the guides but need to be added t
 6. **Additional UI**
    - Weather indicator
    - Light ON/OFF status
-   - Frost damage display
-   - FROST+ badges
 
 ## 📖 How to Use This Package
 
