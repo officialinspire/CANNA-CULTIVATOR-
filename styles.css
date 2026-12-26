@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Bangers&family=Permanent+Marker&family=Carter+One&family=Bungee&display=swap');
-
 * {
     margin: 0;
     padding: 0;
@@ -65,99 +63,8 @@ body, button, div {
     animation: pulse 2s ease-in-out infinite;
 }
 
-/* Tap to Start Screen */
-#tapToStart {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100vh;
-    height: 100dvh;
-    background: linear-gradient(180deg, #001a00 0%, #003300 50%, #001a00 100%);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    z-index: 2000;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-    overflow: hidden;
-    cursor: pointer;
-    transition: opacity 0.5s ease-out;
-}
-
-#tapToStart.hidden {
-    opacity: 0;
-    pointer-events: none;
-    display: none !important;
-}
-
-#tapToStart.fade-out {
-    display: none !important;
-}
-
-.tap-content {
-    text-align: center;
-    animation: pulse-tap 2s infinite;
-}
-
-@keyframes pulse-tap {
-    0%, 100% {
-        transform: scale(1);
-        opacity: 1;
-    }
-    50% {
-        transform: scale(1.05);
-        opacity: 0.85;
-    }
-}
-
-.tap-icon {
-    font-size: min(80px, 18vmin);
-    margin-bottom: min(20px, 4vmin);
-    animation: float-icon 3s ease-in-out infinite;
-}
-
-@keyframes float-icon {
-    0%, 100% {
-        transform: translateY(0px);
-    }
-    50% {
-        transform: translateY(-15px);
-    }
-}
-
-.tap-title {
-    font-family: 'Bangers', cursive;
-    font-size: min(42px, 10vmin);
-    color: #4ade80;
-    text-shadow: 0 0 20px rgba(74, 222, 128, 0.5), 0 0 40px rgba(74, 222, 128, 0.3);
-    margin-bottom: min(30px, 6vmin);
-    letter-spacing: 3px;
-}
-
-.tap-instruction {
-    font-family: 'Carter One', cursive;
-    font-size: min(22px, 5vmin);
-    color: #86efac;
-    text-shadow: 0 0 10px rgba(134, 239, 172, 0.5);
-    margin-bottom: 15px;
-}
-
-.tap-hint {
-    font-size: min(30px, 7vmin);
-    color: #4ade80;
-    animation: bounce-hint 1.5s ease-in-out infinite;
-}
-
-@keyframes bounce-hint {
-    0%, 100% {
-        transform: translateY(0);
-    }
-    50% {
-        transform: translateY(10px);
-    }
-}
-
-/* Video Intro Screen */
+/* Start screen and intro video */
+#tapToStart,
 #videoIntro {
     position: fixed;
     top: 0;
@@ -165,25 +72,79 @@ body, button, div {
     width: 100%;
     height: 100vh;
     height: 100dvh;
-    background: #000000;
-    display: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    display: flex;
     justify-content: center;
     align-items: center;
+    overflow: hidden;
+}
+
+#tapToStart[hidden],
+#videoIntro[hidden] {
+    display: none;
+}
+
+#tapToStart {
+    z-index: 2000;
+    flex-direction: column;
+    gap: min(20px, 4vmin);
+    border: 0;
+    outline: none; /* Focus shows on .tap-instruction */
+    background: radial-gradient(circle at 50% 40%, #0b4a26 0%, #04190d 70%);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.tap-icon {
+    font-size: min(80px, 18vmin);
+    line-height: 1.1;
+}
+
+.tap-title {
+    font-family: 'Bangers', cursive;
+    font-size: min(64px, 11vmin);
+    color: #d9f99d;
+    text-shadow: 0 0 24px rgba(74, 222, 128, 0.5);
+    letter-spacing: 3px;
+}
+
+.tap-instruction,
+#skipIntro {
+    font-family: 'Carter One', cursive;
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.8);
+    border-radius: 999px;
+}
+
+.tap-instruction {
+    font-size: min(24px, 6vmin);
+    padding: 0.6em 1.6em;
+    background: #2e7d32;
+    animation: tap-glow 2s ease-in-out infinite;
+}
+
+#tapToStart:focus-visible .tap-instruction,
+#skipIntro:focus-visible {
+    outline: 3px solid #ffd700;
+    outline-offset: 3px;
+}
+
+@keyframes tap-glow {
+    0%, 100% {
+        box-shadow: 0 0 6px rgba(134, 239, 172, 0.4);
+    }
+    50% {
+        box-shadow: 0 0 26px rgba(134, 239, 172, 0.9);
+    }
+}
+
+#videoIntro {
     z-index: 1500;
-    transition: opacity 1s ease-out;
+    background: #000000;
+    transition: opacity 0.35s ease-out;
 }
 
-#videoIntro.show {
-    display: flex !important;
-    z-index: 1500;
-}
-
-#videoIntro.hidden {
-    display: none !important;
-    pointer-events: none;
-}
-
-#videoIntro.fade-out {
+#videoIntro.leaving {
     opacity: 0;
     pointer-events: none;
 }
@@ -193,5 +154,40 @@ body, button, div {
     width: 100%;
     height: 100%;
     object-fit: contain;
-    background: #000000;
+}
+
+#videoIntro.waiting::after,
+#bootStatus {
+    content: 'Loading…';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-family: 'Carter One', cursive;
+    font-size: 18px;
+    color: #86efac;
+}
+
+#skipIntro {
+    position: absolute;
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 1;
+    min-width: 110px;
+    min-height: 48px;
+    padding: 0 20px;
+    font-size: 16px;
+    background: rgba(0, 0, 0, 0.7);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tap-instruction {
+        animation: none;
+    }
+
+    #videoIntro {
+        transition: none;
+    }
 }

@@ -27,28 +27,26 @@
     <meta name="twitter:image" content="https://officialinspire.github.io/CANNA-CULTIVATOR-/CANNA-CULTIVATOR-TITLE-CARD.jpg">
 
     <link rel="stylesheet" href="styles.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/addons/p5.sound.min.js"></script>
+    <!-- Deferred so the start screen never waits for them -->
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/addons/p5.sound.min.js"></script>
 </head>
 <body>
-    <!-- Tap to Start Screen -->
-    <div id="tapToStart" role="button" tabindex="0" aria-label="Start game">
-        <div class="tap-content">
-            <div class="tap-icon">🌿</div>
-            <div class="tap-title">CANNA-CULTIVATOR</div>
-            <div class="tap-instruction">TOUCH SCREEN TO START GAME</div>
-            <div class="tap-hint">▼</div>
-        </div>
+    <!-- Start screen: one full-window button -->
+    <button id="tapToStart" type="button" autofocus>
+        <span class="tap-icon" aria-hidden="true">🌿</span>
+        <span class="tap-title">CANNA-CULTIVATOR</span>
+        <span class="tap-instruction">TOUCH TO START</span>
+    </button>
+
+    <!-- Intro video -->
+    <div id="videoIntro" class="waiting" hidden>
+        <video id="introVideo" src="inspiresoftwareintro.mp4" playsinline webkit-playsinline preload="auto"
+               disablepictureinpicture tabindex="-1" aria-label="Inspire Software intro"></video>
+        <button id="skipIntro" type="button">SKIP ▶▶</button>
     </div>
 
-    <!-- Opening Credit Video -->
-    <div id="videoIntro">
-        <video id="introVideo" playsinline webkit-playsinline muted preload="auto">
-            <source src="inspiresoftwareintro.mp4" type="video/mp4">
-        </video>
-    </div>
-
-    <div id="game-container"></div>
+    <div id="game-container"><p id="bootStatus" role="status">Loading…</p></div>
     <script src="index.js"></script>
 </body>
 </html>
