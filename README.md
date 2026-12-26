@@ -6,20 +6,18 @@
 
 ## 🌧️ Weather & Particle Systems
 
-### Rain System (Outdoor)
-- **200 animated raindrops** with 3D depth effect
-- Faster drops in foreground, slower in background
-- **Auto-waters plants** during rain events
-- Beautiful visual storm effects
-- Rain indicated by 🌧️ icon in top UI
+### Rain (Outdoor)
+- Wind-slanted streaks at two depths, with small splashes on the ground
+- Overcast sky and softer light; 🌧️ in the top bar
+- Scenery only: plants still need watering
 
-### Frost/Snow System (Outdoor)
-- **100 snowflake particles** with unique designs
-- 6-armed crystalline snowflakes
-- Accumulates on ground with fade effect
+### Frost and Snow (Outdoor)
+- Drifting flakes at two depths and a light dusting that melts away after the frost
 - **DANGEROUS**: Can damage plants over time
 - **OPPORTUNITY**: Can create special frost-resistant genetics
-- Frost indicated by ❄️ icon in top UI
+- ❄️ and a frost warning in the top bar
+
+Weather fades in and out, holds while paused, and is still but visible with reduced motion.
 
 ### Spray Bottle (Indoor)
 - **20 particle water spray** per use
@@ -63,11 +61,12 @@
 - Four seasons, **10 in-game days each**, in the order spring, summer, autumn, winter
 - The top bar shows the current phase and season
 - Seasons change the scenery only: weather, frost, growth and prices are the same all year
+- **Dawn fog** gathers on humid days that are not frosty. It is scenery only
 
 ## ❄️ Frost Genetics System
 
 ### How It Works:
-1. **Frost Events** occur randomly (10% chance after weather timer)
+1. **Frost Events** occur randomly on a new day once plants are flowering or ready
 2. Plants accumulate **frost exposure** and **frost damage**
 3. Each strain has different **frost resistance**:
    - Northern Lights: 80% resistant (hardy)
@@ -142,10 +141,9 @@ On very narrow screens, **More** pages through the care buttons.
 - More time to respond to plant needs
 
 ### Weather Frequency:
-- Weather changes every **2000-5000 frames**
-- **60% chance**: Clear weather
-- **30% chance**: Rain (helpful)
-- **10% chance**: Frost (risky/rewarding)
+- Outdoor weather is rolled **once per in-game day**
+- **60%** clear, **25%** cloudy, **15%** rain
+- Then each flowering or harvest-ready plant has a **5% chance** of turning the day to frost, with one warning
 
 ### Economic Balance:
 - Spray bottle watering: **50% cheaper** (5 vs 10 water)
