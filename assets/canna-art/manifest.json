@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
   "menu": {
-    "backdrop": "menu/canna-menu-greenhouse.webp",
-    "width": 1600,
-    "height": 900
+    "backdrop": "menu/canna-menu-farm.webp",
+    "width": 1920,
+    "height": 1080,
+    "focusX": 0.675
   },
   "plantEffects": {
     "image": "plant/canna-plant-fx-atlas.webp",
