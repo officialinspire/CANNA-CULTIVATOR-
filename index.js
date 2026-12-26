@@ -3262,6 +3262,7 @@ function loadStrainArt() {
     fetch(STRAIN_ART_ROOT + 'manifest.json')
         .then(response => response.json())
         .then(manifest => {
+            loadMenuArt(manifest.menu);
             for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
             loadAchievementArt(manifest.achievements);
             STARTER_STRAINS.forEach(name => strainImage(name, 'card'));
@@ -3932,7 +3933,6 @@ function setup() {
     document.getElementById('bootStatus').remove();
     loadAudio();
     loadFonts();
-    loadMenuArt();
     loadPlantFx();
     loadStrainArt();
     // The intro may have finished first. p5 keeps the canvas hidden, so unfocusable, until setup returns.
@@ -4000,14 +4000,20 @@ function draw() {
 }
 
 // === TITLE SCREEN ===
-let menuArt = null; // Greenhouse backdrop; stays null until loaded, and the layout never depends on it
+let menuArt = null; // Farm backdrop; stays null until loaded, and the layout never depends on it
+let menuFocusX = 0.5; // How far across the art its hero plant stands
 let menuArtAlpha = 0;
+let sunrise = 0; // 0..1: the title's reveal, once per visit
+let hazeArt = null;
 let titleSavedPlayer = null; // Whose unlocks are shown when the strain list is opened from the title
 
-function loadMenuArt() {
+function loadMenuArt(menu) {
     const img = new Image();
-    img.onload = () => { menuArt = img; };
-    img.src = 'assets/canna-art/menu/canna-menu-greenhouse.webp';
+    img.onload = () => {
+        menuFocusX = menu.focusX;
+        menuArt = img;
+    };
+    img.src = STRAIN_ART_ROOT + menu.backdrop;
 }
 
 function linearScrim(x0, y0, x1, y1, stops) {
@@ -4017,71 +4023,114 @@ function linearScrim(x0, y0, x1, y1, stops) {
     drawingContext.fillRect(0, 0, width, height);
 }
 
-// The greenhouse behind the menus, held still and darkened so that cards and text stand out
+// Where the art goes to cover the window, with its hero plant as near to atX as the edges allow
+function menuArtBox(atX) {
+    const s = max(width / menuArt.width, height / menuArt.height);
+    const w = menuArt.width * s, h = menuArt.height * s;
+    return { x: constrain(width * atX - w * menuFocusX, width - w, 0), y: (height - h) / 2, w, h };
+}
+
+// The farm behind the menus, held still and darkened so that cards and text stand out
 function drawMenuBackdrop() {
     background(...UI.bg);
     if (!menuArt) return;
+    const box = menuArtBox(menuFocusX);
+    drawingContext.drawImage(menuArt, box.x, box.y, box.w, box.h);
+    drawingContext.fillStyle = rgbCss(UI.bg, 0.84);
+    drawingContext.fillRect(0, 0, width, height);
+}
+
+// A strip of soft haze that repeats end to end, painted once
+function hazeSprite() {
+    if (hazeArt) return hazeArt;
+    hazeArt = document.createElement('canvas');
+    hazeArt.width = 512;
+    hazeArt.height = 64;
+    const ctx = hazeArt.getContext('2d');
+    for (let i = 0; i < 14; i++) {
+        const x = (i + fxNoise(5, i)) / 14 * 512, y = 32 + (fxNoise(6, i) - 0.5) * 16;
+        const rx = 50 + 70 * fxNoise(7, i), ry = 10 + 8 * fxNoise(8, i);
+        for (let wrap of [-512, 0, 512]) {
+            ctx.setTransform(rx, 0, 0, ry, x + wrap, y);
+            const puff = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+            puff.addColorStop(0, 'rgba(255, 226, 184, 0.4)');
+            puff.addColorStop(0.5, 'rgba(255, 226, 184, 0.16)');
+            puff.addColorStop(1, 'rgba(255, 226, 184, 0)');
+            ctx.fillStyle = puff;
+            ctx.fillRect(-1, -1, 2, 2);
+        }
+    }
+    return hazeArt;
+}
+
+// A plain dawn: all there is until (or unless) the art arrives
+function drawPlainDawn(m) {
     const ctx = drawingContext;
-    const s = max(width / menuArt.width, height / menuArt.height);
-    const w = menuArt.width * s, h = menuArt.height * s;
-    ctx.drawImage(menuArt, (width - w) * 0.69, (height - h) / 2, w, h);
-    ctx.fillStyle = rgbCss(UI.bg, 0.82);
+    const horizon = height * 0.6, sunX = width * (m.portrait ? 0.72 : 0.85);
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, '#1d3a42');
+    sky.addColorStop(0.6, '#94704a');
+    sky.addColorStop(1, '#e6a552');
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#ffe9b0';
+    ctx.beginPath();
+    ctx.arc(sunX, horizon - height * 0.1, height * 0.05, 0, TWO_PI);
+    ctx.fill();
+    for (let [lift, color] of [[0.05, '#5d6b45'], [0, '#1d3a22']]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, height);
+        ctx.lineTo(0, horizon - height * lift);
+        ctx.bezierCurveTo(width * 0.3, horizon - height * (lift + 0.09), width * 0.6, horizon + height * 0.06, width, horizon - height * lift);
+        ctx.lineTo(width, height);
+        ctx.fill();
+    }
+    const size = height * (m.portrait ? 0.3 : 0.6);
+    drawMiniPlant(width * (m.portrait ? 0.5 : 0.69), height * (m.portrait ? 0.66 : 0.84), size / 60, [90, 190, 90]);
 }
 
 function drawTitleBackdrop(m) {
     const ctx = drawingContext;
     const still = reducedMotion.matches;
-    const t = millis() / 1000;
+    const step = min(deltaTime, 100);
     ctx.save();
 
-    // Base gradient and simple plant: all there is until (or unless) the art arrives
-    const base = ctx.createLinearGradient(0, 0, width, height);
-    base.addColorStop(0, '#04140c');
-    base.addColorStop(0.6, '#123a24');
-    base.addColorStop(1, '#4a4320');
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, width, height);
-    if (menuArt) menuArtAlpha = still ? 1 : min(1, menuArtAlpha + min(deltaTime, 100) * 0.0025);
-    if (menuArtAlpha < 1) {
-        const size = m.portrait ? height * 0.3 : height * 0.6;
-        drawMiniPlant(width * (m.portrait ? 0.5 : 0.75), height * (m.portrait ? 0.62 : 0.82), size / 60, [90, 190, 90]);
-    }
+    if (menuArt) menuArtAlpha = still ? 1 : min(1, menuArtAlpha + step * 0.0025);
+    if (menuArtAlpha < 1) drawPlainDawn(m);
 
     if (menuArt) {
-        // Cover the window with the plant (69% across) in view, plus a slow drift
-        const zoom = 1.05;
-        const s = max(width / menuArt.width, height / menuArt.height) * zoom;
-        const w = menuArt.width * s, h = menuArt.height * s;
-        const slackX = width * (zoom - 1) / 2, slackY = height * (zoom - 1) / 2;
-        const driftX = still ? 0 : sin(t * 0.12) * slackX;
-        const driftY = still ? 0 : cos(t * 0.09) * slackY;
-        const x = constrain(width * (m.portrait ? 0.5 : 0.69) - w * 0.69, width - w + slackX, -slackX) + driftX;
+        const { x, y, w, h } = menuArtBox(m.portrait ? 0.5 : 0.67);
         ctx.globalAlpha = menuArtAlpha;
-        ctx.drawImage(menuArt, x, (height - h) / 2 + driftY, w, h);
-        ctx.globalAlpha = 1;
-    }
+        ctx.drawImage(menuArt, x, y, w, h);
 
-    // A soft beam of light crosses the greenhouse every 11 seconds
-    if (!still) {
-        const p = (t % 11) / 5;
-        if (p < 1) {
-            const cx = map(p, 0, 1, -width * 0.3, width * 1.3);
-            const half = max(width, height) * 0.16;
-            const beam = ctx.createLinearGradient(cx - half, 0, cx + half, half * 0.6);
-            beam.addColorStop(0, 'rgba(255, 225, 160, 0)');
-            beam.addColorStop(0.5, `rgba(255, 225, 160, ${0.16 * sin(p * PI)})`);
-            beam.addColorStop(1, 'rgba(255, 225, 160, 0)');
-            ctx.globalCompositeOperation = 'screen';
-            ctx.fillStyle = beam;
+        // Haze over the hills, the far rows and the field: [height, thickness, strength, seconds to cross]
+        const haze = hazeSprite();
+        for (let [i, [at, thick, alpha, period]] of [[0.47, 0.1, 0.5, 150], [0.56, 0.13, 0.36, 110], [0.74, 0.2, 0.2, 80]].entries()) {
+            const shift = ((still ? 0 : millis() / 1000 / period) + i * 0.37) % 1;
+            ctx.globalAlpha = menuArtAlpha * alpha;
+            // Whole pixels, so that the two copies meet without a seam
+            const span = ceil(w), left = floor(x + shift * w);
+            for (let copy of [left - span, left]) ctx.drawImage(haze, copy, y + (at - thick / 2) * h, span, thick * h);
+        }
+        ctx.globalAlpha = 1;
+
+        // Sunrise: blue shade lifts off the scene from the sun outward
+        sunrise = still ? 1 : min(1, sunrise + step / 3200);
+        const dark = 1 - sunrise * sunrise * (3 - 2 * sunrise);
+        if (dark > 0) {
+            const sunX = x + 0.795 * w, sunY = y + 0.4 * h;
+            const shade = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, w * 0.8);
+            shade.addColorStop(0, `rgba(30, 32, 54, ${0.8 * dark * dark})`);
+            shade.addColorStop(1, `rgba(8, 22, 40, ${0.8 * dark})`);
+            ctx.fillStyle = shade;
             ctx.fillRect(0, 0, width, height);
-            ctx.globalCompositeOperation = 'source-over';
         }
     }
 
     // Darken behind the text and buttons
-    if (m.portrait) linearScrim(0, 0, 0, height, [[0, 0.85], [0.3, 0.45], [0.45, 0], [0.55, 0], [0.75, 0.6], [1, 0.9]]);
-    else linearScrim(0, 0, width * 0.62, 0, [[0, 0.85], [0.6, 0.6], [1, 0]]);
+    if (m.portrait) linearScrim(0, 0, 0, height, [[0, 0.8], [0.3, 0.66], [0.45, 0], [0.55, 0], [0.75, 0.6], [1, 0.9]]);
+    else linearScrim(0, 0, width * 0.62, 0, [[0, 0.8], [0.6, 0.62], [0.75, 0.56], [1, 0]]);
     ctx.restore();
 }
 
