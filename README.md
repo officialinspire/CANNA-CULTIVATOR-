@@ -58,6 +58,12 @@
   - Gentle swaying animation
 - Enhanced sky with better day/night gradients
 
+### Day, Night and Seasons
+- Dawn, day, dusk and night follow the same light cycle that outdoor plants grow by
+- Four seasons, **10 in-game days each**, in the order spring, summer, autumn, winter
+- The top bar shows the current phase and season
+- Seasons change the scenery only: weather, frost, growth and prices are the same all year
+
 ## ❄️ Frost Genetics System
 
 ### How It Works:
@@ -275,7 +281,7 @@ Try these challenges:
 Future features in development:
 - Electricity costs for lighting
 - More weather types (storms, heatwaves)
-- Seasonal growing cycles
+- Seasons that affect growing
 - Strain hybridization system
 - Achievement/trophy system
 - Cloud save functionality
