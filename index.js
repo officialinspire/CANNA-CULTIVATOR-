@@ -2057,6 +2057,32 @@ class Plant {
         return constrain(round(this.yield / (this.height * 0.25)), 4, 16);
     }
 
+    // One tick of flowering: a new bud when the age calls for one
+    budAt(age) {
+        if (this.gender !== 'female') return;
+        const density = strainDatabase[this.strain].budDensity;
+        const heavy = density === 'very dense' || density === 'crystalline';
+        const most = heavy ? 16 : density === 'dense' ? 12 : density === 'loose' ? 8 : 10; // medium
+        const every = heavy ? 80 : density === 'dense' ? 100 : 120; // Dense strains bud faster
+        if (this.buds.length >= most || floor(age) % every !== 0) return;
+        const size = heavy ? 10 : density === 'dense' ? 8 : 6;
+        this.buds.push({
+            x: random(-this.width * 0.5, this.width * 0.5),
+            y: random(-this.height * 0.8, -this.height * 0.2),
+            size: random(size, size + 4),
+            crystals: [],
+            density
+        });
+    }
+
+    // Saves once left the buds out, though the yield is counted from them. Grow back what this
+    // plant had. A ripe one whose yield is already set keeps it.
+    regrowBuds() {
+        if (this.stage !== 'flowering' && !(this.stage === 'harvest' && !(this.yield > 0))) return;
+        const end = 3000 + strainDatabase[this.strain].flowering * 3;
+        for (let age = 3000; age <= this.age && age < end; age += timeSpeed) this.budAt(age);
+    }
+
     update() {
         this.age += timeSpeed;
         
@@ -2075,27 +2101,7 @@ class Plant {
         }
 
         // Generate buds during flowering - slower, density varies by strain
-        let budDensity = strainDatabase[this.strain].budDensity;
-        let maxBuds = budDensity === 'very dense' || budDensity === 'crystalline' ? 16 :
-                     budDensity === 'dense' ? 12 :
-                     budDensity === 'loose' ? 8 : 10; // medium
-
-        if (this.stage === 'flowering' && this.gender === 'female' && this.buds.length < maxBuds) {
-            let budGenRate = budDensity === 'very dense' || budDensity === 'crystalline' ? 80 :
-                           budDensity === 'dense' ? 100 : 120; // Dense strains bud faster
-
-            if (floor(this.age) % budGenRate === 0) {
-                let budSizeBase = budDensity === 'very dense' || budDensity === 'crystalline' ? 10 :
-                                 budDensity === 'dense' ? 8 : 6;
-                this.buds.push({
-                    x: random(-this.width * 0.5, this.width * 0.5),
-                    y: random(-this.height * 0.8, -this.height * 0.2),
-                    size: random(budSizeBase, budSizeBase + 4),
-                    crystals: [],
-                    density: budDensity
-                });
-            }
-        }
+        if (this.stage === 'flowering') this.budAt(this.age);
 
         // Nutrient depletion - much slower
         this.nutrients.nitrogen = max(0, this.nutrients.nitrogen - 0.03 * timeSpeed);
@@ -3183,6 +3189,7 @@ function saveGame() {
                 pests: p.pests,
                 yield: p.yield,
                 potency: p.potency,
+                buds: p.buds, // Counted for the yield
                 lastWatered: p.lastWatered,
                 lastFed: p.lastFed,
                 // Left out of the save unless set
@@ -3248,6 +3255,8 @@ function loadGame() {
             plant.potency = pData.potency;
             plant.lastWatered = pData.lastWatered;
             plant.lastFed = pData.lastFed;
+            if (Array.isArray(pData.buds)) plant.buds = pData.buds;
+            else plant.regrowBuds();
             plant.frostPlus = !!pData.frostPlus;
             plant.frostExposure = pData.frostExposure || 0;
             plant.frostDamage = pData.frostDamage || 0;
@@ -6201,16 +6210,17 @@ function setupInput(canvas) {
     window.addEventListener('keydown', handleKey);
 }
 
-// Run a control's action. If it changed screen, drop the old hit targets so that input
-// arriving before the next frame cannot land on controls that are gone.
+// Run a control's action, then drop the hit targets until the next frame rebuilds them. Their
+// actions belong to the state before this press: on a slow frame a second one could sell, harvest
+// or spend twice, or land on controls that are gone.
 function activate(target) {
     const before = gameState;
     const asked = modal;
     pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
     target.action();
     buzz('tap'); // Gives way to a pulse from the action itself
-    if (gameState === before && modal === asked) return; // Tabs, pages and the like stay immediate
     buttons = [];
+    if (gameState === before && modal === asked) return; // Tabs, pages and the like stay immediate
     notificationBounds = [];
     lockInput();
     if (gameState !== before) beginTransition(before, target);
