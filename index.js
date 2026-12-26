@@ -39,12 +39,8 @@ let audioSettings = {
     sfxEnabled: true
 };
 let audioLoaded = false;
+let wantGameplayMusic = false;
 
-// === INTRO VIDEO SYSTEM ===
-let introVideo; // Will reference the HTML video element
-let videoLoaded = false;
-let videoPlaying = false;
-let videoSkipped = false;
 let fadeAlpha = 255; // For fade-in effect on title screen
 
 // === WEATHER SYSTEM ===
@@ -1297,19 +1293,25 @@ class Button {
 }
 
 // === AUDIO FUNCTIONS ===
-function preload() {
-    // Load audio files
+// Loads in the background: gameplay and menus never wait for music
+function loadAudio() {
     try {
         soundFormats('mp3');
         menuMusic = loadSound('menu.mp3', () => console.log('Menu music loaded'), () => console.log('Menu music failed'));
-        gameplayMusic = loadSound('gameplay.mp3', () => console.log('Gameplay music loaded'), () => console.log('Gameplay music failed'));
+        gameplayMusic = loadSound('gameplay.mp3', () => {
+            console.log('Gameplay music loaded');
+            if (wantGameplayMusic) switchToGameplayMusic(); // Asked for before it had loaded
+        }, () => console.log('Gameplay music failed'));
         audioLoaded = true;
     } catch (e) {
         console.log('Audio loading error:', e);
         audioLoaded = false;
     }
+}
 
-    // Note: Video is loaded in setup() to avoid autoplay restrictions
+// Browsers keep audio suspended until a user gesture; call from input handlers
+function resumeAudio() {
+    if (typeof userStartAudio === 'function' && getAudioContext().state !== 'running') userStartAudio();
 }
 
 function playButtonSFX() {
@@ -1335,24 +1337,26 @@ function playNotificationSFX() {
 }
 
 function switchToMenuMusic() {
+    wantGameplayMusic = false;
     if (!audioSettings.musicEnabled || !audioLoaded) return;
 
     if (gameplayMusic && gameplayMusic.isPlaying()) {
         gameplayMusic.stop();
     }
-    if (menuMusic && !menuMusic.isPlaying()) {
+    if (menuMusic && menuMusic.isLoaded() && !menuMusic.isPlaying()) {
         menuMusic.setVolume(audioSettings.musicVolume);
         menuMusic.loop();
     }
 }
 
 function switchToGameplayMusic() {
+    wantGameplayMusic = true;
     if (!audioSettings.musicEnabled || !audioLoaded) return;
 
     if (menuMusic && menuMusic.isPlaying()) {
         menuMusic.stop();
     }
-    if (gameplayMusic && !gameplayMusic.isPlaying()) {
+    if (gameplayMusic && gameplayMusic.isLoaded() && !gameplayMusic.isPlaying()) {
         gameplayMusic.setVolume(audioSettings.musicVolume);
         gameplayMusic.loop();
     }
@@ -1456,13 +1460,11 @@ function saveGame() {
 
 function loadGame() {
     try {
-        let saveData = localStorage.getItem('cannaCultivatorSave');
+        const saveData = readSave();
         if (!saveData) {
             addNotification('❌ No saved game found!', 'error');
             return false;
         }
-
-        saveData = JSON.parse(saveData);
 
         // Restore player data
         player = saveData.player;
@@ -1476,6 +1478,7 @@ function loadGame() {
         if (saveData.audioSettings) {
             audioSettings = saveData.audioSettings;
             updateMusicVolume();
+            if (!audioSettings.musicEnabled) stopAllMusic();
         }
 
         // Restore plants
@@ -1512,8 +1515,31 @@ function loadGame() {
     }
 }
 
+// The parsed save, or null when it is missing or lacks something loadGame depends on
+function readSave() {
+    try {
+        const save = JSON.parse(localStorage.getItem('cannaCultivatorSave'));
+        const inv = save.player.inventory;
+        const usable = Number.isFinite(save.player.money) && Array.isArray(inv.seeds) &&
+            inv.seeds.every(s => strainDatabase[s.strain]) && inv.nutrients && inv.lights &&
+            Array.isArray(save.player.harvestedWeed) && Array.isArray(save.player.unlockedStrains) &&
+            Number.isFinite(save.gameTime) && save.weather &&
+            Array.isArray(save.plants) && save.plants.every(p => strainDatabase[p.strain] && p.nutrients);
+        return usable ? save : null;
+    } catch (e) {
+        return null; // No save, corrupt JSON, or storage blocked
+    }
+}
+
+let saveCheck = { raw: null, usable: false }; // The title asks every frame; only re-parse on change
+
 function hasSavedGame() {
-    return localStorage.getItem('cannaCultivatorSave') !== null;
+    let raw = null;
+    try {
+        raw = localStorage.getItem('cannaCultivatorSave');
+    } catch (e) { /* storage blocked */ }
+    if (raw !== saveCheck.raw) saveCheck = { raw, usable: readSave() !== null };
+    return saveCheck.usable;
 }
 
 // === VIEWPORT LAYOUT ===
@@ -1809,9 +1835,22 @@ function setup() {
     }
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewport);
 
-    // Initialize tap-to-start and video intro handling (HTML-based like CLOSE ENCOUNTER)
-    setupIntroVideoHandling();
-    console.log('✓ Intro video setup complete');
+    document.getElementById('bootStatus').remove();
+    loadAudio();
+    loadFonts();
+    loadMenuArt();
+    // The intro may have finished first. p5 keeps the canvas hidden, so unfocusable, until setup returns.
+    setTimeout(() => {
+        if (introDone) focusCanvas();
+    }, 0);
+}
+
+// Added from here, not index.html: a slow font server would hold back the load event p5 waits for
+function loadFonts() {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Bangers&family=Permanent+Marker&family=Carter+One&family=Bungee&display=swap';
+    document.head.append(link);
 }
 
 function draw() {
@@ -1859,110 +1898,179 @@ function draw() {
         btn.display();
     }
     drawFocusRing();
+    if (gameState === 'titleScreen') drawTitleFade();
 }
 
 // === TITLE SCREEN ===
-function drawTitleScreen() {
-    // Safety check: Ensure overlays are completely hidden when on title screen
-    const tapToStart = document.getElementById('tapToStart');
-    const videoIntro = document.getElementById('videoIntro');
-    if (tapToStart) {
-        tapToStart.style.display = 'none';
-        tapToStart.style.pointerEvents = 'none';
-        tapToStart.style.zIndex = '-1';
-        tapToStart.classList.add('hidden');
-        tapToStart.classList.add('fade-out');
-    }
-    if (videoIntro) {
-        videoIntro.style.display = 'none';
-        videoIntro.style.pointerEvents = 'none';
-        videoIntro.style.zIndex = '-1';
-        videoIntro.classList.add('hidden');
-        videoIntro.classList.add('fade-out');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let menuArt = null; // Greenhouse backdrop; stays null until loaded, and the layout never depends on it
+let menuArtAlpha = 0;
+let titleSavedUnlocks = null; // Unlocks shown when the strain list is opened from the title
+
+function loadMenuArt() {
+    const img = new Image();
+    img.onload = () => { menuArt = img; };
+    img.src = 'assets/canna-art/menu/canna-menu-greenhouse.webp';
+}
+
+function linearScrim(x0, y0, x1, y1, stops) {
+    const g = drawingContext.createLinearGradient(x0, y0, x1, y1);
+    for (let [at, alpha] of stops) g.addColorStop(at, `rgba(3, 14, 9, ${alpha})`);
+    drawingContext.fillStyle = g;
+    drawingContext.fillRect(0, 0, width, height);
+}
+
+function drawTitleBackdrop(m) {
+    const ctx = drawingContext;
+    const still = reducedMotion.matches;
+    const t = millis() / 1000;
+    ctx.save();
+
+    // Base gradient and simple plant: all there is until (or unless) the art arrives
+    const base = ctx.createLinearGradient(0, 0, width, height);
+    base.addColorStop(0, '#04140c');
+    base.addColorStop(0.6, '#123a24');
+    base.addColorStop(1, '#4a4320');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    if (menuArt) menuArtAlpha = still ? 1 : min(1, menuArtAlpha + min(deltaTime, 100) * 0.0025);
+    if (menuArtAlpha < 1) {
+        const size = m.portrait ? height * 0.3 : height * 0.6;
+        drawMiniPlant(width * (m.portrait ? 0.5 : 0.75), height * (m.portrait ? 0.62 : 0.82), size / 60, [90, 190, 90]);
     }
 
+    if (menuArt) {
+        // Cover the window with the plant (69% across) in view, plus a slow drift
+        const zoom = 1.05;
+        const s = max(width / menuArt.width, height / menuArt.height) * zoom;
+        const w = menuArt.width * s, h = menuArt.height * s;
+        const slackX = width * (zoom - 1) / 2, slackY = height * (zoom - 1) / 2;
+        const driftX = still ? 0 : sin(t * 0.12) * slackX;
+        const driftY = still ? 0 : cos(t * 0.09) * slackY;
+        const x = constrain(width * (m.portrait ? 0.5 : 0.69) - w * 0.69, width - w + slackX, -slackX) + driftX;
+        ctx.globalAlpha = menuArtAlpha;
+        ctx.drawImage(menuArt, x, (height - h) / 2 + driftY, w, h);
+        ctx.globalAlpha = 1;
+    }
+
+    // A soft beam of light crosses the greenhouse every 11 seconds
+    if (!still) {
+        const p = (t % 11) / 5;
+        if (p < 1) {
+            const cx = map(p, 0, 1, -width * 0.3, width * 1.3);
+            const half = max(width, height) * 0.16;
+            const beam = ctx.createLinearGradient(cx - half, 0, cx + half, half * 0.6);
+            beam.addColorStop(0, 'rgba(255, 225, 160, 0)');
+            beam.addColorStop(0.5, `rgba(255, 225, 160, ${0.16 * sin(p * PI)})`);
+            beam.addColorStop(1, 'rgba(255, 225, 160, 0)');
+            ctx.globalCompositeOperation = 'screen';
+            ctx.fillStyle = beam;
+            ctx.fillRect(0, 0, width, height);
+            ctx.globalCompositeOperation = 'source-over';
+        }
+    }
+
+    // Darken behind the text and buttons
+    if (m.portrait) linearScrim(0, 0, 0, height, [[0, 0.85], [0.3, 0.45], [0.45, 0], [0.55, 0], [0.75, 0.6], [1, 0.9]]);
+    else linearScrim(0, 0, width * 0.62, 0, [[0, 0.85], [0.6, 0.6], [1, 0]]);
+    ctx.restore();
+}
+
+function drawTitleScreen() {
     // Play menu music when on title screen
     switchToMenuMusic();
 
     push();
-
     const m = metrics();
+    drawTitleBackdrop(m);
 
-    // Animated background
-    noStroke();
-    fill(100, 255, 100, 30);
-    for (let i = 0; i < 20; i++) {
-        let x = (i * width / 16 + gameTime * 2) % width;
-        let y = sin(gameTime * 0.05 + i) * 50 + height / 2;
-        ellipse(x, y, 40, 40);
-    }
-
-    // Menu buttons: a single row when the window is short, otherwise a column
-    let entries = [{ id: 'new', label: '🎮 NEW GAME', color: [76, 175, 80], action: () => {
+    let entries = [{ id: 'new', label: '🎮 NEW GAME', color: [56, 142, 60], action: () => {
         playButtonSFX();
         gameState = 'strainSelect';
         addNotification('👋 Welcome to CANNA-CULTIVATOR!', 'success');
     } }];
     if (hasSavedGame()) {
-        entries.push({ id: 'continue', label: '📂 CONTINUE', color: [100, 150, 220], action: () => {
+        entries.push({ id: 'continue', label: '📂 CONTINUE', color: [50, 105, 180], action: () => {
             playButtonSFX();
             loadGame();
         } });
     }
-    entries.push({ id: 'settings', label: '⚙️ SETTINGS', color: [150, 100, 200], action: () => {
+    entries.push({ id: 'strains', label: '🧬 STRAINS', color: [125, 75, 165], action: () => {
+        playButtonSFX();
+        const save = readSave();
+        titleSavedUnlocks = save && save.player.unlockedStrains;
+        previousGameState = 'titleScreen';
+        gameState = 'strainList';
+    } });
+    entries.push({ id: 'settings', label: '⚙️ SETTINGS', color: [75, 95, 90], action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
     } });
 
-    const inRow = m.short && !m.portrait;
-    const btnH = m.btn + 4;
-    const gap = m.gap * 1.5;
-    const n = entries.length;
-    const btnW = inRow ? min(220, (width - m.pad * 2 - gap * (n - 1)) / n) : min(width - m.pad * 4, 280 * m.k);
-    const blockH = inRow ? btnH : n * btnH + (n - 1) * gap;
-    const bottom = max(m.pad * 2, height * 0.05);
-    const top = height - bottom - blockH;
-    const rowX = (width - n * btnW - (n - 1) * gap) / 2;
-    buttons = entries.map((e, i) => new Button(
-        inRow ? rowX + i * (btnW + gap) : (width - btnW) / 2,
-        inRow ? top : top + i * (btnH + gap),
-        btnW, btnH, e.label, e.action, e.color, e.id));
+    // Text and buttons share one column: on the left in landscape, centred in portrait
+    const edge = m.portrait ? m.pad * 2 : max(m.pad * 2, width * 0.045);
+    const colW = m.portrait ? min(width - edge * 2, 420 * m.k) : min(width * 0.46, 420 * m.k);
+    const colX = m.portrait ? (width - colW) / 2 : edge;
+    const bottom = height - max(m.pad * 1.5, height * 0.05);
 
-    // Title with glow, then subtitle and plant in the space above the buttons
-    const toastH = 34 * m.k;
-    toastZone = { x: (width - min(360 * m.k, width - m.pad * 2)) / 2, y: m.pad, w: min(360 * m.k, width - m.pad * 2), h: toastH, max: 1 };
-    const free = top - toastH - m.pad * 2;
-    const titleY = toastH + m.pad + free * 0.2;
+    // One button per row, or two when short; New Game takes a whole row if that leaves a gap
+    const cols = m.short ? 2 : 1;
+    const wideFirst = cols === 2 && entries.length % 2 === 1;
+    const cells = entries.length + (wideFirst ? 1 : 0);
+    const btnH = m.btn + 4;
+    const rows = cells / cols;
+    const top = bottom - rows * btnH - (rows - 1) * m.gap;
+    const cellW = (colW - m.gap * (cols - 1)) / cols;
+    buttons = entries.map((e, i) => {
+        const cell = wideFirst && i > 0 ? i + 1 : i;
+        return new Button(colX + (cell % cols) * (cellW + m.gap), top + floor(cell / cols) * (btnH + m.gap),
+            wideFirst && i === 0 ? colW : cellW, btnH, e.label, e.action, e.color, e.id);
+    });
+
+    // Notifications: top right in landscape, above the title in portrait
+    const toastW = min(340 * m.k, m.portrait ? width - m.pad * 2 : width * 0.44);
+    toastZone = { x: m.portrait ? (width - toastW) / 2 : width - toastW - m.pad, y: m.pad, w: toastW, h: 34 * m.k, max: 1 };
+
+    // Two-line title and subtitle above the buttons
+    const textTop = m.portrait ? toastZone.y + toastZone.h + m.pad : m.pad;
+    const free = top - m.gap - textTop;
     textFont('Bangers');
-    textAlign(CENTER, CENTER);
-    const titleSize = min(58 * m.k, free * 0.3);
-    const title = '🌿 CANNA-CULTIVATOR! 🌿';
-    for (let [offset, tint] of [[3, [100, 255, 100, 50]], [2, [150, 255, 150, 100]], [0, [220, 255, 220]]]) {
-        fill(...tint);
-        fitText(title, width / 2 + offset, titleY + offset, width - m.pad * 4, titleSize, 14);
+    textSize(100);
+    const lines = ['CANNA-', 'CULTIVATOR!'];
+    const size = min(colW * 0.97 / (textWidth(lines[1]) / 100), free * (m.portrait ? 0.24 : 0.34), 104 * m.k);
+    const lineH = size * 0.95;
+    const subSize = min(19 * m.k, max(11, size * 0.32));
+    const blockH = lineH * 2 + subSize * 1.8;
+    let y = textTop + (m.portrait ? 0 : max(0, (free - blockH) / 2)) + lineH / 2;
+    const textX = m.portrait ? width / 2 : colX;
+    textAlign(m.portrait ? CENTER : LEFT, CENTER);
+    strokeJoin(ROUND);
+    for (let [i, line] of lines.entries()) {
+        textSize(size);
+        stroke(4, 22, 12, 230);
+        strokeWeight(size * 0.13);
+        fill(...(i === 0 ? [190, 255, 150] : [255, 246, 214]));
+        text(line, textX, y);
+        y += lineH;
     }
     textFont('Carter One');
-    fill(180, 255, 180);
-    const subY = titleY + free * 0.22;
-    fitText('Cannabis Cultivation Simulator', width / 2, subY, width - m.pad * 4, min(22 * m.k, free * 0.12), 10);
-
-    const artTop = subY + free * 0.1;
-    const artH = top - m.pad - artTop;
-    if (artH > 40) {
-        drawMiniPlant(width / 2, top - m.pad - artH * 0.06 + sin(gameTime * 0.08) * artH * 0.04,
-            min(artH * 0.85 / 60, 3.2 * m.k), [120, 255, 120]);
-    }
-
+    stroke(4, 22, 12, 200);
+    strokeWeight(3);
+    fill(225, 255, 215);
+    fitText('Cannabis Cultivation Simulator', textX, y - lineH / 2 + subSize * 1.05, colW, subSize, 10);
     pop();
+}
 
-    // Fade in from black transition
-    if (fadeAlpha > 0) {
-        fadeAlpha -= 5; // Gradually decrease to reveal title screen
-        fill(0, 0, 0, fadeAlpha);
-        noStroke();
-        rect(0, 0, width, height);
-    }
+// Black fade over the whole title screen, buttons included
+function drawTitleFade() {
+    if (fadeAlpha <= 0) return;
+    fadeAlpha = reducedMotion.matches ? 0 : fadeAlpha - min(deltaTime, 100) * 0.3; // About 0.85s
+    push();
+    noStroke();
+    fill(0, max(0, fadeAlpha));
+    rect(0, 0, width, height);
+    pop();
 }
 
 // === STRAIN SELECTION ===
@@ -3170,19 +3278,21 @@ function drawStrainListMenu() {
 
     const m = metrics();
     const allStrains = Object.keys(strainDatabase);
+    const fromTitle = previousGameState === 'titleScreen';
+    const unlockedNames = (fromTitle && titleSavedUnlocks) || player.unlockedStrains;
     const measure = drawHeader('', ' ');
     const area = { ...measure, h: measure.h - m.btn - m.gap };
     const grid = gridLayout(area, allStrains.length, 150 * m.k, 112 * m.k, 260 * m.k, 200 * m.k);
     const { page, items } = pageOf('strains', allStrains.length, grid);
     drawHeader('🧬 STRAIN COLLECTION',
-        `Unlocked: ${player.unlockedStrains.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
+        `Unlocked: ${unlockedNames.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
 
     textFont('Carter One');
     textStyle(NORMAL);
     for (let { index, cell: r } of items) {
         const strainName = allStrains[index];
         const strain = strainDatabase[strainName];
-        const unlocked = player.unlockedStrains.includes(strainName);
+        const unlocked = unlockedNames.includes(strainName);
         if (unlocked) drawCard(r, [40, 60, 40], [80, 255, 100]);
         else drawCard(r, [30, 30, 35], [80, 80, 90]);
 
@@ -3214,7 +3324,7 @@ function drawStrainListMenu() {
 
     drawFooter('strains', grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
         playButtonSFX();
-        gameState = 'paused';
+        gameState = fromTitle ? 'titleScreen' : 'paused';
     } }]);
     pop();
 }
@@ -3422,6 +3532,7 @@ function activate(target) {
 }
 
 function handlePress(x, y) {
+    resumeAudio();
     // Check if tap/click is on a notification (tap to clear)
     for (let b of notificationBounds) {
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -3465,6 +3576,7 @@ function focusTargets() {
 
 function handleKey(e) {
     if (gameState === 'openingCredits' || e.ctrlKey || e.metaKey || e.altKey) return;
+    resumeAudio();
     const press = id => {
         const btn = buttons.find(b => b.id === id && b.enabled);
         if (btn && !e.repeat) activate(btn);
@@ -3515,137 +3627,106 @@ function drawFocusRing() {
     pop();
 }
 
-// === INTRO VIDEO HANDLING (HTML-based like CLOSE ENCOUNTER) ===
+// === INTRO VIDEO HANDLING ===
+// Start button -> intro video -> title menu. Runs as soon as this script loads, without
+// waiting for p5, so the buttons work however slowly everything else arrives.
+const INTRO_STALL_MS = 4000; // Longest the video may go without advancing
+let introDone = false;
+
 function setupIntroVideoHandling() {
-    const tapToStart = document.getElementById('tapToStart');
-    const videoIntro = document.getElementById('videoIntro');
-    const introVideoElement = document.getElementById('introVideo');
+    const startButton = document.getElementById('tapToStart');
+    const overlay = document.getElementById('videoIntro');
+    const video = document.getElementById('introVideo');
+    const skipButton = document.getElementById('skipIntro');
 
-    // Safety check: if elements don't exist, go straight to menu
-    if (!tapToStart || !videoIntro || !introVideoElement) {
-        console.log('⚠ Intro elements missing, going straight to title screen');
-        gameState = 'titleScreen';
-        fadeAlpha = 255;
-        return;
-    }
-
-    // Initially hide the video (it will be shown after tap)
-    videoIntro.style.display = 'none';
-
-    function showMenuScreen() {
-        console.log('🎬 Showing menu screen');
-
-        // Immediately set game state and start hiding overlays
-        gameState = 'titleScreen';
-        videoPlaying = false;
-        fadeAlpha = 255; // Reset fade for smooth transition
-        document.querySelector('#game-container canvas').focus();
-
-        // Immediately disable pointer events to prevent blocking
-        videoIntro.style.pointerEvents = 'none';
-        tapToStart.style.pointerEvents = 'none';
-        videoIntro.style.visibility = 'hidden';
-        tapToStart.style.visibility = 'hidden';
-
-        // Fade out video intro
-        videoIntro.classList.add('fade-out');
-
-        // After fade out completes, hide video and show menu
-        setTimeout(() => {
-            videoIntro.classList.remove('show');
-            videoIntro.classList.add('hidden');
-            videoIntro.style.display = 'none'; // Explicitly hide video
-            videoIntro.style.zIndex = '-1'; // Move behind canvas
-
-            // Ensure tap to start is also completely hidden
-            tapToStart.classList.add('hidden');
-            tapToStart.classList.add('fade-out');
-            tapToStart.style.display = 'none';
-            tapToStart.style.zIndex = '-1'; // Move behind canvas
-
-            console.log('✓ Overlays hidden, title screen ready');
-        }, 1000); // Match the fade-out transition duration
-    }
-
-    // Handle tap to start
     let started = false;
-    function handleTapToStart() {
+    let watchdog = null;
+    let lastTime = 0;
+
+    // The only way out: end, skip, error, refused playback and stall all come here
+    function finishIntro(reason) {
+        if (introDone) return;
+        introDone = true;
+        console.log('Intro finished:', reason);
+        clearTimeout(watchdog);
+        video.pause(); // Silent before the title screen can start menu music
+        window.removeEventListener('keydown', onKey, true);
+
+        startButton.hidden = true;
+        overlay.inert = true; // Gives up focus and input at once, while it fades
+        overlay.classList.add('leaving');
+        setTimeout(() => {
+            overlay.hidden = true;
+            // Drop the download too: a stalled one holds back the page's load event, which p5 waits for
+            video.removeAttribute('src');
+            video.load();
+        }, reducedMotion.matches ? 0 : 350);
+
+        fadeAlpha = 255;
+        gameState = 'titleScreen';
+        focusCanvas();
+    }
+
+    function watchForStall() {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => finishIntro('stalled'), INTRO_STALL_MS);
+    }
+
+    function startIntro() {
         if (started) return;
         started = true;
-        if (typeof userStartAudio === 'function') userStartAudio();
-        console.log('👆 Tap to start triggered');
+        resumeAudio();
+        startButton.hidden = true;
+        overlay.hidden = false;
+        skipButton.focus();
+        watchForStall();
 
-        // Immediately hide tap to start screen completely
-        tapToStart.classList.add('hidden');
-        tapToStart.classList.add('fade-out');
-        tapToStart.style.display = 'none';
-        tapToStart.style.pointerEvents = 'none';
-        tapToStart.style.visibility = 'hidden';
-
-        setTimeout(() => {
-            // Show and start video with audio
-            videoIntro.classList.remove('hidden');
-            videoIntro.classList.add('show');
-            videoIntro.style.display = 'flex';
-            introVideoElement.muted = false; // Enable audio
-
-            // Force video to be visible
-            introVideoElement.style.display = 'block';
-
-            // Try to play the video with audio
-            const playPromise = introVideoElement.play();
-
-            if (playPromise !== undefined) {
-                playPromise.then(() => {
-                    console.log('✓ Video playing with audio');
-                    videoPlaying = true;
-                    videoLoaded = true;
-                }).catch(error => {
-                    console.log('⚠ Video play failed, trying muted:', error);
-                    // Fallback to muted if audio fails
-                    introVideoElement.muted = true;
-                    introVideoElement.play().then(() => {
-                        console.log('✓ Video playing muted');
-                        videoPlaying = true;
-                        videoLoaded = true;
-                    }).catch(e => {
-                        console.log('✗ Muted video also failed, showing menu:', e);
-                        showMenuScreen();
-                    });
-                });
-            }
-        }, 500); // Short delay for smooth transition
+        // Called directly in the click, which is what lets it play with sound
+        video.muted = !audioSettings.musicEnabled;
+        video.play().catch(error => {
+            if (introDone) return;
+            if (error.name !== 'NotAllowedError' || video.muted) return finishIntro(error.name);
+            video.muted = true;
+            video.play().catch(e => finishIntro(e.name));
+        });
     }
 
-    // Add tap/click listeners to tap-to-start screen
-    // (click also covers touch, once, and counts as a gesture for audio playback)
-    tapToStart.addEventListener('click', handleTapToStart);
-    window.addEventListener('keydown', e => {
-        if (gameState !== 'openingCredits' || e.repeat || !['Enter', ' ', 'Escape'].includes(e.key)) return;
-        e.preventDefault();
-        if (started) skipVideo();
-        else handleTapToStart();
-    });
-
-    // Handle video ended event
-    introVideoElement.addEventListener('ended', showMenuScreen);
-
-    // Handle video error (fallback to menu immediately)
-    introVideoElement.addEventListener('error', () => {
-        console.log('✗ Video intro error, showing menu directly');
-        showMenuScreen();
-    });
-
-    // Optional: Add skip button (click/touch video to skip)
-    function skipVideo() {
-        if (videoPlaying && !videoSkipped) {
-            videoSkipped = true;
-            introVideoElement.pause();
-            showMenuScreen();
+    function onKey(e) {
+        if (e.repeat) { // Holding Enter on Start must not also press Skip
+            e.preventDefault();
+        } else if (started && e.key === 'Escape') {
+            e.preventDefault();
+            finishIntro('skipped');
+        } else if (document.activeElement === document.body && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            if (started) finishIntro('skipped');
+            else startIntro();
         }
     }
-    videoIntro.addEventListener('click', skipVideo);
+
+    startButton.addEventListener('click', startIntro);
+    skipButton.addEventListener('click', () => finishIntro('skipped'));
+    window.addEventListener('keydown', onKey, true);
+    video.addEventListener('playing', () => overlay.classList.remove('waiting'));
+    video.addEventListener('waiting', () => overlay.classList.add('waiting'));
+    video.addEventListener('timeupdate', () => {
+        if (introDone || video.currentTime <= lastTime) return;
+        lastTime = video.currentTime;
+        watchForStall();
+    });
+    video.addEventListener('ended', () => finishIntro('ended'));
+    video.addEventListener('error', () => {
+        if (started) finishIntro('error');
+    });
+    startButton.focus();
 }
+
+function focusCanvas() {
+    const canvas = document.querySelector('#game-container canvas');
+    if (canvas) canvas.focus();
+}
+
+setupIntroVideoHandling();
 
 // === WINDOW RESIZE ===
 function windowResized() {
