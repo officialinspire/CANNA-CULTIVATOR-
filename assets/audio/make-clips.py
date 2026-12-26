@@ -1,0 +1,291 @@
+"""Makes every clip in this folder from noise and sine waves. No recordings or samples are used.
+
+    python3 make-clips.py      (needs numpy, and ffmpeg with libmp3lame on the PATH)
+
+The game does not run this. It is here to show where the sounds come from and to change them.
+"""
+import os
+import subprocess
+import numpy as np
+
+SR = 44100
+TAU = 2 * np.pi
+HERE = os.path.dirname(os.path.abspath(__file__))
+rng = np.random.default_rng(20)
+
+
+# --- Tools ---
+def seconds(s):
+    return np.arange(int(s * SR)) / SR
+
+
+def band(n, low, high, soft=1.3):
+    """Noise between two frequencies, one RMS loud. Its end runs into its start without a join."""
+    f = np.fft.rfftfreq(n, 1 / SR)
+    x = np.log2(np.maximum(f, 1))
+    shape = 1 / (1 + np.exp(-(x - np.log2(low)) / soft * 4)) / (1 + np.exp((x - np.log2(high)) / soft * 4))
+    out = np.fft.irfft(shape * np.exp(1j * rng.uniform(0, TAU, len(f))) * np.sqrt(np.maximum(f, 1)) ** -0.6, n)
+    return out / np.sqrt(np.mean(out ** 2))
+
+
+def curve(points, t):
+    return np.interp(t, *zip(*points))
+
+
+def ease(t, attack, release):
+    """0..1 envelope with soft ends, for a sound lasting all of t."""
+    end = t[-1]
+    return np.clip(t / attack, 0, 1) ** 1.2 * np.clip((end - t) / release, 0, 1) ** 1.5
+
+
+def ring(freq, decay, length=None):
+    t = seconds(length or decay * 6)
+    return np.sin(TAU * freq * t) * np.exp(-t / decay) * np.clip(t / 0.0006, 0, 1)
+
+
+def add(track, at, sound, gain=1.0, pan=0.0, wrap=False):
+    """Mix a mono sound into a stereo track. wrap carries the tail over to the start of a loop."""
+    i = int(at * SR)
+    for side, level in enumerate((np.sqrt((1 - pan) / 2), np.sqrt((1 + pan) / 2))):
+        if wrap:
+            np.add.at(track[side], (i + np.arange(len(sound))) % track.shape[1], sound * gain * level)
+        else:
+            part = sound[:max(0, track.shape[1] - i)]
+            track[side, i:i + len(part)] += part * gain * level
+
+
+def room(track, amount, size=1.0):
+    """A few soft echoes, so that distant sounds sit outdoors."""
+    out = track.copy()
+    for k, delay in enumerate((0.031, 0.047, 0.073, 0.109, 0.163)):
+        d = int(delay * size * SR)
+        out[:, d:] += amount * 0.72 ** k * track[::(-1) ** (k + 1), :-d]
+    return out
+
+
+# --- Ambience: loops ---
+def rain(length=12):
+    n = length * SR
+    out = np.stack([band(n, 1300, 7000) for _ in 'LR']) * 0.03 + np.stack([band(n, 180, 700) for _ in 'LR']) * 0.014
+    for _ in range(length * 170):  # Drops on leaves: tiny, bright taps
+        f, size = rng.uniform(1300, 6200), rng.pareto(2.6) + 0.25
+        tap = ring(f, rng.uniform(0.0012, 0.005))
+        add(out, rng.uniform(0, length), tap, min(size, 3.2) * 0.12, rng.uniform(-0.9, 0.9), True)
+    for _ in range(length * 60):  # Drops on soil: dull and short
+        add(out, rng.uniform(0, length), ring(rng.uniform(190, 520), rng.uniform(0.006, 0.013)),
+            min(rng.pareto(3) + 0.3, 2) * 0.11, rng.uniform(-0.8, 0.8), True)
+    return out
+
+
+def blizzard(length=16):
+    n = length * SR
+    t = seconds(length)
+    w = TAU / length
+    # Gusts repeat with the loop. The wind brightens as it strengthens.
+    gust = 0.5 + 0.24 * np.sin(w * 2 * t + 0.6) + 0.17 * np.sin(w * 5 * t + 2.1) + 0.09 * np.sin(w * 11 * t)
+    gust = np.clip(gust, 0.2, 1)
+    out = []
+    for side in range(2):
+        late = np.roll(gust, int(side * 0.18 * SR))
+        air = band(n, 70, 260) * 0.12 * (0.45 + 0.55 * late) + band(n, 240, 900) * 0.13 * late ** 1.3
+        air += band(n, 900, 2600) * 0.055 * late ** 2 + band(n, 2600, 8000) * 0.035 * late ** 2.6  # Driven snow
+        out.append(air)
+    out = np.stack(out)
+    for base, swing, level, phase in ((410, 90, 0.05, 0), (655, 150, 0.034, 1.7)):  # Howl round the fence and barn
+        pitch = base + swing * (gust - 0.5) * 2 + 14 * np.sin(w * 7 * t + phase)
+        turns = np.cumsum(pitch) / SR
+        turns += (np.round(turns[-1]) - turns[-1]) * t / length  # A whole number of cycles, so the loop joins
+        flutter = 1 + 0.5 * band(n, 2, 7)
+        howl = np.sin(TAU * turns) * level * np.clip(gust - 0.35, 0, 1) ** 1.5 * flutter
+        out += np.stack([howl, np.roll(howl, 900)])
+    return out
+
+
+def chirp(notes, level=1.0):
+    parts = []
+    for start, end, dur, rest in notes:
+        t = seconds(dur)
+        f = start + (end - start) * (t / dur) ** 0.8 + 60 * np.sin(TAU * 28 * t)
+        parts += [np.sin(TAU * np.cumsum(f) / SR) * np.sin(np.pi * t / dur) ** 0.8 * level, np.zeros(int(rest * SR))]
+    return np.concatenate(parts)
+
+
+def field(length=20):
+    n = length * SR
+    t = seconds(length)
+    w = TAU / length
+    breeze = 0.55 + 0.25 * np.sin(w * 2 * t) + 0.2 * np.sin(w * 3 * t + 1.9)
+    out = np.stack([(band(n, 140, 600) * 0.03 + band(n, 1200, 5200) * 0.016 * np.roll(breeze, k * 9000)) * breeze for k in range(2)])
+    birds = np.zeros_like(out)
+    sparrow = [(3900, 3300, 0.07, 0.05), (4200, 3500, 0.07, 0.05), (4000, 3300, 0.09, 0.05)]
+    thrush = [(2300, 2900, 0.16, 0.05), (2900, 2400, 0.13, 0.08), (2600, 3500, 0.2, 0.05)]
+    for at, call, pan, level in ((1.4, sparrow, -0.7, 0.05), (4.6, thrush, 0.5, 0.045), (7.9, sparrow * 2, 0.8, 0.03),
+                                 (11.2, thrush[::-1], -0.4, 0.035), (14.8, sparrow, 0.2, 0.035), (17.3, thrush, -0.8, 0.028)):
+        add(birds, at, chirp(call), level, pan, True)
+    return out + room(birds, 0.35, 1.6)
+
+
+# --- Events: one-shots ---
+def rooster():
+    """Cock-a-doodle-doo: four notes with a throat's harmonics, the last one long and falling."""
+    out = np.zeros((2, int(2.75 * SR)))
+    notes = (  # start, length, pitch over the note, loudness, roughness
+        (0.02, 0.2, ((0, 430), (0.35, 560), (1, 520)), 0.55, 0.25),
+        (0.27, 0.13, ((0, 560), (0.5, 660), (1, 610)), 0.6, 0.15),
+        (0.45, 0.42, ((0, 640), (0.25, 850), (0.75, 900), (1, 800)), 0.95, 0.12),
+        (0.92, 1.12, ((0, 720), (0.1, 835), (0.45, 790), (0.75, 640), (1, 430)), 1.0, 0.2))
+    for at, dur, pitch, loud, rough in notes:
+        t = seconds(dur)
+        f = curve([(x * dur, y) for x, y in pitch], t) * (1 + 0.006 * np.sin(TAU * 31 * t) + 0.004 * band(len(t), 8, 60))
+        phase = TAU * np.cumsum(f) / SR
+        voice = np.zeros(len(t))
+        for h in range(1, 13):
+            hf = f * h
+            # The throat: resonances near 1.1, 2.4 and 3.9 kHz
+            gain = sum(a * np.exp(-((hf - c) / bw) ** 2) for c, bw, a in ((1100, 520, 1), (2400, 620, 0.8), (3900, 800, 0.32))) + 0.05 / h
+            voice += gain * np.sin(phase * h + h * h * 0.7)
+        rasp = 1 + rough * band(len(t), 40, 170) * curve(((0, 1), (dur * 0.2, 0.4), (dur * 0.7, 0.6), (dur, 1.5)), t)
+        breath = band(len(t), 1500, 5000) * 0.05
+        add(out, at, (voice * rasp + breath) * ease(t, 0.028, min(0.3, dur * 0.4)), loud)
+    return room(out, 0.2, 2.2)  # Calling from the far side of the field
+
+
+def ice():
+    out = np.zeros((2, int(1.7 * SR)))
+    for _ in range(150):  # Crackle that gathers, then thins out
+        at = rng.beta(1.6, 3.2) * 1.4
+        f = rng.uniform(1900, 8800)
+        snap = ring(f, rng.uniform(0.0015, 0.009))
+        add(out, at, snap, min(rng.pareto(2) + 0.2, 2.5) * 0.3, rng.uniform(-0.8, 0.8))
+    for at, f in ((0.1, 3120), (0.38, 4170), (0.62, 3710), (0.97, 5230)):  # Glassy notes as it sets
+        add(out, at, ring(f, 0.09) + 0.4 * ring(f * 2.32, 0.04, 0.54), 0.16, rng.uniform(-0.5, 0.5))
+    t = seconds(0.5)
+    add(out, 0.02, band(len(t), 500, 1500) * np.abs(np.sin(TAU * 23 * t ** 1.3)) ** 6 * ease(t, 0.05, 0.3), 0.12)  # Creak
+    return room(out, 0.16)
+
+
+def water():
+    out = np.zeros((2, int(1.15 * SR)))
+    t = seconds(1.0)
+    pour = ease(t, 0.07, 0.45)
+    for side in range(2):
+        out[side, :len(t)] += (band(len(t), 1100, 6500) * 0.075 + band(len(t), 300, 1000) * 0.05) * pour
+    for _ in range(110):  # Each bubble rings and rises as it closes
+        at = rng.beta(1.5, 1.9) * 0.95
+        b = seconds(rng.uniform(0.018, 0.06))
+        f0 = rng.uniform(380, 1700)
+        blip = np.sin(TAU * f0 * (b + rng.uniform(2, 7) * b ** 2)) * np.exp(-b / (b[-1] / 4)) * np.clip(b / 0.001, 0, 1)
+        add(out, at, blip, rng.uniform(0.06, 0.3), rng.uniform(-0.6, 0.6))
+    return out
+
+
+def spray():
+    out = np.zeros((2, int(0.75 * SR)))
+    for at, loud in ((0.01, 1), (0.31, 0.85)):  # Two pulls of the trigger
+        t = seconds(0.24)
+        mist = (band(len(t), 2600, 11000) + 0.35 * band(len(t), 900, 2600)) * np.clip(t / 0.012, 0, 1) * np.exp(-t / 0.075)
+        add(out, at + 0.018, mist, 0.3 * loud, 0.1)
+        add(out, at, ring(1150, 0.004) + 0.7 * ring(420, 0.008, 0.024), 0.35 * loud)
+    return out
+
+
+def snip():
+    out = np.zeros((2, int(0.62 * SR)))
+    for at, pan in ((0.0, -0.15), (0.23, 0.15)):
+        t = seconds(0.075)  # The blades slide...
+        add(out, at, band(len(t), 3200, 9500) * (t / t[-1]) ** 1.6, 0.16, pan)
+        for f, d, g in ((2850, 0.016, 0.5), (4730, 0.012, 0.45), (7210, 0.008, 0.3), (640, 0.007, 0.5)):  # ...and close
+            add(out, at + 0.074, ring(f, d), g, pan)
+        c = seconds(0.03)
+        add(out, at + 0.078, band(len(c), 500, 2600) * np.exp(-c / 0.007), 0.3, pan)  # The stem gives
+    return out
+
+
+def sale():
+    out = np.zeros((2, int(1.25 * SR)))
+    t = seconds(0.05)
+    for at in (0, 0.075):  # The till opens
+        add(out, at, band(len(t), 700, 4200) * np.exp(-t / 0.011), 0.3)
+        add(out, at, ring(240, 0.018), 0.4)
+    for at, f, g in ((0.15, 2093, 0.5), (0.235, 2637, 0.55)):  # Its bell
+        for ratio, d, a in ((1, 0.24, 1), (2.01, 0.14, 0.35), (2.76, 0.1, 0.3), (5.4, 0.04, 0.12)):
+            add(out, at, ring(f * ratio, d), g * a, 0.1)
+    for _ in range(9):  # Coins
+        add(out, rng.uniform(0.32, 0.62), ring(rng.uniform(4200, 7600), 0.02), rng.uniform(0.04, 0.13), rng.uniform(-0.5, 0.5))
+    return out
+
+
+def wood(f, d=0.22):
+    """A mallet on wood."""
+    return ring(f, d) + 0.32 * ring(f * 3.93, d * 0.3, d * 6) + 0.1 * ring(f * 9.2, d * 0.1, d * 6)
+
+
+def achievement():
+    out = np.zeros((2, int(1.9 * SR)))
+    for i, f in enumerate((523.25, 659.25, 783.99, 1046.5)):
+        add(out, 0.1 * i, wood(f, 0.26), 0.5, -0.45 + 0.3 * i)
+    for f, g in ((523.25, 0.25), (783.99, 0.25), (1318.5, 0.3), (2637, 0.08)):
+        add(out, 0.42, wood(f, 0.34 if f < 2000 else 0.2), g, 0.1)
+    return room(out, 0.2)
+
+
+def reject():
+    out = np.zeros((2, int(0.42 * SR)))
+    for at, f in ((0, 208), (0.13, 156)):  # Two dull knocks, going down
+        add(out, at, ring(f, 0.05) + 0.4 * ring(f * 2.4, 0.022, 0.3) + 0.25 * ring(f * 5.1, 0.01, 0.3), 0.7)
+    return out
+
+
+def click():
+    out = np.zeros((2, int(0.07 * SR)))
+    add(out, 0.001, ring(920, 0.008, 0.06) + 0.45 * ring(1840, 0.004, 0.06) + 0.35 * ring(310, 0.009, 0.06), 0.6)
+    return out
+
+
+def notice():
+    out = np.zeros((2, int(0.6 * SR)))
+    add(out, 0, wood(659.25, 0.1), 0.5)
+    return out
+
+
+# --- Output ---
+LEAD = 0.25  # Loops repeat this much at either end, so MP3 padding never reaches the loop points
+
+
+def loudness(path):
+    text = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-af', 'ebur128', '-f', 'null', '-'],
+                          capture_output=True, text=True).stderr
+    return float(text.rsplit('I:', 1)[1].split('LUFS')[0])
+
+
+def save(name, audio, rate, loop=False, mono=False):
+    if loop:
+        lead = int(LEAD * SR)
+        audio = np.concatenate([audio[:, -lead:], audio, audio[:, :lead]], axis=1)
+    else:  # No click where it stops
+        tail = min(int(0.03 * SR), audio.shape[1] // 3)
+        audio[:, -tail:] *= np.linspace(1, 0, tail)
+    audio = audio * (0.8 / np.abs(audio).max())
+    path = os.path.join(HERE, name + '.mp3')
+
+    def encode(data):
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-ac', '1' if mono else '2',
+                        '-c:a', 'libmp3lame', '-b:a', rate, '-map_metadata', '-1', path],
+                       input=data.T.astype('<f4').tobytes(), check=True)
+    encode(audio)
+    if loop:  # All loops equally loud; the game sets the balance
+        gain = 10 ** ((-22 - loudness(path)) / 20)
+        audio = np.tanh(audio * gain / 0.9) * 0.9
+        encode(audio)
+    print(f'{name:12} {audio.shape[1] / SR:5.2f}s {os.path.getsize(path) / 1024:6.1f} KB  peak {np.abs(audio).max():.2f}'
+          + (f'  {loudness(path):.1f} LUFS' if audio.shape[1] > SR / 2 else ''))
+
+
+if __name__ == '__main__':
+    save('rain', rain(), '80k', loop=True)
+    save('blizzard', blizzard(), '64k', loop=True)
+    save('field', field(), '64k', loop=True)
+    for make in (rooster, ice, water, spray, snip, sale, achievement):
+        save(make.__name__, make(), '64k', mono=make in (rooster, spray, snip))
+    for make in (reject, click, notice):
+        save(make.__name__, make(), '48k', mono=True)

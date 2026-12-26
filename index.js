@@ -32,13 +32,16 @@ let selectedParentPlant1 = null; // For hybridization
 let selectedParentPlant2 = null; // For hybridization
 
 // === AUDIO SYSTEM ===
-let menuMusic, gameplayMusic, buttonSFX, notificationSFX;
-let audioSettings = {
+let menuMusic, gameplayMusic;
+const AUDIO_DEFAULTS = {
     musicVolume: 0.5,
     sfxVolume: 0.7,
+    ambienceVolume: 0.5,
     musicEnabled: true,
-    sfxEnabled: true
+    sfxEnabled: true,
+    hapticsEnabled: true
 };
+let audioSettings = { ...AUDIO_DEFAULTS };
 let audioLoaded = false;
 let wantGameplayMusic = false;
 
@@ -1322,6 +1325,7 @@ function resetSkyCues() {
     plantChange = shownMoney = null;
     moneyChange.until = 0;
     carePage = 0;
+    shownDawn = null;
     air = shownCover = shownSeason = shownPhase = null;
     seasonCardTime = phaseCueTime = 0;
 }
@@ -2774,26 +2778,267 @@ function resumeAudio() {
     if (typeof userStartAudio === 'function' && getAudioContext().state !== 'running') userStartAudio();
 }
 
-function playButtonSFX() {
-    if (audioSettings.sfxEnabled && audioLoaded) {
-        // Create beep sound programmatically using p5.sound
-        let osc = new p5.Oscillator('sine');
-        osc.amp(audioSettings.sfxVolume * 0.3);
-        osc.freq(800);
-        osc.start();
-        osc.stop(0.1);
+// === SOUND CUES AND AMBIENCE ===
+// Clips are in assets/audio, whose README says where they come from. Loading them never holds
+// anything up, and a clip that is missing is simply not heard.
+const CLIP_ROOT = 'assets/audio/';
+
+// gain: balance between cues, before the player's volume. duck: ambience steps back for it.
+// tone: a plain beep if the clip is missing, for cues that answer a press.
+const CUES = {
+    click: { gain: 0.35, tone: 800 },
+    notice: { gain: 0.3, tone: 600 },
+    reject: { gain: 0.6, tone: 180 },
+    water: { gain: 0.5 },
+    spray: { gain: 0.5 },
+    snip: { gain: 0.8 },
+    sale: { gain: 0.45 },
+    achievement: { gain: 0.55, duck: true },
+    rooster: { gain: 0.3, duck: true },
+    ice: { gain: 0.65, duck: true }
+};
+const CUE_GAP = 0.06; // Seconds before the same cue can start again
+
+// secs: length of the loop inside its clip, which repeats LOOP_LEAD seconds more at either end
+const LOOPS = {
+    rain: { gain: 1.1, secs: 12 },
+    blizzard: { gain: 1.2, secs: 16 },
+    field: { gain: 0.6, secs: 20 }
+};
+const LOOP_LEAD = 0.25;
+
+const clips = {}; // name -> decoded audio
+const cueLast = {}; // name -> { at, stop } of its latest start
+const loopVoices = {}; // name -> { source, gain } while audible
+let duckUntil = 0;
+let sceneLevel = 0; // 0..1, how much of the outdoors is heard
+let ambiencePreview = 0; // Until when Settings plays the ambience, so its volume can be judged
+
+function loadClips() {
+    if (!audioLoaded) return;
+    for (let name of [...Object.keys(CUES), ...Object.keys(LOOPS)]) {
+        fetch(`${CLIP_ROOT}${name}.mp3`)
+            .then(response => {
+                if (!response.ok) throw new Error(response.status);
+                return response.arrayBuffer();
+            })
+            .then(data => new Promise((done, failed) => {
+                // Older browsers only call back; newer ones also return a promise that rejects
+                const decoding = getAudioContext().decodeAudioData(data, done, failed);
+                if (decoding) decoding.catch(failed);
+            }))
+            .then(audio => { clips[name] = audio; })
+            .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
     }
 }
 
-function playNotificationSFX() {
-    if (audioSettings.sfxEnabled && audioLoaded) {
-        // Create notification beep sound
-        let osc = new p5.Oscillator('sine');
-        osc.amp(audioSettings.sfxVolume * 0.2);
-        osc.freq(600);
-        osc.start();
-        osc.stop(0.15);
+// The context, once a user gesture has started it. Until then nothing may be scheduled:
+// sounds would pile up and all play at the first press.
+function liveAudio() {
+    if (!audioLoaded) return null;
+    const ctx = getAudioContext();
+    return ctx.state === 'running' ? ctx : null;
+}
+
+// p5's own output, so its limiter covers every sound together
+function audioOut(ctx) {
+    return (p5.soundOut && p5.soundOut.input) || ctx.destination;
+}
+
+// Play a one-shot. Call it once per event, where the event happens.
+function playCue(name) {
+    const ctx = audioSettings.sfxEnabled && audioSettings.sfxVolume > 0 && !document.hidden && liveAudio();
+    if (!ctx) return;
+    const cue = CUES[name];
+    const now = ctx.currentTime;
+    const since = other => cueLast[other] ? now - cueLast[other].at : Infinity;
+    if (since(name) < CUE_GAP) return;
+    const played = Object.keys(CUES).some(other => other !== 'click' && since(other) < CUE_GAP);
+    if (name === 'notice' && played) return; // The event has already been heard
+    if (name === 'click' ? played : since('click') < CUE_GAP) {
+        // An action's own sound replaces the click of the button that ran it
+        if (name === 'click') return;
+        cueLast.click.stop();
     }
+    if (cueLast[name]) cueLast[name].stop(); // Quick repeats restart the sound instead of piling up
+
+    const at = name === 'achievement' && played ? now + 0.3 : now; // After the action that earned it
+    const gain = ctx.createGain();
+    gain.gain.value = cue.gain * audioSettings.sfxVolume;
+    gain.connect(audioOut(ctx));
+    let source;
+    let length;
+    if (clips[name]) {
+        source = ctx.createBufferSource();
+        source.buffer = clips[name];
+        length = clips[name].duration;
+    } else if (cue.tone) {
+        source = ctx.createOscillator();
+        source.frequency.value = cue.tone;
+        gain.gain.value *= 0.5;
+        length = 0.1;
+        gain.gain.setTargetAtTime(0, at + 0.05, 0.015);
+    } else return;
+    source.connect(gain);
+    source.onended = () => gain.disconnect();
+    source.start(at);
+    if (!clips[name]) source.stop(at + 0.15);
+    if (cue.duck) duckUntil = at + length;
+    cueLast[name] = {
+        at: now,
+        stop: () => {
+            gain.gain.cancelScheduledValues(0);
+            gain.gain.setTargetAtTime(0, ctx.currentTime, 0.008);
+            try { source.stop(ctx.currentTime + 0.05); } catch (e) { /* Already over */ }
+        }
+    };
+}
+
+function playButtonSFX() {
+    playCue('click');
+}
+
+// How loud each loop should be, 0..1, from the weather on screen
+function ambienceMix() {
+    const rain = air ? air.rain : 0;
+    // Light snow at either end of a frost is quiet; full snowfall brings the blizzard
+    const blizzard = air ? smooth01((air.frost - 0.35) / 0.65) : 0;
+    const wet = min(1, rain / 0.3) * (0.55 + 0.45 * rain);
+    // Gusts are strongest when the snow slants most
+    return { rain: wet, blizzard: blizzard * (0.85 + 0.15 * sin(airTime * 0.35)), field: 1 - max(min(1, rain / 0.6), blizzard) };
+}
+
+// Called every frame. Ambience belongs to the outdoor field: full there, lower on screens that
+// cover it while time runs, and silent when paused, indoors or in the menus.
+function updateAmbience() {
+    const preview = gameState === 'settings' && millis() < ambiencePreview;
+    const outside = !document.hidden && growLocation === 'outdoor' && PLAY_STATES.includes(gameState) && !gamePaused;
+    const want = preview ? 1 : !outside ? 0 : gameState === 'growing' ? 1 : 0.5;
+    const step = min(deltaTime, 100) / 700;
+    sceneLevel = want > sceneLevel ? min(want, sceneLevel + step) : max(want, sceneLevel - step);
+
+    const ctx = liveAudio();
+    if (!ctx) return;
+    const mix = preview && growLocation !== 'outdoor' ? { rain: 0, blizzard: 0, field: 1 } : ambienceMix();
+    const duck = ctx.currentTime < duckUntil ? 0.45 : 1;
+    for (let name in LOOPS) {
+        const level = mix[name] * sceneLevel * audioSettings.ambienceVolume;
+        let voice = loopVoices[name];
+        if (level <= 0) {
+            if (voice) stopLoop(name, ctx);
+            continue;
+        }
+        if (!clips[name]) continue;
+        if (!voice) {
+            const source = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            gain.gain.value = 0;
+            source.buffer = clips[name];
+            source.loop = true;
+            source.loopStart = LOOP_LEAD / 2;
+            source.loopEnd = source.loopStart + LOOPS[name].secs;
+            source.connect(gain);
+            gain.connect(audioOut(ctx));
+            source.onended = () => gain.disconnect();
+            source.start(0, source.loopStart);
+            voice = loopVoices[name] = { source, gain: gain.gain, sent: 0 };
+        }
+        const gain = level * LOOPS[name].gain * duck;
+        if (abs(gain - voice.sent) < 0.004) continue;
+        voice.gain.setTargetAtTime(gain, ctx.currentTime, 0.12);
+        voice.sent = gain;
+    }
+}
+
+function stopLoop(name, ctx) {
+    const { source, gain } = loopVoices[name];
+    gain.cancelScheduledValues(0);
+    gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+    source.stop(ctx.currentTime + 0.4);
+    delete loopVoices[name];
+}
+
+// Frames stop in a background tab, so the ambience is let go here. It fades back in on return.
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    sceneLevel = 0;
+    for (let name in loopVoices) stopLoop(name, getAudioContext());
+});
+
+// One crow each time the sun comes up over the player's field
+let shownDawn = null; // Sunrises so far, or null to take the next frame as it is
+function updateDawn() {
+    const dawn = floor(dayNightCycle / TWO_PI);
+    if (shownDawn !== null && dawn > shownDawn && !gamePaused && growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) playCue('rooster');
+    shownDawn = dawn;
+}
+
+// === HAPTICS ===
+const HAPTICS = { // Milliseconds on, off, on... A higher rank may interrupt a lower one.
+    success: { rank: 0, pattern: [25] },
+    reject: { rank: 1, pattern: [45, 60, 45] },
+    achievement: { rank: 2, pattern: [25, 50, 25, 50, 80] }
+};
+const HAPTIC_GAP_MS = 250;
+let lastHaptic = { at: -Infinity, rank: 0 };
+
+function hapticsSupported() {
+    return typeof navigator.vibrate === 'function';
+}
+
+function buzz(kind) {
+    if (!audioSettings.hapticsEnabled || !hapticsSupported() || document.hidden) return;
+    const { rank, pattern } = HAPTICS[kind];
+    const now = performance.now();
+    if (now - lastHaptic.at < HAPTIC_GAP_MS && rank <= lastHaptic.rank) return;
+    lastHaptic = { at: now, rank };
+    try {
+        navigator.vibrate(pattern);
+    } catch (e) { /* Blocked by the browser: play on without it */ }
+}
+
+// A successful action: its sound and a short pulse
+function actionDone(cue) {
+    if (cue) playCue(cue);
+    buzz('success');
+}
+
+// === SOUND PREFERENCES ===
+// Kept apart from the save, so that a mute survives a reload without saving the game.
+// Saves still carry them, for players who have no preferences stored yet.
+const AUDIO_KEY = 'cannaCultivatorAudio';
+
+// Fill in or repair preferences from storage. Before there was an ambience volume, turning
+// sound effects off asked for silence, so that still holds.
+function cleanAudioSettings(saved) {
+    const clean = { ...AUDIO_DEFAULTS };
+    if (!saved || typeof saved !== 'object') return clean;
+    if (saved.sfxEnabled === false) clean.ambienceVolume = 0;
+    for (let key in clean) {
+        if (typeof saved[key] !== typeof clean[key] || Number.isNaN(saved[key])) continue;
+        clean[key] = typeof clean[key] === 'number' ? constrain(saved[key], 0, 1) : saved[key];
+    }
+    return clean;
+}
+
+function storedAudioSettings() {
+    try {
+        return JSON.parse(localStorage.getItem(AUDIO_KEY));
+    } catch (e) {
+        return null;
+    }
+}
+
+function restoreAudioSettings(save) {
+    audioSettings = cleanAudioSettings(storedAudioSettings() || (save && save.audioSettings));
+    updateMusicVolume();
+    if (!audioSettings.musicEnabled) stopAllMusic();
+}
+
+function storeAudioSettings() {
+    try {
+        localStorage.setItem(AUDIO_KEY, JSON.stringify(audioSettings));
+    } catch (e) { /* Storage blocked: the change lasts until reload */ }
 }
 
 function switchToMenuMusic() {
@@ -2840,6 +3085,7 @@ function updateWeather() {
 
     if (floor(gameTime / DAY_TICKS) > floor((gameTime - timeSpeed) / DAY_TICKS)) {
         const rand = random();
+        const frosty = weather.current === 'frost';
         weather.frostWarning = false;
         if (rand < 0.6) {
             weather.current = 'clear';
@@ -2864,6 +3110,7 @@ function updateWeather() {
             weather.current = 'frost';
             weather.frostWarning = true;
             weather.rainIntensity = 0;
+            if (!frosty) playCue('ice');
             addNotification('⚠️ FROST WARNING! Protect your plants!', 'warning');
         }
     }
@@ -2936,12 +3183,7 @@ function loadGame() {
         selectedStrain = saveData.selectedStrain;
         weather = saveData.weather;
 
-        // Restore audio settings
-        if (saveData.audioSettings) {
-            audioSettings = saveData.audioSettings;
-            updateMusicVolume();
-            if (!audioSettings.musicEnabled) stopAllMusic();
-        }
+        restoreAudioSettings(saveData);
 
         // Restore plants
         plants = [];
@@ -3864,7 +4106,13 @@ function addNotification(message, type = 'info', strain = null, achievement = nu
     // In order, except that an answer to a refused press comes at once
     if (type === 'error') notifications.unshift(notif);
     else notifications.push(notif);
-    playNotificationSFX();
+    if (type === 'error') {
+        playCue('reject');
+        buzz('reject');
+    } else if (type === 'achievement') {
+        playCue('achievement');
+        buzz('achievement');
+    } else playCue('notice');
 }
 
 function displayNotifications() {
@@ -3931,7 +4179,9 @@ function setup() {
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewport);
 
     document.getElementById('bootStatus').remove();
+    restoreAudioSettings(readSave());
     loadAudio();
+    loadClips();
     loadFonts();
     loadPlantFx();
     loadStrainArt();
@@ -3962,6 +4212,9 @@ function draw() {
             updateWeather();
         }
     }
+
+    updateDawn();
+    updateAmbience();
 
     // Route to different screens
     if (gameState === 'titleScreen') {
@@ -4882,12 +5135,14 @@ function setupGrowingButtons(g) {
     const feed = (label, name) => care(name, label, name, 5, inv.nutrients[name],
         () => plant.nutrients[name], plant && plant.nutrients[name] >= 99.5 && ['Full', `${name} is already full`], () => {
             plant.feed(name, 30);
+            actionDone('water'); // Feed goes on in water
             inv.nutrients[name] -= 5;
         });
     const tools = [
         care('water', '💧 Water', 'water', 10, inv.water, () => plant.water,
             plant && plant.water >= 99.5 && ['Full', 'water is already full'], () => {
                 plant.addWater(30);
+                actionDone('water');
                 inv.water -= 10;
             }),
         feed('🌱 Feed N', 'nitrogen'),
@@ -4896,6 +5151,7 @@ function setupGrowingButtons(g) {
         care('pesticide', '🔫 Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
             plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
                 plant.treatPests();
+                actionDone('spray');
                 inv.pesticide -= 1;
             })
     ];
@@ -4905,6 +5161,7 @@ function setupGrowingButtons(g) {
             !plant ? 'Select a plant first' : !frosted ? `${plant.strain}: no frost to treat` : null, () => {
                 const before = plant.frostDamage;
                 plant.warm();
+                actionDone();
                 showChange(plant, 'warm', before, plant.frostDamage);
             });
         warm.suggested = !!need && need.action === 'warm';
@@ -5030,6 +5287,7 @@ function drawPlantDetails(plant, r) {
 }
 
 function harvestPlant(plant) {
+    actionDone('snip');
     // FROST+ (see FROST above) passes on through this harvest's seeds. Breeding rules ignore it.
     const frostPlus = plant.isFrostPlus();
     const mark = frostPlus ? { frostPlus: true } : {};
@@ -5117,6 +5375,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         let plant = new Plant(seed.strain, growLocation, width / 2, height / 2);
         plant.frostPlus = frostPlus;
         plants.push(plant);
+        actionDone();
         addNotification(`🌱 Planted ${seed.strain} seed!`, 'success', seed.strain);
         gameState = 'growing';
         recordAchievement({ planted: 1 });
@@ -5310,6 +5569,7 @@ function sellWeed(index) {
     let sellPrice = weed.amount * weed.price;
     player.money += sellPrice;
     player.harvestedWeed.splice(index, 1);
+    actionDone('sale');
     addNotification(`💰 Sold for $${sellPrice}!`, 'success');
     recordAchievement({ sales: 1, salesTotal: sellPrice });
 }
@@ -5397,11 +5657,14 @@ function drawSettingsMenu() {
     buttons = [];
 
     const m = metrics();
-    const inner = drawPanel(560 * m.k, 460 * m.k);
+    const inner = drawPanel(560 * m.k, 580 * m.k);
     const area = drawHeader('SETTINGS', null, inner);
-    const rowsH = area.h - m.btn - m.gap;
-    const shareRow = rowsH / 4 < m.btn; // Very short windows: both toggles on one row
-    const rowH = rowsH / (shareRow ? 3 : 4);
+    const free = area.h - m.btn - m.gap;
+    const shareRow = free / 6 < m.btn; // Short windows: all the switches on one row
+    const shareBack = free / 4 < m.btn; // The shortest: Back joins them
+    const rowsH = shareBack ? area.h : free;
+    const cell = (area.w - m.gap * (shareBack ? 3 : 2)) / (shareBack ? 4 : 3);
+    const rowH = rowsH / (shareRow ? 4 : 6);
     const btnH = min(m.btn, rowH - 4);
     const labelW = area.w * 0.4;
     const ctrlX = area.x + labelW;
@@ -5428,6 +5691,7 @@ function drawSettingsMenu() {
         const step = delta => () => {
             playButtonSFX();
             audioSettings[key] = constrain(round((audioSettings[key] + delta) * 10) / 10, 0, 1);
+            storeAudioSettings();
             changed();
         };
         const stepper = (x, sign, delta, id, usable) => {
@@ -5438,31 +5702,38 @@ function drawSettingsMenu() {
         stepper(ctrlX, '−', -0.1, '-down', audioSettings[key] > 0);
         stepper(ctrlX + ctrlW - m.btn, '+', 0.1, '-up', audioSettings[key] < 1);
     };
-    const toggle = (row, name, key, changed) => {
-        const on = audioSettings[key];
-        const y = area.y + rowH * ((shareRow ? 2 : row) + 0.5);
-        const w = shareRow ? (area.w - m.gap) / 2 : min(120 * m.k, ctrlW);
-        const x = shareRow && row === 2 ? area.x : area.x + area.w - w;
+    const toggle = (row, name, key, changed, usable = true) => {
+        const on = usable && audioSettings[key];
+        const y = area.y + rowH * ((shareRow ? 3 : row) + 0.5);
+        const w = shareRow ? cell : min(120 * m.k, ctrlW);
+        const x = shareRow ? area.x + (row - 3) * (w + m.gap) : area.x + area.w - w;
         const state = on ? 'On' : 'Off';
         if (!shareRow) label(row, name);
-        const btn = new Button(x, y - btnH / 2, w, btnH, (on ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
+        const btn = new Button(x, y - btnH / 2, w, btnH, !usable ? shareRow ? `No ${name.toLowerCase()}` : 'Unavailable' : (on ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
             playButtonSFX();
             audioSettings[key] = !audioSettings[key];
+            storeAudioSettings();
             changed();
         }, 'quiet', key);
         btn.selected = on;
+        btn.enabled = usable;
         buttons.push(btn);
     };
 
     volume(0, 'Music volume', 'musicVolume', updateMusicVolume);
     volume(1, 'Sound volume', 'sfxVolume', () => {});
-    toggle(2, 'Music', 'musicEnabled', () => {
-        if (audioSettings.musicEnabled) switchToMenuMusic();
-        else stopAllMusic();
+    volume(2, 'Ambience', 'ambienceVolume', () => { ambiencePreview = millis() + 2500; });
+    toggle(3, 'Music', 'musicEnabled', () => {
+        if (!audioSettings.musicEnabled) stopAllMusic();
+        else if (previousGameState === 'paused') switchToGameplayMusic();
+        else switchToMenuMusic();
     });
-    toggle(3, 'Sound effects', 'sfxEnabled', () => {});
+    toggle(4, shareRow ? 'Sounds' : 'Sound effects', 'sfxEnabled', () => {});
+    toggle(5, 'Vibration', 'hapticsEnabled', () => buzz('success'), hapticsSupported());
 
-    buttons.push(new Button(area.x, area.y + area.h - m.btn, area.w, m.btn, '← Back', () => {
+    const back = shareBack ? { x: area.x + area.w - cell, y: area.y + rowH * 3.5 - btnH / 2, w: cell, h: btnH }
+        : { x: area.x, y: area.y + area.h - m.btn, w: area.w, h: m.btn };
+    buttons.push(new Button(back.x, back.y, back.w, back.h, '← Back', () => {
         playButtonSFX();
         gameState = previousGameState || 'titleScreen';
     }, 'quiet', 'escape'));
