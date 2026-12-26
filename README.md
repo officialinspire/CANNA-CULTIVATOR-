@@ -226,17 +226,24 @@
 - Requires skill and timing
 - Expert-level gameplay
 
-## 🏆 Achievements to Unlock
+## 🏆 Achievements
 
-Try these challenges:
-- ❄️ Create your first FROST+ strain
-- 🌈 Collect all 3 starter strains
-- 💰 Earn $5000 total
-- 🌿 Harvest 1000g total weight
-- ⚡ Upgrade lights to max power
-- 🎯 Achieve 100% plant health
-- 🌱 Grow 4 plants simultaneously
-- 🔬 Get FROST+ on Purple Haze (hardest!)
+Open **Achievements** from the title or pause menu to see progress. They are kept in your save.
+
+| Achievement | Goal |
+|---|---|
+| First Roots | Plant your first seed |
+| First Harvest | Harvest a mature plant |
+| Open for Business | Sell a harvest at the shop |
+| Lamp Light | Harvest a plant grown indoors |
+| Field Day | Harvest a plant grown outdoors |
+| Cold Snap | Harvest a FROST+ plant |
+| Crossbreeder | Breed a hybrid in the lab |
+| Strain Collector | Unlock 10 strains |
+| Cash Crop | Earn $25,000 from sales |
+| Bumper Crop | Harvest 2,500g in total |
+| Full Power | Upgrade lights to 150% |
+| Four Seasons | Play through 40 days, a full year |
 
 ## 🐛 Known Issues & Fixes
 
@@ -283,7 +290,6 @@ Future features in development:
 - More weather types (storms, heatwaves)
 - Seasons that affect growing
 - Strain hybridization system
-- Achievement/trophy system
 - Cloud save functionality
 - Multiplayer trading
 - Photo mode

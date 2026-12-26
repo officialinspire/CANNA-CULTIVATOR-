@@ -1,5 +1,5 @@
 // === GAME STATE ===
-let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect
+let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements
 let player = {
     money: 500,
     inventory: {
@@ -2232,6 +2232,7 @@ function loadGame() {
 
         // Restore player data
         player = saveData.player;
+        const credited = loadAchievements(saveData);
         gameTime = saveData.gameTime;
         dayNightCycle = saveData.dayNightCycle || 0;
         resetSkyCues();
@@ -2275,6 +2276,7 @@ function loadGame() {
         gameState = 'growing';
         switchToGameplayMusic();
         addNotification('📂 Game loaded successfully!', 'success');
+        if (credited.length) announceAchievements(credited, ' credited from your save');
         return true;
     } catch (e) {
         console.error('Load failed:', e);
@@ -2547,6 +2549,7 @@ function loadStrainArt() {
         .then(response => response.json())
         .then(manifest => {
             for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
+            loadAchievementArt(manifest.achievements);
             STARTER_STRAINS.forEach(name => strainImage(name, 'card'));
         })
         .catch(error => console.log('Strain art manifest unavailable, using fallback art:', error));
@@ -2821,13 +2824,283 @@ function frostPlusStrains(owner) {
     return owner.frostPlusStrains || [];
 }
 
+// === ACHIEVEMENTS ===
+// Game actions call recordAchievement() after they succeed; nothing here is checked while drawing.
+// Progress lives in player.achievements, inside the normal save: { version, stats, earned }.
+// earned maps an id to the calendar day it was earned, or null when credited from an older save.
+// Ids and stat names are saved, so never rename them. frame is the art's id in the manifest.
+const YEAR_DAYS = SEASON_DAYS * SEASONS.length;
+const ACHIEVEMENTS = [
+    { id: 'first-grow', name: 'First Roots', text: 'Plant your first seed', frame: 'first-grow', icon: '🌱', target: 1, progress: s => s.planted },
+    { id: 'first-harvest', name: 'First Harvest', text: 'Harvest a mature plant', frame: 'first-harvest', icon: '✂️', target: 1, progress: s => s.harvests },
+    { id: 'first-sale', name: 'Open for Business', text: 'Sell a harvest at the shop', frame: 'first-sale', icon: '💰', target: 1, progress: s => s.sales },
+    { id: 'indoor-harvest', name: 'Lamp Light', text: 'Harvest a plant grown indoors', frame: 'indoor', icon: '🏠', target: 1, progress: s => s.indoorHarvests },
+    { id: 'outdoor-harvest', name: 'Field Day', text: 'Harvest a plant grown outdoors', frame: 'outdoor', icon: '🌞', target: 1, progress: s => s.outdoorHarvests },
+    { id: 'frost-plus', name: 'Cold Snap', text: 'Harvest a FROST+ plant', frame: 'frost-plus', icon: '❄️', target: 1, progress: s => s.frostHarvests },
+    { id: 'first-hybrid', name: 'Crossbreeder', text: 'Breed a hybrid in the lab', frame: 'breeding', icon: '🧬', target: 1, progress: s => s.hybrids },
+    { id: 'strain-collector', name: 'Strain Collector', text: 'Unlock 10 strains', frame: 'collection', icon: '📗', target: 10, unit: 'strains', progress: (s, owner) => owner.unlockedStrains.length },
+    { id: 'lifetime-sales', name: 'Cash Crop', text: 'Earn $25,000 from sales', frame: 'lifetime-sales', icon: '🏦', target: 25000, unit: '$', progress: s => s.salesTotal },
+    { id: 'lifetime-yield', name: 'Bumper Crop', text: 'Harvest 2,500g in total', frame: 'lifetime-yield', icon: '🌾', target: 2500, unit: 'g', progress: s => s.yieldTotal },
+    { id: 'max-lights', name: 'Full Power', text: 'Upgrade lights to 150%', frame: 'max-lights', icon: '💡', target: 1, progress: (s, owner) => owner.inventory.lights.power >= 150 ? 1 : 0 },
+    { id: 'season-cycle', name: 'Four Seasons', text: `Play through ${YEAR_DAYS} days, a full year`, frame: 'seasons', icon: '📅', target: YEAR_DAYS, unit: 'days', progress: s => s.days }
+];
+const ACHIEVEMENT_STATS = ['planted', 'harvests', 'indoorHarvests', 'outdoorHarvests', 'frostHarvests', 'yieldTotal', 'sales', 'salesTotal', 'hybrids', 'days'];
+
+// What a save from before achievements proves, and no more. Money starts at $500 and only sales
+// add to it, so anything above that, plus the light upgrade, is a floor for lifetime sales.
+// Where past harvests were grown and how long was spent playing were never recorded.
+function legacyAchievementStats(owner, plantCount) {
+    const stock = owner.harvestedWeed;
+    const sold = max(0, owner.money + (owner.inventory.lights.power >= 150 ? 200 : 0) - 500);
+    const frost = frostPlusStrains(owner).length > 0 || stock.some(w => w.frostPlus);
+    const hybrids = owner.unlockedStrains.filter(name => !STARTER_STRAINS.includes(name)).length;
+    const harvested = max(stock.length, owner.completedFirstHarvest || sold > 0 || frost ? 1 : 0);
+    return {
+        planted: max(plantCount, harvested, hybrids ? 2 : 0),
+        harvests: harvested,
+        frostHarvests: frost ? 1 : 0,
+        yieldTotal: stock.reduce((sum, w) => sum + (Number.isFinite(w.amount) ? w.amount : 0), 0),
+        sales: sold > 0 ? 1 : 0,
+        salesTotal: sold,
+        hybrids
+    };
+}
+
+// A well-formed record for this player, whatever the save held. Does not change the player.
+function achievementRecord(owner, plantCount = 0) {
+    const saved = owner.achievements;
+    const known = saved && typeof saved === 'object' && saved.stats && typeof saved.stats === 'object';
+    const from = known ? saved.stats : legacyAchievementStats(owner, plantCount);
+    const stats = {};
+    for (let key of ACHIEVEMENT_STATS) stats[key] = Number.isFinite(from[key]) ? max(0, from[key]) : 0;
+    const earned = known && saved.earned && typeof saved.earned === 'object' && !Array.isArray(saved.earned) ? { ...saved.earned } : {};
+    return { version: 1, stats, earned };
+}
+
+// Add every achievement whose target is met to record.earned, and return the new ones
+function earnAchievements(record, owner, day) {
+    const fresh = ACHIEVEMENTS.filter(a => !(a.id in record.earned) && a.progress(record.stats, owner) >= a.target);
+    for (let a of fresh) record.earned[a.id] = day;
+    return fresh;
+}
+
+// A game started without loading carries on the record in the save it would replace
+function ensureAchievements() {
+    if (player.achievements) return;
+    const save = readSave();
+    if (save) {
+        const record = achievementRecord(save.player, save.plants.length);
+        earnAchievements(record, save.player, null);
+        player.achievements = record;
+    } else player.achievements = achievementRecord(player);
+}
+
+// stats: amounts to add, e.g. { sales: 1, salesTotal: 250 }. Call once, after the action succeeds.
+function recordAchievement(stats = {}) {
+    ensureAchievements();
+    const record = player.achievements;
+    for (let key in stats) record.stats[key] += stats[key];
+    const fresh = earnAchievements(record, player, floor(gameTime / DAY_TICKS));
+    if (!fresh.length) return;
+    storeEarned(record.earned);
+    announceAchievements(fresh, '');
+}
+
+function announceAchievements(list, suffix) {
+    const names = list.map(a => a.name).join(', ');
+    addNotification(list.length === 1 ? `Achievement: ${names}${suffix}` : `${list.length} achievements${suffix}: ${names}`,
+        'achievement', null, list[0].id);
+}
+
+// Earned achievements go into the existing save at once, so a reload cannot award them again.
+// Progress is left to the normal save: it has to match the harvests and money saved with it.
+function storeEarned(earned) {
+    const save = readSave();
+    if (!save) return;
+    const record = achievementRecord(save.player, save.plants.length);
+    record.earned = { ...earned, ...record.earned };
+    storeRecord(save, record);
+}
+
+function storeRecord(save, record) {
+    save.player.achievements = record;
+    try {
+        localStorage.setItem('cannaCultivatorSave', JSON.stringify(save));
+    } catch (e) {
+        console.log('Achievements not stored:', e);
+    }
+}
+
+// After loading: tidy the record, and credit anything the save already proves
+function loadAchievements(saveData) {
+    const isNew = !player.achievements;
+    player.achievements = achievementRecord(player, saveData.plants.length);
+    const fresh = earnAchievements(player.achievements, player, null);
+    if (isNew || fresh.length) storeRecord(saveData, player.achievements);
+    return fresh;
+}
+
+// One step of the game clock. Finishing a calendar day in play is an event; days that pass on
+// the title and setup screens do not count.
+const PLAY_STATES = ['growing', 'shop', 'hybridization', 'seedSelect'];
+function advanceClock() {
+    const day = floor(gameTime / DAY_TICKS);
+    gameTime += timeSpeed;
+    if (floor(gameTime / DAY_TICKS) > day && PLAY_STATES.includes(gameState)) recordAchievement({ days: 1 });
+}
+
+// --- Achievement art ---
+let achievementSheet = null; // The manifest's entry: image, columns, cell size and frame ids
+const achievementIcons = {}; // frame id -> small canvas
+
+function loadAchievementArt(sheet) {
+    if (!sheet || !Array.isArray(sheet.frames)) return;
+    achievementSheet = sheet;
+    const img = new Image();
+    img.onload = () => {
+        if (img.naturalWidth !== sheet.columns * sheet.cellWidth || img.naturalHeight !== sheet.rows * sheet.cellHeight) return;
+        sheet.frames.forEach((id, i) => {
+            const c = document.createElement('canvas');
+            c.width = c.height = 144;
+            const ctx = c.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            const inset = sheet.cellWidth * 0.09; // Transparent margin around each medal
+            ctx.drawImage(img, i % sheet.columns * sheet.cellWidth + inset, floor(i / sheet.columns) * sheet.cellHeight + inset,
+                sheet.cellWidth - inset * 2, sheet.cellHeight - inset * 2, 0, 0, 144, 144);
+            achievementIcons[id] = c;
+        });
+    };
+    img.src = STRAIN_ART_ROOT + sheet.image;
+}
+
+// Medal centred on (x, y): the atlas frame, or an emoji in the same bronze ring
+function drawAchievementIcon(a, x, y, size, locked = false) {
+    const ctx = drawingContext;
+    const art = achievementIcons[a.frame];
+    push();
+    if (locked) ctx.globalAlpha *= 0.4;
+    if (art) {
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(art, x - size / 2, y - size / 2, size, size);
+    } else {
+        fill(38, 36, 34);
+        stroke(186, 116, 58);
+        strokeWeight(max(1.5, size * 0.055));
+        ellipse(x, y, size * 0.94, size * 0.94);
+        noStroke();
+        fill(255);
+        textFont('Arial');
+        textAlign(CENTER, CENTER);
+        textSize(size * 0.46);
+        text(a.icon, x, y + size * 0.03);
+    }
+    pop();
+}
+
+// --- Achievement screen ---
+function achievementAmount(value, a) {
+    const n = floor(value).toLocaleString('en-US');
+    return a.unit === '$' ? `$${n}` : a.unit === 'g' ? `${n}g` : n;
+}
+
+let titleAchievements = null; // { owner, record } shown when opened from the title screen
+
+function openAchievements(from) {
+    playButtonSFX();
+    previousGameState = from;
+    titleAchievements = null;
+    if (from === 'titleScreen' && !player.achievements) {
+        const save = readSave();
+        if (save) {
+            const record = achievementRecord(save.player, save.plants.length);
+            earnAchievements(record, save.player, null);
+            titleAchievements = { owner: save.player, record };
+        }
+    }
+    gameState = 'achievements';
+}
+
+function drawAchievementsScreen() {
+    background(24, 28, 24);
+    push();
+    buttons = [];
+
+    const m = metrics();
+    const { owner, record } = titleAchievements || { owner: player, record: player.achievements || achievementRecord(player) };
+    const area = drawHeader('', ' ');
+    area.h -= m.btn + m.gap;
+    const grid = gridLayout(area, ACHIEVEMENTS.length, 265 * m.k, 78 * m.k, 420 * m.k, 120 * m.k);
+    const { page, items } = pageOf('achievements', ACHIEVEMENTS.length, grid);
+    const count = ACHIEVEMENTS.filter(a => a.id in record.earned).length;
+    drawHeader('🏆 ACHIEVEMENTS', `Earned: ${count} / ${ACHIEVEMENTS.length}${pageLabel(page, grid)}`, [255, 215, 0]);
+
+    for (let { index, cell } of items) {
+        const a = ACHIEVEMENTS[index];
+        const earned = a.id in record.earned;
+        drawAchievementCard(cell, a, earned, record.earned[a.id], min(a.target, a.progress(record.stats, owner)));
+    }
+
+    const from = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
+    drawFooter('achievements', grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
+        playButtonSFX();
+        gameState = from;
+    } }]);
+    pop();
+}
+
+// Earned: solid gold edge, check mark and "EARNED". Locked: dashed edge, padlock and progress.
+function drawAchievementCard(r, a, earned, day, progress) {
+    const m = metrics();
+    push();
+    noStroke();
+    fill(...(earned ? [46, 44, 24] : [30, 32, 36]));
+    rect(r.x, r.y, r.w, r.h, 10);
+    if (!earned) drawingContext.setLineDash([7, 5]);
+    noFill();
+    stroke(...(earned ? [255, 205, 70] : [130, 135, 145]));
+    strokeWeight(2);
+    rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
+    drawingContext.setLineDash([]);
+    noStroke();
+
+    const icon = min(r.h - 14, r.w * 0.27, 84 * m.k);
+    drawAchievementIcon(a, r.x + 8 + icon / 2, r.y + r.h / 2, icon, !earned);
+    const x = r.x + icon + 16;
+    const w = r.x + r.w - 9 - x;
+    const row = f => r.y + 5 + (r.h - 10) * f;
+    textFont('Carter One');
+    textStyle(NORMAL);
+    textAlign(LEFT, CENTER);
+    fill(...(earned ? [255, 226, 130] : [235, 235, 240]));
+    fitText(a.name, x, row(0.17), w, 15 * m.k);
+    fill(214, 222, 214);
+    fitText(a.text, x, row(0.44), w, 12 * m.k);
+
+    const full = earned ? a.target : progress;
+    const bar = { x, y: row(0.61), w, h: 6 * m.k };
+    fill(12, 14, 14);
+    rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
+    if (full > 0) {
+        fill(...(earned ? [255, 205, 70] : [110, 190, 120]));
+        rect(bar.x, bar.y, max(bar.h, bar.w * full / a.target), bar.h, bar.h / 2);
+    }
+    fill(255);
+    const status = earned ? (Number.isFinite(day) ? `✓ EARNED • Day ${day}` : '✓ EARNED') : '🔒 LOCKED';
+    fitText(status, x, row(0.87), w * 0.52, 12 * m.k);
+    textAlign(RIGHT, CENTER);
+    const units = a.unit && a.unit.length > 1 ? ` ${a.unit}` : '';
+    fitText(`${achievementAmount(full, a)} / ${achievementAmount(a.target, a)}${units}`, x + w, row(0.87), w * 0.46, 12 * m.k);
+    pop();
+}
+
 // === NOTIFICATION SYSTEM ===
-// strain, when given, puts that strain's badge beside the message
-function addNotification(message, type = 'info', strain = null) {
+// strain or achievement, when given, puts that badge or medal beside the message
+function addNotification(message, type = 'info', strain = null, achievement = null) {
     notifications.push({
         message: message,
         type: type,
         strain: strain,
+        achievement: achievement,
         frame: frameCount, // Not gameTime: that stops while paused and the message would never clear
         alpha: 255
     });
@@ -2853,7 +3126,8 @@ function displayNotifications() {
 
         let bgColor = notif.type === 'success' ? [46, 125, 50] :
                      notif.type === 'warning' ? [190, 100, 0] :
-                     notif.type === 'error' ? [200, 45, 40] : [25, 105, 180];
+                     notif.type === 'error' ? [200, 45, 40] :
+                     notif.type === 'achievement' ? [104, 72, 14] : [25, 105, 180];
         let box = {
             x: toastZone.x,
             y: toastZone.y + shown * (toastZone.h + 5),
@@ -2874,10 +3148,12 @@ function displayNotifications() {
         text('✕', box.x + box.w - 10, box.y + box.h / 2);
         textFont('Carter One');
         textAlign(LEFT, CENTER);
-        const badge = notif.strain ? box.h - 4 : 0;
+        const medal = ACHIEVEMENTS.find(a => a.id === notif.achievement);
+        const badge = notif.strain || medal ? box.h - 4 : 0;
         if (badge) {
             drawingContext.globalAlpha = notif.alpha / 255;
-            drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
+            if (medal) drawAchievementIcon(medal, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
+            else drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
             drawingContext.globalAlpha = 1;
             fill(255, notif.alpha);
         }
@@ -2929,7 +3205,7 @@ function draw() {
 
     // Only update game time if not paused
     if (!gamePaused) {
-        gameTime += timeSpeed;
+        advanceClock();
         dayNightCycle += 0.006; // Slower, more relaxing day/night cycle - full cycle every ~1047 frames (about 17.5 seconds at 60fps)
 
         // Update weather system
@@ -2953,6 +3229,8 @@ function draw() {
         drawPauseMenu();
     } else if (gameState === 'settings') {
         drawSettingsMenu();
+    } else if (gameState === 'achievements') {
+        drawAchievementsScreen();
     } else if (gameState === 'strainList') {
         drawStrainListMenu();
     } else if (gameState === 'hybridization') {
@@ -3072,6 +3350,7 @@ function drawTitleScreen() {
         previousGameState = 'titleScreen';
         gameState = 'strainList';
     } });
+    entries.push({ id: 'achievements', label: '🏆 ACHIEVEMENTS', color: [150, 105, 25], action: () => openAchievements('titleScreen') });
     entries.push({ id: 'settings', label: '⚙️ SETTINGS', color: [75, 95, 90], action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
@@ -3264,6 +3543,7 @@ function startGrowing(location) {
     gameState = 'growing';
     switchToGameplayMusic(); // Switch to gameplay music
     addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
+    recordAchievement({ planted: 1 });
 }
 
 // === GROWING SCREEN ===
@@ -3764,6 +4044,13 @@ function harvestPlant(plant) {
     // Remove plant
     plants = plants.filter(p => p !== plant);
     selectedPlant = null;
+
+    recordAchievement({
+        harvests: 1,
+        [plant.location === 'indoor' ? 'indoorHarvests' : 'outdoorHarvests']: 1,
+        frostHarvests: frostPlus ? 1 : 0,
+        yieldTotal: plant.gender === 'female' ? plant.yield : 0
+    });
 }
 
 function plantNewSeed() {
@@ -3787,6 +4074,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         plants.push(plant);
         addNotification(`🌱 Planted ${seed.strain} seed!`, 'success', seed.strain);
         gameState = 'growing';
+        recordAchievement({ planted: 1 });
     }
 }
 
@@ -3943,6 +4231,7 @@ function upgradeLights() {
             player.inventory.lights.power = 150;
             player.inventory.lights.type = 'advanced';
             addNotification('✅ Lights upgraded to 150%!', 'success');
+            recordAchievement();
         } else {
             addNotification('❌ Lights already maxed!', 'error');
         }
@@ -3957,6 +4246,7 @@ function sellWeed(index) {
     player.money += sellPrice;
     player.harvestedWeed.splice(index, 1);
     addNotification(`💰 Sold for $${sellPrice}!`, 'success');
+    recordAchievement({ sales: 1, salesTotal: sellPrice });
 }
 
 // === PAUSE MENU ===
@@ -3998,6 +4288,7 @@ function drawPauseMenu() {
             previousGameState = 'paused';
             gameState = 'strainList';
         }],
+        ['achievements', '🏆 ACHIEVEMENTS', [190, 135, 35], () => openAchievements('paused')],
         ['hybridize', '🔬 HYBRIDIZE', [220, 100, 200], () => {
             playButtonSFX();
             previousGameState = 'paused';
@@ -4020,13 +4311,17 @@ function drawPauseMenu() {
     ];
 
     const cols = m.short ? 2 : 1;
-    const rows = entries.length / cols;
-    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 270 : 420) * m.k);
+    const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
+    const rows = ceil(entries.length / cols);
+    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470) * m.k);
     const area = drawHeader('⏸ PAUSED', null, [220, 255, 220], inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
-    buttons = entries.map(([id, label, color, action], i) => new Button(
-        area.x + (i % cols) * (w + m.gap), area.y + floor(i / cols) * (h + m.gap), w, h, label, action, color, id));
+    buttons = entries.map(([id, label, color, action], i) => {
+        const cell = wide && i > 0 ? i + 1 : i;
+        return new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
+            wide && i === 0 ? area.w : w, h, label, action, color, id);
+    });
     pop();
 }
 
@@ -4306,6 +4601,7 @@ function performHybridization(parent1, parent2) {
         selectedParentPlant2 = null;
 
         gameState = 'growing';
+        recordAchievement({ hybrids: 1 });
     } else {
         addNotification('❌ No known strain from this cross! Try different combinations.', 'error');
     }
