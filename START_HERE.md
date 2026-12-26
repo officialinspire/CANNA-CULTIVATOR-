@@ -49,7 +49,7 @@ You now have a complete cannabis cultivation simulator game with extensive docum
 - Mobile-optimized UI
 - Black canvas background (✅ Already implemented in styles.css)
 - Perfectly centered menus
-- Custom fonts (Righteous, Fredoka, Baloo 2)
+- Fonts: Bangers for titles, Figtree for labels, stats and controls
 
 ### 🔧 Features Documented (Not Yet Coded):
 The following features are fully documented in the guides but need to be added to index.js:
@@ -159,8 +159,8 @@ The guide provides:
 - Gender symbols (♀/♂)
 
 ### UI Design:
-- Dark theme with neon accents
-- Glowing buttons with hover effects
+- Charcoal and forest green surfaces, ivory text, mint selection and focus, amber main actions
+- Buttons with default, hover, pressed, focused, selected and disabled states
 - Smooth animations
 - Clean typography
 - Professional layout

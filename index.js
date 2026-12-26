@@ -1236,7 +1236,7 @@ function drawSeasonCard(area) {
     strokeWeight(2);
     rect(x, y, w, h, 10);
     noStroke();
-    textFont('Carter One');
+    textFont(UI_FONT);
     textStyle(NORMAL);
     textAlign(CENTER, CENTER);
     fill(255);
@@ -1259,7 +1259,7 @@ function drawSkyIndicator(r) {
     } else noStroke();
     rect(r.x, r.y, r.w, r.h, 6);
     noStroke();
-    textFont('Carter One');
+    textFont(UI_FONT);
     textAlign(CENTER, CENTER);
     fill(255, 240, 200);
     fitText(`${phase.icon} ${phase.name}`, r.x + r.w / 2, r.y + r.h * 0.29, r.w - 6, min(13 * m.k, r.h * 0.42));
@@ -2128,7 +2128,7 @@ class Plant {
         this.drawHealthBar(min(60 * unit, this.slotW - 10), 8 * unit);
         fill(255, 255, 255, 230);
         noStroke();
-        textFont('Carter One');
+        textFont(UI_FONT);
         textAlign(CENTER, CENTER);
         fitText(this.stage.toUpperCase(), 0, 19 * unit, this.slotW - 6, 11 * unit);
         fill(...(this.gender === 'female' ? [255, 150, 200] : [150, 150, 255]));
@@ -2156,7 +2156,7 @@ class Plant {
         if (cues.watered || cues.soaked) tags.push(['WET', [70, 150, 215], [255, 255, 255]]);
         const b = this.bounds();
         const w = 40 * unit, h = 15 * unit;
-        textFont('Carter One');
+        textFont(UI_FONT);
         textAlign(CENTER, CENTER);
         tags.slice(0, 3).forEach(([word, bg, ink], i) => {
             const x = b.x - this.x + 1, y = b.y - this.y + i * (h + 2);
@@ -2230,69 +2230,108 @@ class Plant {
     }
 }
 
+// === INTERFACE STYLE ===
+// Charcoal and forest surfaces, ivory text, mint for selection and focus, amber for the main action.
+const TITLE_FONT = 'Bangers';
+const UI_FONT = 'Figtree, system-ui, sans-serif'; // Loaded in two weights: 600 as normal, 800 as bold
+const UI = {
+    bg: [17, 22, 20],
+    surface: [27, 38, 32],
+    raised: [38, 58, 47],
+    edge: [82, 112, 94],
+    ink: [250, 243, 224],
+    soft: [198, 206, 186],
+    mint: [138, 240, 190],
+    amber: [246, 180, 64],
+    warn: [255, 178, 140]
+};
+const BUTTON_LOOKS = {
+    primary: { fill: UI.amber, edge: [255, 217, 140], ink: [38, 25, 5] },
+    secondary: { fill: [39, 82, 57], edge: [104, 158, 124], ink: UI.ink },
+    quiet: { fill: [40, 49, 45], edge: [104, 122, 110], ink: UI.ink },
+    selected: { fill: UI.mint, edge: [214, 255, 234], ink: [8, 38, 24] },
+    dimmed: { fill: [27, 44, 35], edge: [60, 84, 70], ink: [186, 194, 176] }, // Pressable, but not useful yet
+    disabled: { fill: [30, 34, 32], edge: [50, 57, 53], ink: [142, 149, 141] }
+};
+
 // === BUTTON CLASS ===
 class Button {
-    constructor(x, y, w, h, label, action, color = [76, 175, 80], id = label) {
+    // look: a BUTTON_LOOKS name. A label may start with an icon and a space ('🛒 Shop').
+    constructor(x, y, w, h, label, action, look = 'secondary', id = label) {
         this.x = x;
         this.y = y;
         this.w = w;
         this.h = h;
         this.label = label;
         this.action = action;
-        this.color = color;
+        this.look = look;
         this.id = id; // Stable across frames, for keyboard focus
-        this.selected = false; // Active tab
+        this.selected = false; // Active tab or switch
         this.ghost = false;
+        this.stacked = false; // Icon above the words, whatever the width
+        this.dimmed = false; // Looks unavailable, but pressing it explains why
         this.hovered = false;
         this.enabled = true;
     }
 
+    isPressed() {
+        return this.enabled && pressed.id === this.id && pressed.state === gameState &&
+            (pressed.held ? this.hovered : millis() < pressed.until);
+    }
+
     display() {
-        if (this.ghost) { // Hit area over something already drawn; only hover shows
-            if (!this.hovered) return;
-            push();
-            noFill();
-            stroke(255, 255, 255, 150);
-            strokeWeight(2);
-            rect(this.x + 3, this.y + 3, this.w - 6, this.h - 6, 8);
+        const down = this.isPressed();
+        push();
+        if (this.ghost) { // Hit area over something already drawn; only hover and press show
+            if (this.hovered || down) {
+                if (down) fill(...UI.mint, 40);
+                else noFill();
+                stroke(...UI.mint, down ? 255 : 150);
+                strokeWeight(2);
+                rect(this.x + 1, this.y + 1, this.w - 2, this.h - 2, 9);
+            }
             pop();
             return;
         }
-        push();
-        
-        // Button shadow
-        fill(0, 0, 0, 80);
+
+        const look = !this.enabled ? BUTTON_LOOKS.disabled : this.selected ? BUTTON_LOOKS.selected
+            : this.dimmed ? BUTTON_LOOKS.dimmed : BUTTON_LOOKS[this.look];
+        const lit = this.enabled && this.hovered && !down;
+        const shift = c => down ? c.map(v => v * 0.72) : lit ? c.map(v => min(255, v * 1.12 + 10)) : c;
+        const y = this.y + (down ? 2 : 0);
+        const h = this.h - 2; // The face sits 2px above its base, and drops onto it when pressed
+
         noStroke();
-        rect(this.x + 3, this.y + 3, this.w, this.h, 8);
-
-        // Button background
-        if (!this.enabled) {
-            fill(80, 80, 80);
-        } else if (this.hovered) {
-            fill(this.color[0] + 30, this.color[1] + 30, this.color[2] + 30);
-        } else {
-            fill(this.color[0], this.color[1], this.color[2]);
+        if (this.enabled && !down) {
+            fill(0, 0, 0, 120);
+            rect(this.x, this.y + 3, this.w, this.h - 3, 9);
         }
-        if (this.selected) stroke(255, 215, 0);
-        else stroke(255, 255, 255, 180);
-        strokeWeight(this.selected ? 4 : 2);
-        rect(this.x, this.y, this.w, this.h, 8);
+        fill(...shift(look.fill));
+        stroke(...(lit && !this.selected ? UI.ink : look.edge));
+        strokeWeight(lit ? 2 : 1.5);
+        rect(this.x + 1, y + 1, this.w - 2, h - 2, 8);
 
-        // Button highlight
-        if (this.enabled && !this.hovered) {
-            fill(255, 255, 255, 40);
-            noStroke();
-            rect(this.x + 2, this.y + 2, this.w - 4, this.h / 3, 6);
-        }
-
-        // Button text
-        textFont('Carter One');
-        fill(255, this.enabled ? 255 : 130);
         noStroke();
+        fill(...look.ink);
+        textFont(UI_FONT);
+        textStyle(BOLD);
         textAlign(CENTER, CENTER);
-        fitText(this.label, this.x + this.w / 2, this.y + this.h / 2, this.w - 8, min(this.h * 0.4, 18 * metrics().k));
-
+        this.drawLabel(y, h);
         pop();
+    }
+
+    // Icon and words on one line, or the icon above the words when the button is narrow
+    drawLabel(y, h) {
+        const m = metrics();
+        const size = min(h * 0.4, (h > m.btn + 6 ? 19 : 16) * m.k);
+        const cx = this.x + this.w / 2;
+        const room = this.w - 10;
+        const parts = /^(\P{L}+) (.*\p{L}.*)$/u.exec(this.label);
+        textSize(size);
+        if (parts && h > 38 && (this.stacked || textWidth(this.label) > room)) {
+            fitText(parts[1], cx, y + h * 0.34, room, size);
+            fitText(parts[2], cx, y + h * 0.74, this.w - 6, min(12 * m.k, h * 0.28));
+        } else fitText(this.label, cx, y + h / 2 + 1, room, size);
     }
 
     isClicked(mx, my) {
@@ -2628,7 +2667,7 @@ function fitParagraph(str, box, size, minSize = 8) {
 }
 
 // Title bar shared by the full-screen menus. Returns the free area beneath it.
-function drawHeader(title, info, titleColor = [220, 255, 220], box = null) {
+function drawHeader(title, info, box = null) {
     const m = metrics();
     const area = box || { x: m.pad, y: m.pad, w: width - m.pad * 2, h: height - m.pad * 2 };
     const stacked = info && (m.portrait || !m.short);
@@ -2639,16 +2678,16 @@ function drawHeader(title, info, titleColor = [220, 255, 220], box = null) {
     push();
     noStroke();
     textStyle(NORMAL);
-    textFont('Bangers');
-    fill(...titleColor);
+    textFont(TITLE_FONT);
+    fill(...UI.ink);
     textAlign(info && !stacked ? LEFT : CENTER, CENTER);
-    fitText(title, info && !stacked ? area.x : area.x + area.w / 2, area.y + titleH / 2, titleW, 28 * m.k, 12);
+    fitText(title, info && !stacked ? area.x : area.x + area.w / 2, area.y + titleH / 2, titleW, 29 * m.k, 12);
     if (info) {
-        textFont('Carter One');
-        fill(180, 255, 180);
+        textFont(UI_FONT);
+        fill(...UI.soft);
         textAlign(stacked ? CENTER : RIGHT, CENTER);
         fitText(info, stacked ? area.x + area.w / 2 : area.x + area.w,
-            area.y + (stacked ? titleH + 11 * m.k : titleH / 2), stacked ? area.w : area.w * 0.53, 14 * m.k);
+            area.y + (stacked ? titleH + 11 * m.k : titleH / 2), stacked ? area.w : area.w * 0.53, 15 * m.k);
     }
     pop();
 
@@ -2700,43 +2739,62 @@ function footerArea() {
     return { x: (width - w) / 2, y: height - m.pad - m.btn, w, h: m.btn };
 }
 
-// Bottom row: PREV / centre buttons / NEXT. PREV and NEXT appear only for paged lists.
-function drawFooter(key, grid, page, centre) {
+// Bottom row: Back, an optional main action, then Prev, the page count and Next.
+// back and main are { label, action }, plus id for main.
+function drawFooter(grid, page, key, back, main) {
     const m = metrics();
     const f = footerArea();
     const paged = grid && grid.pages > 1;
-    const sideW = paged ? f.w * 0.24 : 0;
-    if (paged) {
-        const turn = (id, label, x, target, enabled) => {
-            const btn = new Button(x, f.y, sideW, f.h, label, () => {
-                playButtonSFX();
-                pageAnchors[key] = target * grid.perPage;
-            }, [100, 100, 150], id);
-            btn.enabled = enabled;
-            buttons.push(btn);
-        };
-        turn('prev', '◀ PREV', f.x, page - 1, page > 0);
-        turn('next', 'NEXT ▶', f.x + f.w - sideW, page + 1, page < grid.pages - 1);
-    }
-    const innerX = f.x + (paged ? sideW + m.gap : 0);
-    const innerW = f.w - (paged ? (sideW + m.gap) * 2 : 0);
-    const w = min(240 * m.k, (innerW - m.gap * (centre.length - 1)) / max(1, centre.length));
-    const x0 = innerX + (innerW - centre.length * w - m.gap * (centre.length - 1)) / 2;
-    centre.forEach((c, i) => {
-        const btn = new Button(x0 + i * (w + m.gap), f.y, w, f.h, c.label, c.action, c.color, c.id);
+    const items = []; // [width share, draw]
+    const button = (share, make) => items.push([share, make]);
+    const add = c => button(c.share, (x, w) => {
+        const btn = new Button(x, f.y, w, f.h, c.label, c.action, c.look, c.id);
         if (c.enabled === false) btn.enabled = false;
         buttons.push(btn);
     });
+
+    if (back) add({ share: 1.3, look: 'quiet', id: 'escape', ...back });
+    if (main) add({ share: 1.6, look: 'primary', ...main });
+    if (paged) {
+        const turn = (id, label, target) => add({
+            share: 1, id, label, look: 'secondary', enabled: target >= 0 && target < grid.pages,
+            action: () => {
+                playButtonSFX();
+                pageAnchors[key] = target * grid.perPage;
+            }
+        });
+        turn('prev', '◀ Prev', page - 1);
+        button(1, (x, w) => { // Page count, between the buttons that change it
+            push();
+            noStroke();
+            fill(...UI.bg, 190);
+            rect(x, f.y, w, f.h - 2, 8);
+            textFont(UI_FONT);
+            textAlign(CENTER, CENTER);
+            textStyle(NORMAL);
+            fill(...UI.soft);
+            fitText('Page', x + w / 2, f.y + f.h * 0.28, w - 8, 11 * m.k);
+            textStyle(BOLD);
+            fill(...UI.ink);
+            fitText(`${page + 1} / ${grid.pages}`, x + w / 2, f.y + f.h * 0.65, w - 8, 16 * m.k);
+            pop();
+        });
+        turn('next', '▶ Next', page + 1);
+    }
+
+    const shares = items.reduce((sum, [share]) => sum + share, 0);
+    const unit = min(170 * m.k, (f.w - m.gap * (items.length - 1)) / shares);
+    let x = f.x + (f.w - unit * shares - m.gap * (items.length - 1)) / 2;
+    for (let [share, make] of items) {
+        make(x, share * unit);
+        x += share * unit + m.gap;
+    }
 }
 
-function pageLabel(page, grid) {
-    return grid.pages > 1 ? ` • Page ${page + 1} / ${grid.pages}` : '';
-}
-
-function drawCard(r, bg, edge, weight = 2) {
+function drawCard(r, bg = UI.surface, edge = UI.edge, weight = 1.5) {
     noStroke();
-    fill(0, 0, 0, 80);
-    rect(r.x + 3, r.y + 3, r.w, r.h, 10);
+    fill(0, 0, 0, 90);
+    rect(r.x, r.y + 3, r.w, r.h, 10);
     fill(...bg);
     stroke(...edge);
     strokeWeight(weight);
@@ -2893,9 +2951,9 @@ function drawBadgeFallback(name, x, y, size) {
     ellipse(x, y, size * 0.92, size * 0.92);
     noStroke();
     fill(255);
-    textFont('Carter One');
+    textFont(UI_FONT);
     textAlign(CENTER, CENTER);
-    textSize(size * 0.38);
+    textSize(max(9, size * 0.38));
     text(initials.toUpperCase(), x, y);
     pop();
 }
@@ -2921,7 +2979,7 @@ function drawFrostPlusTag(x, y, w, h) {
     rect(x - w / 2, y - h / 2, w, h, h / 2);
     noStroke();
     fill(15, 45, 80);
-    textFont('Carter One');
+    textFont(UI_FONT);
     textAlign(CENTER, CENTER);
     fitText('FROST+', x, y, w - 6, h * 0.72, 8);
     pop();
@@ -2938,9 +2996,41 @@ function frostPotency(potency, frostPlus) {
 function strainFacts(name, frostPlus) {
     const d = strainDatabase[name];
     return [
-        `Potency: ${frostPotency(d.potency, frostPlus)}%`, `Rarity: ${d.rarity}`, `Diff: ${d.difficulty}`, `Value: $${d.price + (frostPlus ? FROST.priceBonus : 0)}/g`,
+        `Potency: ${frostPotency(d.potency, frostPlus)}%`, `Rarity: ${d.rarity}`, `Skill: ${d.difficulty}`, `Value: $${d.price + (frostPlus ? FROST.priceBonus : 0)}/g`,
         `Growth: ${d.growthRate}x`, `Flower: ${d.flowering}d`, `Leaf: ${d.leafShape}`, `Buds: ${d.budDensity}`
     ];
+}
+
+// A strain's name across the top of its card, on two lines if one would be too small to read
+function drawCardName(name, box) {
+    const m = metrics();
+    push();
+    textStyle(BOLD);
+    textAlign(CENTER, CENTER);
+    textSize(11 * m.k);
+    if (textWidth(name) > box.w) fitParagraph(name, box, 11 * m.k, 9);
+    else fitText(name, box.x + box.w / 2, box.y + box.h / 2, box.w, 15 * m.k);
+    pop();
+}
+
+// A stat as a quiet name and a strong value on one line, shrunk together to fit
+function drawStat(label, value, x, y, w, size) {
+    push();
+    textSize(size);
+    textStyle(BOLD);
+    const valueW = textWidth(value);
+    textStyle(NORMAL);
+    size = max(9, min(size, size * (w - 5) / (textWidth(label) + valueW) * 0.97));
+    fill(...UI.soft);
+    textAlign(LEFT, CENTER);
+    textSize(size);
+    text(label, x, y);
+    const left = w - textWidth(label) - 5;
+    textStyle(BOLD);
+    fill(...UI.ink);
+    textAlign(RIGHT, CENTER);
+    fitText(value, x + w, y, left, size, 9);
+    pop();
 }
 
 // The one strain card used by starter selection, the catalog and seed selection.
@@ -2952,50 +3042,46 @@ function drawStrainCard(r, o) {
     const key = `${o.screen}:${o.name}${o.frostPlus && o.count ? '+' : ''}`;
     const picked = !o.locked && pickedCard === key;
     const inset = 7 * m.k;
-    const nameH = 24 * m.k;
-    const actionH = o.action ? m.btn + 6 : 0;
-    const body = { x: r.x + inset, y: r.y + nameH, w: r.w - inset * 2, h: r.h - nameH - actionH - 6 };
+    const nameH = 27 * m.k;
+    const actionH = o.action ? m.btn + 7 : 0;
+    const body = { x: r.x + inset, y: r.y + nameH + 2, w: r.w - inset * 2, h: r.h - nameH - actionH - 8 };
 
     push();
-    textFont('Carter One');
+    textFont(UI_FONT);
     textStyle(NORMAL);
 
     if (o.locked) {
         // Locked: dashed edge, padlock, the word, and the hint in place of art and stats
         noStroke();
-        fill(28, 28, 34);
+        fill(...UI.bg, 225);
         rect(r.x, r.y, r.w, r.h, 10);
         drawingContext.setLineDash([7, 5]);
         noFill();
-        stroke(135, 135, 150);
+        stroke(...UI.edge);
         strokeWeight(2);
         rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
         drawingContext.setLineDash([]);
         noStroke();
-        fill(225);
+        fill(...UI.ink);
         textAlign(CENTER, CENTER);
-        fitText('🔒 LOCKED ???', r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
-        fill(200, 200, 218);
+        textStyle(BOLD);
+        fitText('🔒 Locked', r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
+        textStyle(NORMAL);
+        fill(...UI.soft);
         fitParagraph(data.hint || 'Unlock by breeding', body, 13 * m.k);
         pop();
         return;
     }
 
-    drawCard(r, picked ? [48, 74, 50] : [26, 40, 32], data.color, picked ? 5 : 2);
-    if (picked) { // A second line inside the edge, so picking reads as shape and not only colour
-        noFill();
-        stroke(255);
-        strokeWeight(1.5);
-        rect(r.x + 5, r.y + 5, r.w - 10, r.h - 10, 7);
-        noStroke();
-    }
-    fill(255);
-    textAlign(CENTER, CENTER);
-    fitText((picked ? '✓ ' : '') + o.name, r.x + r.w / 2, r.y + nameH / 2 + 3, body.w - 4, 15 * m.k, 8);
+    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
+    fill(...data.color); // The strain's own colour, as a rule under its name
+    rect(body.x, r.y + nameH - 2, body.w, 2, 1);
+    fill(...(picked ? UI.mint : UI.ink));
+    drawCardName((picked ? '✓ ' : '') + o.name, { x: body.x, y: r.y + 1, w: body.w, h: nameH - 4 });
 
     // Art on the left: the portrait, or the badge when the card is too short for one
-    const tall = body.h >= 66 * m.k;
-    const artW = tall ? min(body.h * 0.53, body.w * 0.36) : min(body.h, body.w * 0.36);
+    const tall = body.h >= 60 * m.k;
+    const artW = tall ? min(body.h * 0.53, body.w * 0.37) : min(body.h, body.w * 0.36);
     if (tall) drawStrainPortrait(o.name, { x: body.x, y: body.y, w: artW, h: body.h });
     else drawStrainBadge(o.name, body.x + artW / 2, body.y + body.h / 2, artW);
 
@@ -3012,25 +3098,36 @@ function drawStrainCard(r, o) {
     if (parts > 1) { // Which part of the stats is showing
         const pill = { w: 26 * m.k, h: 14 * m.k };
         const px = body.x + artW / 2, py = body.y + body.h - pill.h / 2;
-        fill(0, 0, 0, 215);
+        fill(...UI.bg, 225);
         rect(px - pill.w / 2, py - pill.h / 2, pill.w, pill.h, pill.h / 2);
-        fill(255);
+        fill(...UI.ink);
         textSize(10 * m.k);
         text(`${part + 1}/${parts}`, px, py);
     }
     const rows = lines.length + (tagged ? 1 : 0);
     const lineH = min(body.h / rows, 24 * m.k);
     const textX = body.x + artW + 7 * m.k;
-    const textW = r.x + r.w - inset - textX;
+    const textW = min(r.x + r.w - inset - textX, 170 * m.k);
     let y = body.y + (body.h - lineH * rows) / 2 + lineH / 2;
     if (tagged) {
         drawFrostPlusTag(textX + min(textW, 74 * m.k) / 2, y, min(textW, 74 * m.k), min(lineH, 17 * m.k));
         y += lineH;
     }
-    textAlign(LEFT, CENTER);
+    // One size for the whole list, set by its longest line
+    let size = min(14 * m.k, lineH * 0.88);
+    textStyle(BOLD);
+    textSize(size);
+    const longest = max(...lines.map(line => textWidth(line)));
+    textStyle(NORMAL);
+    size = constrain(size * textW / longest, min(size, 9.5), size);
     for (let line of lines) {
-        fill(...(line === lead[0] ? [255, 230, 150] : [225, 238, 225]));
-        fitText(line, textX, y, textW, min(14 * m.k, lineH * 0.85), 8);
+        const [label, value] = line.split(': ');
+        if (value) drawStat(label, value, textX, y, textW, size);
+        else {
+            fill(...UI.ink);
+            textAlign(LEFT, CENTER);
+            fitText(line, textX, y, textW, size, 9);
+        }
         y += lineH;
     }
 
@@ -3039,12 +3136,12 @@ function drawStrainCard(r, o) {
         const next = picked ? part + 1 : min(1, parts - 1);
         pickedCard = next < parts ? key : null;
         pickedPart = next;
-    }, [0, 0, 0], 'card-' + key);
+    }, 'quiet', 'card-' + key);
     pick.ghost = true;
     buttons.push(pick);
     if (o.action) {
-        buttons.push(new Button(r.x + 8, r.y + r.h - m.btn - 6, r.w - 16, m.btn, o.action.label, o.action.run,
-            [56, 142, 60], o.action.id));
+        buttons.push(new Button(r.x + inset, r.y + r.h - m.btn - 6, r.w - inset * 2, m.btn, o.action.label, o.action.run,
+            'primary', o.action.id));
     }
     pop();
 }
@@ -3059,7 +3156,7 @@ function drawTabs(y, tabs, active, choose) {
         const btn = new Button(f.x + i * (w + m.gap), y, w, m.btn, (on ? '✓ ' : '') + tab.label, () => {
             playButtonSFX();
             choose(tab.id);
-        }, on ? [56, 142, 60] : [60, 75, 65], 'tab-' + tab.id);
+        }, 'quiet', 'tab-' + tab.id);
         btn.selected = on;
         buttons.push(btn);
     });
@@ -3268,8 +3365,8 @@ function openAchievements(from) {
 }
 
 function drawAchievementsScreen() {
-    background(24, 28, 24);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
@@ -3279,7 +3376,7 @@ function drawAchievementsScreen() {
     const grid = gridLayout(area, ACHIEVEMENTS.length, 265 * m.k, 78 * m.k, 420 * m.k, 120 * m.k);
     const { page, items } = pageOf('achievements', ACHIEVEMENTS.length, grid);
     const count = ACHIEVEMENTS.filter(a => a.id in record.earned).length;
-    drawHeader('🏆 ACHIEVEMENTS', `Earned: ${count} / ${ACHIEVEMENTS.length}${pageLabel(page, grid)}`, [255, 215, 0]);
+    drawHeader('ACHIEVEMENTS', `Earned: ${count} / ${ACHIEVEMENTS.length}`);
 
     for (let { index, cell } of items) {
         const a = ACHIEVEMENTS[index];
@@ -3288,10 +3385,10 @@ function drawAchievementsScreen() {
     }
 
     const from = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
-    drawFooter('achievements', grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
+    drawFooter(grid, page, 'achievements', { label: '← Back', action: () => {
         playButtonSFX();
         gameState = from;
-    } }]);
+    } });
     pop();
 }
 
@@ -3300,11 +3397,11 @@ function drawAchievementCard(r, a, earned, day, progress) {
     const m = metrics();
     push();
     noStroke();
-    fill(...(earned ? [46, 44, 24] : [30, 32, 36]));
+    fill(...(earned ? UI.raised : UI.bg), 235);
     rect(r.x, r.y, r.w, r.h, 10);
     if (!earned) drawingContext.setLineDash([7, 5]);
     noFill();
-    stroke(...(earned ? [255, 205, 70] : [130, 135, 145]));
+    stroke(...(earned ? UI.amber : UI.edge));
     strokeWeight(2);
     rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
     drawingContext.setLineDash([]);
@@ -3315,23 +3412,24 @@ function drawAchievementCard(r, a, earned, day, progress) {
     const x = r.x + icon + 16;
     const w = r.x + r.w - 9 - x;
     const row = f => r.y + 5 + (r.h - 10) * f;
-    textFont('Carter One');
-    textStyle(NORMAL);
+    textFont(UI_FONT);
+    textStyle(BOLD);
     textAlign(LEFT, CENTER);
-    fill(...(earned ? [255, 226, 130] : [235, 235, 240]));
-    fitText(a.name, x, row(0.17), w, 15 * m.k);
-    fill(214, 222, 214);
-    fitText(a.text, x, row(0.44), w, 12 * m.k);
+    fill(...UI.ink);
+    fitText(a.name, x, row(0.17), w, 16 * m.k);
+    textStyle(NORMAL);
+    fill(...UI.soft);
+    fitText(a.text, x, row(0.44), w, 13 * m.k);
 
     const full = earned ? a.target : progress;
     const bar = { x, y: row(0.61), w, h: 6 * m.k };
-    fill(12, 14, 14);
+    fill(8, 12, 10);
     rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
     if (full > 0) {
-        fill(...(earned ? [255, 205, 70] : [110, 190, 120]));
+        fill(...(earned ? UI.amber : UI.mint));
         rect(bar.x, bar.y, max(bar.h, bar.w * full / a.target), bar.h, bar.h / 2);
     }
-    fill(255);
+    fill(...UI.ink);
     const status = earned ? (Number.isFinite(day) ? `✓ EARNED • Day ${day}` : '✓ EARNED') : '🔒 LOCKED';
     fitText(status, x, row(0.87), w * 0.52, 12 * m.k);
     textAlign(RIGHT, CENTER);
@@ -3371,10 +3469,8 @@ function displayNotifications() {
         }
         if (shown >= toastZone.max) continue;
 
-        let bgColor = notif.type === 'success' ? [46, 125, 50] :
-                     notif.type === 'warning' ? [190, 100, 0] :
-                     notif.type === 'error' ? [200, 45, 40] :
-                     notif.type === 'achievement' ? [104, 72, 14] : [25, 105, 180];
+        const edge = notif.type === 'success' ? UI.mint :
+                     notif.type === 'error' ? [255, 125, 110] : UI.amber;
         let box = {
             x: toastZone.x,
             y: toastZone.y + shown * (toastZone.h + 5),
@@ -3383,17 +3479,16 @@ function displayNotifications() {
         };
 
         push();
-        fill(...bgColor, notif.alpha);
-        stroke(255, notif.alpha);
+        fill(...UI.raised, notif.alpha);
+        stroke(...edge, notif.alpha);
         strokeWeight(2);
         rect(box.x, box.y, box.w, box.h, 8);
         noStroke();
-        fill(255, notif.alpha);
-        textFont('Arial');
-        textAlign(RIGHT, CENTER);
+        fill(...UI.ink, notif.alpha);
+                textAlign(RIGHT, CENTER);
         textSize(14 * m.k);
         text('✕', box.x + box.w - 10, box.y + box.h / 2);
-        textFont('Carter One');
+        textFont(UI_FONT);
         textAlign(LEFT, CENTER);
         const medal = ACHIEVEMENTS.find(a => a.id === notif.achievement);
         const badge = notif.strain || medal ? box.h - 4 : 0;
@@ -3402,7 +3497,7 @@ function displayNotifications() {
             if (medal) drawAchievementIcon(medal, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
             else drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
             drawingContext.globalAlpha = 1;
-            fill(255, notif.alpha);
+            fill(...UI.ink, notif.alpha);
         }
         fitText(notif.message, box.x + 10 + badge, box.y + box.h / 2, box.w - 24 - 14 * m.k - badge, 13 * m.k);
         pop();
@@ -3443,7 +3538,7 @@ function setup() {
 function loadFonts() {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = 'https://fonts.googleapis.com/css2?family=Bangers&family=Permanent+Marker&family=Carter+One&family=Bungee&display=swap';
+    link.href = 'https://fonts.googleapis.com/css2?family=Bangers&family=Figtree:wght@600;800&display=swap';
     document.head.append(link);
 }
 
@@ -3515,6 +3610,18 @@ function linearScrim(x0, y0, x1, y1, stops) {
     drawingContext.fillRect(0, 0, width, height);
 }
 
+// The greenhouse behind the menus, held still and darkened so that cards and text stand out
+function drawMenuBackdrop() {
+    background(...UI.bg);
+    if (!menuArt) return;
+    const ctx = drawingContext;
+    const s = max(width / menuArt.width, height / menuArt.height);
+    const w = menuArt.width * s, h = menuArt.height * s;
+    ctx.drawImage(menuArt, (width - w) * 0.69, (height - h) / 2, w, h);
+    ctx.fillStyle = rgbCss(UI.bg, 0.82);
+    ctx.fillRect(0, 0, width, height);
+}
+
 function drawTitleBackdrop(m) {
     const ctx = drawingContext;
     const still = reducedMotion.matches;
@@ -3579,30 +3686,27 @@ function drawTitleScreen() {
     const m = metrics();
     drawTitleBackdrop(m);
 
-    let entries = [{ id: 'new', label: '🎮 NEW GAME', color: [56, 142, 60], action: () => {
+    // The main action has the top row to itself: Continue with a save, otherwise New Game
+    const newGame = { id: 'new', label: 'New Game', action: () => {
         playButtonSFX();
         gameState = 'strainSelect';
-        addNotification('👋 Welcome to CANNA-CULTIVATOR!', 'success');
-    } }];
-    if (hasSavedGame()) {
-        entries.push({ id: 'continue', label: '📂 CONTINUE', color: [50, 105, 180], action: () => {
-            playButtonSFX();
-            loadGame();
-        } });
-    }
-    entries.push({ id: 'strains', label: '🧬 STRAINS', color: [125, 75, 165], action: () => {
+    } };
+    const rows = hasSavedGame() ? [[{ id: 'continue', label: '▶ Continue', look: 'primary', action: () => {
+        playButtonSFX();
+        loadGame();
+    } }], [newGame]] : [[{ ...newGame, look: 'primary' }]];
+    rows.push([{ id: 'strains', label: '🧬 Strains', look: 'quiet', action: () => {
         playButtonSFX();
         const save = readSave();
         titleSavedPlayer = save && save.player;
         previousGameState = 'titleScreen';
         gameState = 'strainList';
-    } });
-    entries.push({ id: 'achievements', label: '🏆 ACHIEVEMENTS', color: [150, 105, 25], action: () => openAchievements('titleScreen') });
-    entries.push({ id: 'settings', label: '⚙️ SETTINGS', color: [75, 95, 90], action: () => {
+    } }, { id: 'achievements', label: '🏆 Achievements', look: 'quiet', action: () => openAchievements('titleScreen') },
+    { id: 'settings', label: '⚙️ Settings', look: 'quiet', action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
-    } });
+    } }]);
 
     // Text and buttons share one column: on the left in landscape, centred in portrait
     const edge = m.portrait ? m.pad * 2 : max(m.pad * 2, width * 0.045);
@@ -3610,18 +3714,17 @@ function drawTitleScreen() {
     const colX = m.portrait ? (width - colW) / 2 : edge;
     const bottom = height - max(m.pad * 1.5, height * 0.05);
 
-    // One button per row, or two when short; New Game takes a whole row if that leaves a gap
-    const cols = m.short ? 2 : 1;
-    const wideFirst = cols === 2 && entries.length % 2 === 1;
-    const cells = entries.length + (wideFirst ? 1 : 0);
+    const mainH = m.btn + (m.short ? 8 : 14) * m.k;
     const btnH = m.btn + 4;
-    const rows = cells / cols;
-    const top = bottom - rows * btnH - (rows - 1) * m.gap;
-    const cellW = (colW - m.gap * (cols - 1)) / cols;
-    buttons = entries.map((e, i) => {
-        const cell = wideFirst && i > 0 ? i + 1 : i;
-        return new Button(colX + (cell % cols) * (cellW + m.gap), top + floor(cell / cols) * (btnH + m.gap),
-            wideFirst && i === 0 ? colW : cellW, btnH, e.label, e.action, e.color, e.id);
+    const top = bottom - mainH - (rows.length - 1) * (btnH + m.gap);
+    buttons = rows.flatMap((row, r) => {
+        const w = (colW - m.gap * (row.length - 1)) / row.length;
+        const y = r === 0 ? top : top + mainH + m.gap + (r - 1) * (btnH + m.gap);
+        return row.map((e, i) => {
+            const btn = new Button(colX + i * (w + m.gap), y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
+            btn.stacked = row.length > 1;
+            return btn;
+        });
     });
 
     // Notifications: top right in landscape, above the title in portrait
@@ -3631,7 +3734,7 @@ function drawTitleScreen() {
     // Two-line title and subtitle above the buttons
     const textTop = m.portrait ? toastZone.y + toastZone.h + m.pad : m.pad;
     const free = top - m.gap - textTop;
-    textFont('Bangers');
+    textFont(TITLE_FONT);
     textSize(100);
     const lines = ['CANNA-', 'CULTIVATOR!'];
     const size = min(colW * 0.97 / (textWidth(lines[1]) / 100), free * (m.portrait ? 0.24 : 0.34), 104 * m.k);
@@ -3646,14 +3749,14 @@ function drawTitleScreen() {
         textSize(size);
         stroke(4, 22, 12, 230);
         strokeWeight(size * 0.13);
-        fill(...(i === 0 ? [190, 255, 150] : [255, 246, 214]));
+        fill(...(i === 0 ? UI.mint : UI.ink));
         text(line, textX, y);
         y += lineH;
     }
-    textFont('Carter One');
+    textFont(UI_FONT);
     stroke(4, 22, 12, 200);
     strokeWeight(3);
-    fill(225, 255, 215);
+    fill(...UI.ink);
     fitText('Cannabis Cultivation Simulator', textX, y - lineH / 2 + subSize * 1.05, colW, subSize, 10);
     pop();
 }
@@ -3675,35 +3778,30 @@ function drawStrainSelect() {
     switchToMenuMusic();
 
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
     // Always show the 3 starter strains on first selection
     const strains = STARTER_STRAINS;
-    const area = drawHeader('Choose Your Starter Strain', 'Select your first cannabis seed (Like choosing your starter Pokemon!)');
+    const area = drawHeader('CHOOSE YOUR STARTER', 'Pick the strain for your first plant');
+    area.h -= m.btn + m.gap;
 
-    const layout = a => gridLayout(a, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
-    let grid = layout(area);
-    if (grid.pages > 1) grid = layout({ ...area, h: area.h - m.btn - m.gap });
+    const grid = gridLayout(area, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
     const { page, items } = pageOf('starter', strains.length, grid);
 
     for (let { index, cell } of items) {
         const name = strains[index];
         drawStrainCard(cell, {
             screen: 'starter', name,
-            action: { label: 'SELECT', id: 'select-' + name, run: () => selectStrain(name) }
+            action: { label: 'Select', id: 'select-' + name, run: () => selectStrain(name) }
         });
     }
 
-    if (grid.pages > 1) {
-        drawFooter('starter', grid, page, []);
-        fill(200, 255, 200);
-        textAlign(CENTER, CENTER);
-        textSize(14 * m.k);
-        const f = footerArea();
-        text(`${page + 1} / ${grid.pages}`, width / 2, f.y + f.h / 2);
-    }
-
+    drawFooter(grid, page, 'starter', { label: '← Back', action: () => {
+        playButtonSFX();
+        gameState = 'titleScreen';
+    } });
     pop();
 }
 
@@ -3716,7 +3814,6 @@ function selectStrain(strain) {
     });
     notifications = []; // Clear notifications to prevent overlap
     gameState = 'locationSelect';
-    addNotification(`🌱 Selected ${strain}!`, 'success');
 }
 
 // === LOCATION SELECTION ===
@@ -3725,22 +3822,24 @@ function drawLocationSelect() {
     switchToMenuMusic();
 
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
-    const area = drawHeader('Choose Growing Location', null);
+    const area = drawHeader('CHOOSE A LOCATION', `Growing ${selectedStrain}`);
+    area.h -= m.btn + m.gap;
     const options = [
         {
-            title: '🏠 INDOOR', bg: [35, 35, 55], edge: [150, 150, 255], tint: [200, 200, 255], bad: [255, 150, 150],
+            title: '🏠 Indoor',
             pros: ['Controlled environment', 'No weather effects', 'Consistent lighting', 'Year-round growing'],
             cons: ['Light upgrades needed', 'Higher electricity cost'],
-            button: 'GROW INDOOR', location: 'indoor', color: [100, 100, 220]
+            button: 'Grow indoor', location: 'indoor'
         },
         {
-            title: '🌞 OUTDOOR', bg: [35, 55, 35], edge: [150, 255, 150], tint: [200, 255, 200], bad: [255, 200, 150],
+            title: '🌞 Outdoor',
             pros: ['Natural sunlight (free)', 'Larger plants possible', 'No electricity needed', 'Authentic experience'],
             cons: ['Weather dependent', 'More pest problems'],
-            button: 'GROW OUTDOOR', location: 'outdoor', color: [76, 185, 80]
+            button: 'Grow outdoor', location: 'outdoor'
         }
     ];
 
@@ -3754,29 +3853,42 @@ function drawLocationSelect() {
 
     options.forEach((o, i) => {
         const r = { x: x0 + (i % cols) * (w + m.gap), y: y0 + floor(i / cols) * (h + m.gap), w, h };
-        const inset = 14 * m.k;
-        const btnY = r.y + r.h - m.btn - inset * 0.75;
-        drawCard(r, o.bg, o.edge, 3);
+        const inset = 12 * m.k;
+        const btnY = r.y + r.h - m.btn - inset * 0.7;
+        drawCard(r);
 
-        const titleH = min(48 * m.k, r.h * 0.16);
-        textFont('Carter One');
-        textStyle(NORMAL);
-        fill(...o.tint);
+        const titleH = min(46 * m.k, r.h * 0.18);
+        textFont(UI_FONT);
+        textStyle(BOLD);
+        fill(...UI.ink);
         textAlign(CENTER, CENTER);
-        fitText(o.title, r.x + r.w / 2, r.y + titleH / 2 + 4, r.w - inset * 2, min(28 * m.k, titleH * 0.8));
+        fitText(o.title, r.x + r.w / 2, r.y + titleH / 2 + 3, r.w - inset * 2, min(24 * m.k, titleH * 0.75));
 
+        // One point per line, or two columns when the card is too short for six lines
+        textStyle(NORMAL);
+        const lines = [...o.pros.map(t => '✓ ' + t), ...o.cons.map(t => '✗ ' + t)];
         const top = r.y + titleH + 4;
-        const lineH = min(28 * m.k, (btnY - top - 6) / 6);
+        const free = btnY - top - 6;
+        const split = free / lines.length < 13 * m.k ? 2 : 1;
+        const perCol = lines.length / split;
+        const lineH = min(28 * m.k, free / perCol);
+        const colW = (r.w - inset * 2) / split;
+        const listY = top + (free - lineH * perCol) / 2;
         textAlign(LEFT, CENTER);
-        [...o.pros.map(t => '✓ ' + t), ...o.cons.map(t => '✗ ' + t)].forEach((line, j) => {
-            fill(...(j < o.pros.length ? o.tint : o.bad));
-            fitText(line, r.x + inset, top + lineH * (j + 0.5), r.w - inset * 2, min(16 * m.k, lineH * 0.8));
+        lines.forEach((line, j) => {
+            fill(...(j < o.pros.length ? UI.ink : UI.warn));
+            fitText(line, r.x + inset + floor(j / perCol) * colW, listY + lineH * (j % perCol + 0.5),
+                colW - (split > 1 ? 6 : 0), min(16 * m.k, lineH * 0.85));
         });
 
         buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, o.button,
-            () => startGrowing(o.location), o.color));
+            () => startGrowing(o.location), 'primary', 'grow-' + o.location));
     });
 
+    drawFooter(null, 0, 'location', { label: '← Back', action: () => {
+        playButtonSFX();
+        gameState = 'strainSelect';
+    } });
     pop();
 }
 
@@ -3811,7 +3923,7 @@ let selectedPlant = null;
 function growingLayout() {
     const m = metrics();
     const twoRowHud = m.portrait;
-    const hudH = m.btn + 6 + (twoRowHud ? 28 * m.k : 0);
+    const hudH = m.btn + 6 + (twoRowHud ? 38 * m.k : 0);
     const controlRows = m.portrait ? 2 : 1;
     const controlsH = controlRows * m.btn + (controlRows + 1) * m.pad;
     const field = { x: 0, y: hudH, w: width, h: height - hudH - controlsH };
@@ -4012,58 +4124,64 @@ function drawTopUI(g) {
     const m = metrics();
     push();
     noStroke();
-    fill(17, 28, 17);
+    fill(...UI.bg);
     rect(0, 0, width, g.hudH);
-    stroke(76, 175, 80, 200);
-    strokeWeight(3);
+    stroke(...UI.edge);
+    strokeWeight(2);
     line(0, g.hudH - 1, width, g.hudH - 1);
     noStroke();
-    textFont('Carter One');
+    textFont(UI_FONT);
     textStyle(NORMAL);
 
     const inv = player.inventory;
     const chips = [
-        [`💧 ${floor(inv.water)}`, [41, 128, 185], [100, 200, 255]],
-        [`🌱 ${floor(inv.nutrients.nitrogen)}`, [46, 125, 50], [120, 255, 120]],
-        [`🌸 ${floor(inv.nutrients.phosphorus)}`, [142, 68, 173], [220, 130, 255]],
-        [`🍌 ${floor(inv.nutrients.potassium)}`, [230, 126, 34], [255, 200, 120]],
-        [`🔫 ${inv.pesticide}`, [211, 84, 0], [255, 140, 140]],
-        [`💡 ${inv.lights.power}%`, [241, 196, 15], [255, 255, 180]]
+        ['Water', `💧 ${floor(inv.water)}`],
+        ['N feed', `🌱 ${floor(inv.nutrients.nitrogen)}`],
+        ['P feed', `🌸 ${floor(inv.nutrients.phosphorus)}`],
+        ['K feed', `🍌 ${floor(inv.nutrients.potassium)}`],
+        ['Spray', `🔫 ${inv.pesticide}`],
+        ['Lights', `💡 ${inv.lights.power}%`]
     ];
 
     const row = m.btn + 6; // First row shares its height with the pause button
     const pauseW = m.btn + m.pad * 2;
     const money = `💰 $${player.money}`;
     const day = `📅 Day ${floor(gameTime / DAY_TICKS)}`;
+    const stat = (str, tint, x, y, w, size) => {
+        fill(...tint);
+        fitText(str, x, y, w, size);
+    };
     textAlign(LEFT, CENTER);
+    textStyle(BOLD);
     let chipArea;
     if (g.twoRowHud) {
         const third = (width - pauseW - m.pad) / 3;
-        fill(255, 215, 0);
-        fitText(money, m.pad, row / 2, third - m.pad, 18 * m.k);
-        fill(180, 255, 180);
-        fitText(day, m.pad + third, row / 2, third - m.pad, 16 * m.k);
+        stat(money, UI.amber, m.pad, row / 2, third - m.pad, 18 * m.k);
+        stat(day, UI.ink, m.pad + third, row / 2, third - m.pad, 16 * m.k);
         drawSkyIndicator({ x: m.pad + third * 2, y: 4, w: third - m.pad, h: row - 8 });
         chipArea = { x: m.pad, y: row, w: width - m.pad * 2, h: g.hudH - row - 5 };
     } else {
-        const statW = min(170 * m.k, width * 0.2);
-        fill(255, 215, 0);
-        fitText(money, m.pad, row * 0.3, statW - m.pad * 2, 18 * m.k);
-        fill(180, 255, 180);
-        fitText(day, m.pad, row * 0.72, statW - m.pad * 2, 14 * m.k);
+        const statW = min(170 * m.k, width * 0.18);
+        stat(money, UI.amber, m.pad, row * 0.3, statW - m.pad * 2, 18 * m.k);
+        stat(day, UI.ink, m.pad, row * 0.72, statW - m.pad * 2, 14 * m.k);
         const skyW = 82 * m.k;
         drawSkyIndicator({ x: statW, y: 4, w: skyW, h: row - 8 });
         const w = min(110 * m.k * 6, width - statW - skyW - m.pad - pauseW);
-        chipArea = { x: width - pauseW - w, y: row * 0.2, w, h: row * 0.6 };
+        chipArea = { x: width - pauseW - w, y: 4, w, h: row - 8 };
     }
 
     const chipW = chipArea.w / chips.length;
     textAlign(CENTER, CENTER);
-    chips.forEach(([label, bg, tint], i) => {
-        fill(...bg, 70);
-        rect(chipArea.x + i * chipW + 2, chipArea.y, chipW - 4, chipArea.h, 4);
-        fill(...tint);
-        fitText(label, chipArea.x + (i + 0.5) * chipW, chipArea.y + chipArea.h / 2, chipW - 8, 15 * m.k);
+    chips.forEach(([label, amount], i) => {
+        const cx = chipArea.x + (i + 0.5) * chipW;
+        fill(...UI.surface);
+        rect(chipArea.x + i * chipW + 2, chipArea.y, chipW - 4, chipArea.h, 6);
+        textStyle(NORMAL);
+        fill(...UI.soft);
+        fitText(label, cx, chipArea.y + chipArea.h * 0.28, chipW - 6, min(11 * m.k, chipArea.h * 0.36));
+        textStyle(BOLD);
+        fill(...UI.ink);
+        fitText(amount, cx, chipArea.y + chipArea.h * 0.7, chipW - 6, min(15 * m.k, chipArea.h * 0.46), 8);
     });
     pop();
 }
@@ -4071,10 +4189,10 @@ function drawTopUI(g) {
 function drawControlPanel(g) {
     push();
     noStroke();
-    fill(15, 25, 15);
+    fill(...UI.bg);
     rect(0, g.controlsY, width, g.controlsH);
-    stroke(76, 175, 80, 200);
-    strokeWeight(3);
+    stroke(...UI.edge);
+    strokeWeight(2);
     line(0, g.controlsY, width, g.controlsY);
     pop();
 }
@@ -4084,59 +4202,59 @@ function setupGrowingButtons(g) {
     const inv = player.inventory;
     buttons = [];
 
-    buttons.push(new Button(width - m.btn - m.pad, 3, m.btn, m.btn, '⏸', () => {
+    buttons.push(new Button(width - m.btn - m.pad, 3, m.btn, m.btn, '⏸ Pause', () => {
         playButtonSFX();
         savedGameplayState = 'growing'; // Save the actual gameplay state
         previousGameState = 'growing';
         gameState = 'paused';
         gamePaused = true;
-    }, [150, 100, 200], 'escape'));
+    }, 'quiet', 'escape'));
 
     // A care action needs a selected plant and enough stock; it is dimmed, not disabled,
     // so that pressing it explains what is missing.
-    const care = (id, label, stock, missing, color, apply) => ({
-        id, label, color, ready: selectedPlant && stock, action: () => {
+    const care = (id, label, stock, missing, apply) => ({
+        id, label, ready: selectedPlant && stock, action: () => {
             playButtonSFX();
             if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
             else if (!stock) addNotification(missing, 'error');
             else apply();
         }
     });
-    const feed = (label, name, color) => care(name, label, inv.nutrients[name] >= 5, `❌ Not enough ${name}!`, color, () => {
+    const feed = (label, name) => care(name, label, inv.nutrients[name] >= 5, `❌ Not enough ${name}!`, () => {
         selectedPlant.feed(name, 30);
         inv.nutrients[name] -= 5;
     });
 
     const tools = [
-        care('water', '💧', inv.water >= 10, '❌ Not enough water!', [41, 128, 185], () => {
+        care('water', '💧 Water', inv.water >= 10, '❌ Not enough water!', () => {
             selectedPlant.addWater(30);
             inv.water -= 10;
         }),
-        feed('🌱 N', 'nitrogen', [46, 125, 50]),
-        feed('🌸 P', 'phosphorus', [142, 68, 173]),
-        feed('🍌 K', 'potassium', [230, 126, 34]),
-        care('pesticide', '🔫', inv.pesticide >= 1, '❌ No pesticide!', [211, 84, 0], () => {
+        feed('🌱 Feed N', 'nitrogen'),
+        feed('🌸 Feed P', 'phosphorus'),
+        feed('🍌 Feed K', 'potassium'),
+        care('pesticide', '🔫 Spray', inv.pesticide >= 1, '❌ No pesticide!', () => {
             selectedPlant.treatPests();
             inv.pesticide -= 1;
         }),
         ...(growLocation !== 'outdoor' ? [] : [
-            care('warm', '🔥', !selectedPlant || selectedPlant.frostExposure > 0, '❌ This plant has no frost to treat!',
-                [192, 57, 43], () => selectedPlant.warm())
+            care('warm', '🔥 Warm', !selectedPlant || selectedPlant.frostExposure > 0, '❌ This plant has no frost to treat!',
+                () => selectedPlant.warm())
         ]),
-        { id: 'shop', label: '🏪', color: [241, 196, 15], ready: true, action: () => {
+        { id: 'shop', label: '🏪 Shop', ready: true, action: () => {
             playButtonSFX();
             gameState = 'shop';
         } }
     ];
     const main = [
-        { id: 'harvest', label: '✂️ HARVEST', color: [124, 179, 66],
+        { id: 'harvest', label: '✂️ Harvest', look: 'primary',
           ready: selectedPlant && selectedPlant.stage === 'harvest', action: () => {
             playButtonSFX();
             if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
             else if (selectedPlant.stage !== 'harvest') addNotification('❌ Plant not ready!', 'error');
             else harvestPlant(selectedPlant);
         } },
-        { id: 'plant', label: '🌱 PLANT', color: [81, 45, 168],
+        { id: 'plant', label: '🌱 Plant',
           ready: inv.seeds.length > 0 && plants.length < maxPlants, action: () => {
             playButtonSFX();
             if (plants.length >= maxPlants) addNotification('❌ Maximum plants reached!', 'error');
@@ -4156,8 +4274,9 @@ function setupGrowingButtons(g) {
         const y = g.controlsY + m.pad + r * (m.btn + m.pad);
         row.forEach((b, i) => {
             const w = unitW * units[i];
-            buttons.push(new Button(x, y, w, m.btn, b.label, b.action,
-                b.ready ? b.color : b.color.map(c => c * 0.7), b.id));
+            const btn = new Button(x, y, w, m.btn, b.label, b.action, b.look, b.id);
+            btn.dimmed = !b.ready;
+            buttons.push(btn);
             x += w + gap;
         });
     });
@@ -4166,16 +4285,16 @@ function setupGrowingButtons(g) {
 function drawPlantDetails(plant, r) {
     const m = metrics();
     push();
-    textFont('Carter One');
+    textFont(UI_FONT);
     textStyle(NORMAL);
 
     if (!plant) {
         if (plants.length > 0) {
             const hintH = 30 * m.k;
             noStroke();
-            fill(0, 0, 0, 130);
+            fill(...UI.bg, 200);
             rect(r.x, r.y, r.w, hintH, 8);
-            fill(255, 230, 150);
+            fill(...UI.ink);
             textAlign(CENTER, CENTER);
             fitText('👆 Select a plant to care for it', r.x + r.w / 2, r.y + hintH / 2, r.w - 16, 13 * m.k);
         }
@@ -4183,16 +4302,16 @@ function drawPlantDetails(plant, r) {
         return;
     }
 
-    drawCard(r, [20, 35, 25, 250], [255, 215, 0, 200], 3);
+    drawCard(r, [...UI.surface, 250], UI.mint, 2);
 
-    const green = [200, 255, 200];
+    const plain = UI.ink;
     const name = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.strain}`,
         plant.gender === 'female' ? [255, 150, 200] : [150, 150, 255]];
     const health = [`Health: ${floor(plant.health)}%`,
         plant.health > 70 ? [100, 255, 100] : plant.health > 40 ? [255, 255, 100] : [255, 100, 100]];
-    const stage = [`Stage: ${plant.stage.toUpperCase()}`, green];
-    const age = [`Age: ${floor(plant.age / 30)} days`, green];
-    const tall = [`Height: ${floor(plant.height)}cm`, green];
+    const stage = [`Stage: ${plant.stage}`, plain];
+    const age = [`Age: ${floor(plant.age / 30)} days`, plain];
+    const tall = [`Height: ${floor(plant.height)}cm`, plain];
     const npk = [
         [`N: ${floor(plant.nutrients.nitrogen)}%`, [120, 255, 120]],
         [`P: ${floor(plant.nutrients.phosphorus)}%`, [220, 120, 255]],
@@ -4205,9 +4324,9 @@ function drawPlantDetails(plant, r) {
     ];
     const frost = plant.location !== 'outdoor' ? [] : [[
         [`❄️ ${floor(plant.frostExposure)}/${FROST.minExposure}`, [205, 232, 255]],
-        [`Dmg: ${floor(plant.frostDamage)}%`, plant.frostDamage < FROST.warnDamage ? green
+        [`Dmg: ${floor(plant.frostDamage)}%`, plant.frostDamage < FROST.warnDamage ? plain
             : plant.frostDamage < FROST.maxDamage ? [255, 255, 100] : [255, 120, 120]],
-        [`Resist: ${frostResistance(plant.strain) * 100}%`, green]
+        [`Resist: ${frostResistance(plant.strain) * 100}%`, plain]
     ]];
     const ready = plant.stage === 'harvest' ? [[`🌿 READY! ${plant.yield}g`, [255, 230, 100]]] : [];
 
@@ -4234,6 +4353,7 @@ function drawPlantDetails(plant, r) {
         const cellW = (r.w - inset * 2 - beside) / cells.length;
         cells.forEach(([label, tint], j) => {
             fill(...tint);
+            textStyle(i === 0 ? BOLD : NORMAL);
             fitText(label, x0 + j * cellW, r.y + inset * 0.6 + lineH * (i + 0.5), cellW - 4,
                 min((i === 0 ? 16 : 13) * m.k, lineH * 0.8));
         });
@@ -4338,8 +4458,8 @@ function plantSeedOfStrain(strainName, frostPlus) {
 let seedTab = 'all';
 
 function drawSeedSelectScreen() {
-    background(30, 35, 30);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
@@ -4361,46 +4481,48 @@ function drawSeedSelectScreen() {
     const area = drawHeader('', ' ');
     area.h -= m.btn + m.gap;
     if (tabbed) {
-        const used = drawTabs(area.y, [{ id: 'all', label: `ALL (${total(all)})` }, { id: 'frost', label: `❄️ FROST+ (${total(frosty)})` }],
+        const used = drawTabs(area.y, [{ id: 'all', label: `All (${total(all)})` }, { id: 'frost', label: `❄️ FROST+ (${total(frosty)})` }],
             tab, id => { seedTab = id; });
         area.y += used;
         area.h -= used;
     }
+    const cardW = (m.short || m.portrait ? 150 : 175) * m.k;
     const key = tab === 'frost' ? 'seeds-frost' : 'seeds';
-    const grid = gridLayout(area, shown.length, 150 * m.k, 160 * m.k, 250 * m.k, 250 * m.k);
+    const grid = gridLayout(area, shown.length, cardW, 160 * m.k, 250 * m.k, 250 * m.k);
     const { page, items } = pageOf(key, shown.length, grid);
-    drawHeader('🌰 SELECT SEED TO PLANT', `Seeds Available: ${player.inventory.seeds.length}${pageLabel(page, grid)}`, [150, 255, 150]);
+    drawHeader('PLANT A SEED', `Seeds available: ${player.inventory.seeds.length}`);
 
     for (let { index, cell } of items) {
         const g = shown[index];
         drawStrainCard(cell, {
             screen: 'seeds', ...g,
-            action: { label: '🌱 PLANT', id: `plant-${g.name}${g.frostPlus ? '+' : ''}`, run: () => plantSeedOfStrain(g.name, g.frostPlus) }
+            action: { label: '🌱 Plant', id: `plant-${g.name}${g.frostPlus ? '+' : ''}`, run: () => plantSeedOfStrain(g.name, g.frostPlus) }
         });
     }
 
-    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ CANCEL', color: [150, 100, 100], action: () => {
+    drawFooter(grid, page, key, { label: '← Back', action: () => {
         playButtonSFX();
         gameState = 'growing';
-    } }]);
+    } });
     pop();
 }
 
 // === SHOP ===
 function drawShop() {
-    background(25, 35, 25);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
     const selling = shopTab === 'sell';
+    const lightsMaxed = player.inventory.lights.power >= 150;
     const items = [
-        { name: 'Water (50 units)', icon: '💧', cost: 20, action: () => buyItem('water', 50, 20) },
-        { name: 'Nitrogen (20 units)', icon: '🌱', cost: 30, action: () => buyItem('nitrogen', 20, 30) },
-        { name: 'Phosphorus (20 units)', icon: '🌸', cost: 30, action: () => buyItem('phosphorus', 20, 30) },
-        { name: 'Potassium (20 units)', icon: '🍌', cost: 30, action: () => buyItem('potassium', 20, 30) },
-        { name: 'Pesticide (5 units)', icon: '🔫', cost: 40, action: () => buyItem('pesticide', 5, 40) },
-        { name: 'Upgrade Lights', icon: '💡', cost: 200, action: () => upgradeLights() }
+        { name: 'Water', icon: '💧', amount: '50 units', cost: 20, action: () => buyItem('water', 50, 20) },
+        { name: 'Nitrogen', icon: '🌱', amount: '20 units', cost: 30, action: () => buyItem('nitrogen', 20, 30) },
+        { name: 'Phosphorus', icon: '🌸', amount: '20 units', cost: 30, action: () => buyItem('phosphorus', 20, 30) },
+        { name: 'Potassium', icon: '🍌', amount: '20 units', cost: 30, action: () => buyItem('potassium', 20, 30) },
+        { name: 'Pest spray', icon: '🔫', amount: '5 uses', cost: 40, action: () => buyItem('pesticide', 5, 40) },
+        { name: 'Better lights', icon: '💡', amount: lightsMaxed ? 'At 150%' : 'Up to 150%', cost: 200, soldOut: lightsMaxed, action: () => upgradeLights() }
     ];
     const count = selling ? player.harvestedWeed.length : items.length;
 
@@ -4409,57 +4531,74 @@ function drawShop() {
     const area = { ...measure, y: tabY + m.btn + m.gap, h: measure.h - (m.btn + m.gap) * 2 };
     const grid = selling
         ? gridLayout(area, count, 300 * m.k, 56 * m.k, 460 * m.k, 64 * m.k)
-        : gridLayout(area, count, 150 * m.k, 92 * m.k, 260 * m.k, 140 * m.k);
+        : gridLayout(area, count, min(190 * m.k, (area.w - m.gap) / 2), 92 * m.k, 280 * m.k, 140 * m.k);
     const key = selling ? 'sell' : 'buy';
     const { page, items: visible } = pageOf(key, count, grid);
-    drawHeader('🏪 GROW SHOP', `💰 Balance: $${player.money}${pageLabel(page, grid)}`, [255, 215, 0]);
+    drawHeader('GROW SHOP', `💰 Balance: $${player.money}`);
 
-    drawTabs(tabY, [{ id: 'buy', label: '🛒 BUY SUPPLIES' }, { id: 'sell', label: `🌿 SELL HARVEST (${player.harvestedWeed.length})` }],
+    drawTabs(tabY, [{ id: 'buy', label: 'Buy supplies' }, { id: 'sell', label: `Sell harvest (${player.harvestedWeed.length})` }],
         shopTab, id => { shopTab = id; });
 
-    textFont('Carter One');
+    textFont(UI_FONT);
     textStyle(NORMAL);
     noStroke();
     if (count === 0) {
-        fill(200, 255, 200);
+        fill(...UI.ink);
         fitParagraph('Nothing to sell yet. Harvest a female plant first!', area, 18 * m.k);
     }
 
+    const inset = 8 * m.k;
     for (let { index, cell: r } of visible) {
+        drawCard(r);
+        textAlign(LEFT, CENTER);
         if (selling) {
             const weed = player.harvestedWeed[index];
             const btnW = min(130 * m.k, r.w * 0.34);
-            drawCard(r, [30, 50, 30], [139, 195, 74]);
-            fill(200, 255, 200);
-            textAlign(LEFT, CENTER);
             const badge = r.h - 10;
             drawStrainBadge(weed.strain, r.x + 6 + badge / 2, r.y + r.h / 2, badge);
             const textX = r.x + badge + 13;
             const textW = r.w - btnW - badge - 26;
-            fitText(weed.strain, textX, r.y + r.h * 0.32, textW, 14 * m.k);
-            fitText(`${weed.frostPlus ? 'FROST+ • ' : ''}${weed.amount}g (${weed.quality}% quality)`, textX, r.y + r.h * 0.7, textW, 13 * m.k);
+            fill(...UI.ink);
+            textStyle(BOLD);
+            fitText(weed.strain, textX, r.y + r.h * 0.32, textW, 15 * m.k);
+            textStyle(NORMAL);
+            fill(...UI.soft);
+            fitText(`${weed.frostPlus ? 'FROST+ • ' : ''}${weed.amount}g • ${weed.quality}% quality`, textX, r.y + r.h * 0.7, textW, 13 * m.k);
             buttons.push(new Button(r.x + r.w - btnW - 6, r.y + (r.h - m.btn) / 2, btnW, m.btn,
-                `SELL $${weed.amount * weed.price}`, () => sellWeed(index), [139, 195, 74], 'sell-' + index));
+                `Sell $${weed.amount * weed.price}`, () => sellWeed(index), 'primary', 'sell-' + index));
         } else {
             const item = items[index];
             const btnY = r.y + r.h - m.btn - 6;
-            const textH = btnY - r.y - 4;
-            drawCard(r, [30, 50, 30], [76, 175, 80]);
-            textAlign(CENTER, CENTER);
-            fill(255);
-            fitText(`${item.icon} ${item.name}`, r.x + r.w / 2, r.y + 2 + textH * 0.3, r.w - 14, min(16 * m.k, textH * 0.42));
-            fill(255, 215, 0);
-            fitText(`💰 $${item.cost}`, r.x + r.w / 2, r.y + 2 + textH * 0.75, r.w - 14, min(15 * m.k, textH * 0.38));
-            const btn = new Button(r.x + 8, btnY, r.w - 16, m.btn, 'BUY', item.action, [76, 175, 80], 'buy-' + index);
-            btn.enabled = player.money >= item.cost;
+            const mid = r.y + (btnY - r.y) / 2;
+            const rowH = btnY - r.y;
+            const iconW = min(rowH * 0.6, 26 * m.k);
+            const priceW = 42 * m.k;
+            fill(...UI.ink);
+            textSize(iconW * 0.85);
+            text(item.icon, r.x + inset, mid);
+            const textX = r.x + inset + iconW * 1.3;
+            const textW = r.x + r.w - inset - priceW - textX - 4;
+            textStyle(BOLD);
+            fitText(item.name, textX, mid - rowH * 0.18, textW, min(16 * m.k, rowH * 0.38));
+            textStyle(NORMAL);
+            fill(...UI.soft);
+            fitText(item.amount, textX, mid + rowH * 0.2, textW, min(13 * m.k, rowH * 0.32));
+            textStyle(BOLD);
+            textAlign(RIGHT, CENTER);
+            fill(...UI.amber);
+            fitText(`$${item.cost}`, r.x + r.w - inset, mid, priceW, 18 * m.k);
+            const short = item.cost - player.money;
+            const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn,
+                item.soldOut ? '✓ Owned' : short > 0 ? `Need $${short} more` : 'Buy', item.action, 'primary', 'buy-' + index);
+            btn.enabled = short <= 0 && !item.soldOut;
             buttons.push(btn);
         }
     }
 
-    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ BACK TO GROW', color: [100, 100, 150], action: () => {
+    drawFooter(grid, page, key, { label: '← Back', action: () => {
         playButtonSFX();
         gameState = 'growing';
-    } }]);
+    } });
     pop();
 }
 
@@ -4513,7 +4652,7 @@ function drawPanel(maxW, maxH) {
     const w = min(maxW, width - m.pad * 2);
     const h = min(maxH, height - m.pad * 2);
     const r = { x: (width - w) / 2, y: (height - h) / 2, w, h };
-    drawCard(r, [25, 40, 30], [100, 255, 100], 3);
+    drawCard(r, [...UI.surface, 242]);
     const inset = m.pad * 1.25;
     return { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
 }
@@ -4524,40 +4663,40 @@ function drawPauseMenu() {
 
     push();
     // Dark overlay
-    fill(0, 0, 0, 180);
+    fill(...UI.bg, 205);
     noStroke();
     rect(0, 0, width, height);
 
     const m = metrics();
     const entries = [
-        ['escape', '▶️ RESUME', [76, 175, 80], () => {
+        ['escape', '▶ Resume', 'primary', () => {
             playButtonSFX();
             // Use savedGameplayState to return to actual gameplay
             gameState = savedGameplayState || previousGameState || 'growing';
             gamePaused = false;
         }],
-        ['save', '💾 SAVE GAME', [100, 150, 220], () => {
+        ['save', '💾 Save game', 'secondary', () => {
             playButtonSFX();
             saveGame();
         }],
-        ['strains', '🧬 STRAIN LIST', [180, 120, 220], () => {
+        ['strains', '🧬 Strain collection', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'strainList';
         }],
-        ['achievements', '🏆 ACHIEVEMENTS', [190, 135, 35], () => openAchievements('paused')],
-        ['hybridize', '🔬 HYBRIDIZE', [220, 100, 200], () => {
+        ['achievements', '🏆 Achievements', 'secondary', () => openAchievements('paused')],
+        ['hybridize', '🔬 Hybridize', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'hybridization';
             gamePaused = false; // Allow game to continue while in hybridization
         }],
-        ['settings', '⚙️ SETTINGS', [150, 100, 200], () => {
+        ['settings', '⚙️ Settings', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'settings';
         }],
-        ['menu', '🏠 MAIN MENU', [200, 100, 100], () => {
+        ['menu', '🏠 Main menu', 'quiet', () => {
             playButtonSFX();
             if (confirm('Return to main menu? Make sure to save first!')) {
                 gameState = 'titleScreen';
@@ -4571,26 +4710,26 @@ function drawPauseMenu() {
     const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
     const rows = ceil(entries.length / cols);
     const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470) * m.k);
-    const area = drawHeader('⏸ PAUSED', null, [220, 255, 220], inner);
+    const area = drawHeader('PAUSED', null, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
-    buttons = entries.map(([id, label, color, action], i) => {
+    buttons = entries.map(([id, label, look, action], i) => {
         const cell = wide && i > 0 ? i + 1 : i;
         return new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
-            wide && i === 0 ? area.w : w, h, label, action, color, id);
+            wide && i === 0 ? area.w : w, h, label, action, look, id);
     });
     pop();
 }
 
 // === SETTINGS MENU ===
 function drawSettingsMenu() {
-    background(20, 30, 25);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
     const inner = drawPanel(560 * m.k, 460 * m.k);
-    const area = drawHeader('⚙️ SETTINGS', null, [220, 255, 220], inner);
+    const area = drawHeader('SETTINGS', null, inner);
     const rowsH = area.h - m.btn - m.gap;
     const shareRow = rowsH / 4 < m.btn; // Very short windows: both toggles on one row
     const rowH = rowsH / (shareRow ? 3 : 4);
@@ -4599,58 +4738,65 @@ function drawSettingsMenu() {
     const ctrlX = area.x + labelW;
     const ctrlW = area.w - labelW;
 
-    textFont('Carter One');
-    textStyle(NORMAL);
+    textFont(UI_FONT);
+    textStyle(BOLD);
     noStroke();
 
     const label = (row, str) => {
-        fill(180, 255, 180);
+        fill(...UI.ink);
         textAlign(LEFT, CENTER);
-        fitText(str, area.x, area.y + rowH * (row + 0.5), labelW - 8, 18 * m.k);
+        fitText(str, area.x, area.y + rowH * (row + 0.5), labelW - 8, 17 * m.k);
     };
     const volume = (row, name, key, changed) => {
         const y = area.y + rowH * (row + 0.5);
         const barX = ctrlX + m.btn + m.gap;
         const barW = ctrlW - (m.btn + m.gap) * 2;
         label(row, `${name} ${round(audioSettings[key] * 100)}%`);
-        fill(50);
-        rect(barX, y - 8, barW, 16, 5);
-        fill(100, 255, 100);
-        rect(barX, y - 8, barW * audioSettings[key], 16, 5);
+        fill(8, 12, 10);
+        rect(barX, y - 6, barW, 12, 6);
+        fill(...UI.mint);
+        if (audioSettings[key] > 0) rect(barX, y - 6, max(12, barW * audioSettings[key]), 12, 6);
         const step = delta => () => {
             playButtonSFX();
             audioSettings[key] = constrain(round((audioSettings[key] + delta) * 10) / 10, 0, 1);
             changed();
         };
-        buttons.push(new Button(ctrlX, y - btnH / 2, m.btn, btnH, '-', step(-0.1), [180, 100, 100], key + '-down'));
-        buttons.push(new Button(ctrlX + ctrlW - m.btn, y - btnH / 2, m.btn, btnH, '+', step(0.1), [100, 180, 100], key + '-up'));
+        const stepper = (x, sign, delta, id, usable) => {
+            const btn = new Button(x, y - btnH / 2, m.btn, btnH, sign, step(delta), 'secondary', key + id);
+            btn.enabled = usable;
+            buttons.push(btn);
+        };
+        stepper(ctrlX, '−', -0.1, '-down', audioSettings[key] > 0);
+        stepper(ctrlX + ctrlW - m.btn, '+', 0.1, '-up', audioSettings[key] < 1);
     };
     const toggle = (row, name, key, changed) => {
         const on = audioSettings[key];
         const y = area.y + rowH * ((shareRow ? 2 : row) + 0.5);
         const w = shareRow ? (area.w - m.gap) / 2 : min(120 * m.k, ctrlW);
         const x = shareRow && row === 2 ? area.x : area.x + area.w - w;
-        const state = on ? 'ON' : 'OFF';
+        const state = on ? 'On' : 'Off';
         if (!shareRow) label(row, name);
-        buttons.push(new Button(x, y - btnH / 2, w, btnH, shareRow ? `${name} ${state}` : state, () => {
+        const btn = new Button(x, y - btnH / 2, w, btnH, (on ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
             playButtonSFX();
             audioSettings[key] = !audioSettings[key];
             changed();
-        }, on ? [76, 175, 80] : [180, 100, 100], key));
+        }, 'quiet', key);
+        btn.selected = on;
+        buttons.push(btn);
     };
 
-    volume(0, '🎵 Music', 'musicVolume', updateMusicVolume);
-    volume(1, '🔊 SFX', 'sfxVolume', () => {});
-    toggle(2, 'Music:', 'musicEnabled', () => {
+    volume(0, 'Music volume', 'musicVolume', updateMusicVolume);
+    volume(1, 'Sound volume', 'sfxVolume', () => {});
+    toggle(2, 'Music', 'musicEnabled', () => {
         if (audioSettings.musicEnabled) switchToMenuMusic();
         else stopAllMusic();
     });
-    toggle(3, 'Sound FX:', 'sfxEnabled', () => {});
+    toggle(3, 'Sound effects', 'sfxEnabled', () => {});
 
-    buttons.push(new Button(area.x, area.y + area.h - m.btn, area.w, m.btn, '⬅️ BACK', () => {
+    buttons.push(new Button(area.x, area.y + area.h - m.btn, area.w, m.btn, '← Back', () => {
         playButtonSFX();
         gameState = previousGameState || 'titleScreen';
-    }, [100, 100, 150], 'escape'));
+    }, 'quiet', 'escape'));
     pop();
 }
 
@@ -4658,8 +4804,8 @@ function drawSettingsMenu() {
 let strainTab = 'all';
 
 function drawStrainListMenu() {
-    background(25, 30, 35);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
@@ -4674,22 +4820,22 @@ function drawStrainListMenu() {
     const area = drawHeader('', ' ');
     area.h -= m.btn + m.gap;
     const used = drawTabs(area.y, [
-        { id: 'all', label: `ALL (${allStrains.length})` },
-        { id: 'unlocked', label: `UNLOCKED (${unlocked.length})` },
-        { id: 'locked', label: `LOCKED (${locked.length})` }
+        { id: 'all', label: `All (${allStrains.length})` },
+        { id: 'unlocked', label: `Unlocked (${unlocked.length})` },
+        { id: 'locked', label: `Locked (${locked.length})` }
     ], strainTab, id => { strainTab = id; });
     area.y += used;
     area.h -= used;
 
+    const cardW = (m.short || m.portrait ? 150 : 175) * m.k;
     const key = strainTab === 'all' ? 'strains' : 'strains-' + strainTab;
-    const grid = gridLayout(area, shown.length, 150 * m.k, 98 * m.k, 260 * m.k, 220 * m.k);
+    const grid = gridLayout(area, shown.length, cardW, 98 * m.k, 260 * m.k, 220 * m.k);
     const { page, items } = pageOf(key, shown.length, grid);
-    drawHeader('🧬 STRAIN COLLECTION',
-        `Unlocked: ${unlocked.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
+    drawHeader('STRAIN COLLECTION', `Unlocked: ${unlocked.length} / ${allStrains.length}`);
 
     if (shown.length === 0) {
-        textFont('Carter One');
-        fill(200, 255, 200);
+        textFont(UI_FONT);
+        fill(...UI.ink);
         fitParagraph('Every strain is unlocked!', area, 18 * m.k);
     }
     for (let { index, cell } of items) {
@@ -4697,17 +4843,17 @@ function drawStrainListMenu() {
         drawStrainCard(cell, { screen: 'strains', name, locked: locked.includes(name), frostPlus: frosty.includes(name) });
     }
 
-    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
+    drawFooter(grid, page, key, { label: '← Back', action: () => {
         playButtonSFX();
         gameState = fromTitle ? 'titleScreen' : 'paused';
-    } }]);
+    } });
     pop();
 }
 
 // === HYBRIDIZATION SCREEN ===
 function drawHybridizationScreen() {
-    background(30, 25, 40);
     push();
+    drawMenuBackdrop();
     buttons = [];
 
     const m = metrics();
@@ -4716,7 +4862,7 @@ function drawHybridizationScreen() {
     const parents = [selectedParentPlant1, selectedParentPlant2];
     const measure = drawHeader('', ' ');
     const area = { ...measure, h: measure.h - m.btn - m.gap };
-    const back = { id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
+    const back = { label: '← Back', action: () => {
         playButtonSFX();
         selectedParentPlant1 = null;
         selectedParentPlant2 = null;
@@ -4724,11 +4870,11 @@ function drawHybridizationScreen() {
     } };
 
     if (breedable.length < 2) {
-        drawHeader('🧬 HYBRIDIZATION LAB', 'Cross-breed two plants to create new strains!', [255, 180, 255]);
-        textFont('Carter One');
-        fill(255, 150, 150);
+        drawHeader('HYBRIDIZATION LAB', 'Cross-breed two plants to create new strains');
+        textFont(UI_FONT);
+        fill(...UI.ink);
         fitParagraph('You need at least 2 plants at harvest stage to hybridize!', area, 18 * m.k);
-        drawFooter('hybrid', null, 0, [back]);
+        drawFooter(null, 0, 'hybrid', back);
         pop();
         return;
     }
@@ -4736,20 +4882,19 @@ function drawHybridizationScreen() {
     const grid = gridLayout(area, breedable.length, 150 * m.k, 140 * m.k, 240 * m.k, 280 * m.k);
     const { page, items } = pageOf('hybrid', breedable.length, grid);
     const bothPicked = parents[0] && parents[1];
-    drawHeader('🧬 HYBRIDIZATION LAB', (bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
-        'Select two plants to cross-breed') + pageLabel(page, grid), [255, 180, 255]);
+    drawHeader('HYBRIDIZATION LAB', bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
+        'Select two plants to cross-breed');
 
-    textFont('Carter One');
+    textFont(UI_FONT);
     for (let { index, cell: r } of items) {
         const plant = breedable[index];
         const slot = parents.indexOf(plant);
         const picked = slot !== -1;
-        drawCard(r, picked ? [60, 100, 60] : [40, 40, 50], picked ? [100, 255, 100] : [100, 100, 120], picked ? 4 : 2);
+        drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
 
         const btnY = r.y + r.h - m.btn - 6;
-        fill(255);
-        textAlign(CENTER, CENTER);
-        fitText(plant.strain, r.x + r.w / 2, r.y + 14 * m.k, r.w - 12, 14 * m.k);
+        fill(...(picked ? UI.mint : UI.ink));
+        drawCardName(plant.strain, { x: r.x + 6, y: r.y + 3, w: r.w - 12, h: 23 * m.k });
 
         const top = r.y + 26 * m.k;
         const bodyH = btnY - top - 4;
@@ -4757,28 +4902,30 @@ function drawHybridizationScreen() {
         drawStrainBadge(plant.strain, r.x + 10 + swatch / 2, top + bodyH / 2, swatch);
         const textX = r.x + swatch + 18;
         textAlign(LEFT, CENTER);
-        fill(210);
+        fill(...UI.ink);
         const lines = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, `Health: ${floor(plant.health)}%`, `Potency: ${floor(frostPotency(plant.potency, plant.isFrostPlus()))}%`];
-        if (picked) lines.push(`PARENT ${slot + 1} ✓`);
+        if (picked) lines.push(`✓ Parent ${slot + 1}`);
         lines.forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / lines.length,
             r.x + r.w - textX - 6, min(13 * m.k, bodyH / lines.length * 0.85)));
 
-        buttons.push(new Button(r.x + 8, btnY, r.w - 16, m.btn, picked ? 'DESELECT' : 'SELECT', () => {
+        const btn = new Button(r.x + 8, btnY, r.w - 16, m.btn, picked ? '✓ Selected' : 'Select', () => {
             playButtonSFX();
             if (slot === 0) selectedParentPlant1 = null;
             else if (slot === 1) selectedParentPlant2 = null;
             else if (!selectedParentPlant1) selectedParentPlant1 = plant;
             else if (!selectedParentPlant2) selectedParentPlant2 = plant;
             else addNotification('❌ Two parents already selected!', 'error');
-        }, picked ? [180, 100, 100] : [100, 150, 100], 'parent-' + index));
+        }, 'secondary', 'parent-' + index);
+        btn.selected = picked;
+        buttons.push(btn);
     }
 
-    drawFooter('hybrid', grid, page, bothPicked ? [back, {
-        id: 'cross', label: '🧬 CROSS BREED', color: [200, 100, 200], action: () => {
+    drawFooter(grid, page, 'hybrid', back, {
+        id: 'cross', label: '🧬 Cross-breed', enabled: !!bothPicked, action: () => {
             playButtonSFX();
             performHybridization(selectedParentPlant1, selectedParentPlant2);
         }
-    }] : [back]);
+    });
     pop();
 }
 
@@ -4866,6 +5013,7 @@ function performHybridization(parent1, parent2) {
 
 // === POINTER AND KEYBOARD INPUT ===
 let pointer = { x: -1, y: -1 }; // Canvas coordinates, for hover
+let pressed = { id: null, state: '', held: false, until: 0 }; // The button being pressed, or just pressed
 let focusId = null; // Keyboard-focused target; buttons are rebuilt each frame, ids are stable
 let focusState = null; // Screen that focusId belongs to
 
@@ -4887,6 +5035,12 @@ function setupInput(canvas) {
         focusId = null;
         handlePress(pointer.x, pointer.y);
     });
+    canvas.addEventListener('pointerup', e => {
+        if (!e.isPrimary || !pressed.held) return;
+        track(e);
+        handleRelease(pointer.x, pointer.y);
+    });
+    canvas.addEventListener('pointercancel', () => { pressed.held = false; });
     canvas.addEventListener('pointermove', track);
     const clear = e => {
         if (e.type === 'pointerleave' || e.pointerType !== 'mouse') pointer = { x: -1, y: -1 };
@@ -4899,6 +5053,7 @@ function setupInput(canvas) {
 // arriving before the next frame cannot land on controls that are gone.
 function activate(target) {
     const before = gameState;
+    pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
     target.action();
     if (gameState !== before) {
         buttons = [];
@@ -4918,11 +5073,10 @@ function handlePress(x, y) {
     }
 
     // Handle button clicks
-    for (let btn of buttons) {
-        if (btn.isClicked(x, y)) {
-            activate(btn);
-            return;
-        }
+    const btn = buttons.find(b => b.isClicked(x, y));
+    if (btn) {
+        pressed = { id: btn.id, state: gameState, held: true, until: 0 };
+        return;
     }
 
     // Handle plant selection in growing screen
@@ -4931,6 +5085,17 @@ function handlePress(x, y) {
         if (selectedPlant && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h) return;
         selectPlant(plants.find(p => p.isClicked(x, y)) || null);
     }
+}
+
+// Buttons act when let go. Sliding off first cancels the press.
+function handleRelease(x, y) {
+    const { id, state } = pressed;
+    pressed.held = false;
+    if (state !== gameState) return;
+    const btn = buttons.find(b => b.id === id && b.isClicked(x, y));
+    if (!btn) return;
+    resumeAudio();
+    activate(btn);
 }
 
 function selectPlant(plant) {
@@ -4993,12 +5158,12 @@ function drawFocusRing() {
     if (!t) return;
     push();
     noFill();
-    stroke(255, 255, 255);
+    stroke(...UI.bg);
+    strokeWeight(6);
+    rect(t.x - 1, t.y - 1, t.w + 2, t.h + 2, 10);
+    stroke(...UI.mint);
     strokeWeight(3);
-    rect(t.x + 2, t.y + 2, t.w - 4, t.h - 4, 7);
-    stroke(0);
-    strokeWeight(1);
-    rect(t.x + 5, t.y + 5, t.w - 10, t.h - 10, 5);
+    rect(t.x - 2, t.y - 2, t.w + 4, t.h + 4, 11);
     pop();
 }
 

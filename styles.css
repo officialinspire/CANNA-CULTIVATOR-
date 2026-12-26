@@ -15,7 +15,8 @@ body {
 }
 
 body {
-    font-family: 'Carter One', 'Permanent Marker', cursive, sans-serif;
+    font-family: Figtree, system-ui, sans-serif;
+    font-weight: 600;
     position: fixed;
     inset: 0;
     touch-action: none;
@@ -90,7 +91,7 @@ body, button, div {
     gap: min(20px, 4vmin);
     border: 0;
     outline: none; /* Focus shows on .tap-instruction */
-    background: radial-gradient(circle at 50% 40%, #0b4a26 0%, #04190d 70%);
+    background: radial-gradient(circle at 50% 40%, #1d4a32 0%, #111614 72%);
     cursor: pointer;
     touch-action: manipulation;
 }
@@ -101,40 +102,42 @@ body, button, div {
 }
 
 .tap-title {
-    font-family: 'Bangers', cursive;
+    font-family: 'Bangers', Impact, sans-serif;
     font-size: min(64px, 11vmin);
-    color: #d9f99d;
-    text-shadow: 0 0 24px rgba(74, 222, 128, 0.5);
+    color: #faf3e0;
+    text-shadow: 0 0 24px rgba(138, 240, 190, 0.35);
     letter-spacing: 3px;
 }
 
 .tap-instruction,
 #skipIntro {
-    font-family: 'Carter One', cursive;
-    color: #ffffff;
-    border: 2px solid rgba(255, 255, 255, 0.8);
-    border-radius: 999px;
+    font-family: Figtree, system-ui, sans-serif;
+    font-weight: 800;
+    border: 2px solid;
+    border-radius: 12px;
 }
 
 .tap-instruction {
     font-size: min(24px, 6vmin);
     padding: 0.6em 1.6em;
-    background: #2e7d32;
+    color: #261905;
+    background: #f6b440;
+    border-color: #ffd98c;
     animation: tap-glow 2s ease-in-out infinite;
 }
 
 #tapToStart:focus-visible .tap-instruction,
 #skipIntro:focus-visible {
-    outline: 3px solid #ffd700;
+    outline: 3px solid #8af0be;
     outline-offset: 3px;
 }
 
 @keyframes tap-glow {
     0%, 100% {
-        box-shadow: 0 0 6px rgba(134, 239, 172, 0.4);
+        box-shadow: 0 0 6px rgba(246, 180, 64, 0.3);
     }
     50% {
-        box-shadow: 0 0 26px rgba(134, 239, 172, 0.9);
+        box-shadow: 0 0 26px rgba(246, 180, 64, 0.75);
     }
 }
 
@@ -163,9 +166,8 @@ body, button, div {
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    font-family: 'Carter One', cursive;
     font-size: 18px;
-    color: #86efac;
+    color: #8af0be;
 }
 
 #skipIntro {
@@ -177,9 +179,29 @@ body, button, div {
     min-height: 48px;
     padding: 0 20px;
     font-size: 16px;
-    background: rgba(0, 0, 0, 0.7);
+    color: #faf3e0;
+    background: rgba(17, 22, 20, 0.85);
+    border-color: rgba(250, 243, 224, 0.75);
     cursor: pointer;
     touch-action: manipulation;
+}
+
+#tapToStart:hover .tap-instruction {
+    background: #ffc863;
+}
+
+#tapToStart:active .tap-instruction {
+    background: #c98f2c;
+    transform: translateY(2px);
+}
+
+#skipIntro:hover {
+    background: #28312d;
+}
+
+#skipIntro:active {
+    background: #0b0f0d;
+    transform: translateY(2px);
 }
 
 @media (prefers-reduced-motion: reduce) {
