@@ -1115,7 +1115,7 @@ const SEASONS = [
 ];
 
 const PHASES = {
-    dawn: { name: 'Dawn', icon: '🌅' }, day: { name: 'Day', icon: '☀️' },
+    dawn: { name: 'Dawn', icon: '🌅' }, day: { name: 'Daytime', icon: '☀️' },
     dusk: { name: 'Dusk', icon: '🌇' }, night: { name: 'Night', icon: '🌙' }
 };
 const TWILIGHT = 0.45; // Dawn and dusk are while the sun's height is within this of the horizon
@@ -1193,6 +1193,9 @@ const SEASON_CARD_MS = 2800;
 const PHASE_CUE_MS = 1200;
 
 function resetSkyCues() {
+    plantChange = shownMoney = null;
+    moneyChange.until = 0;
+    carePage = 0;
     shownCover = shownSeason = shownPhase = null;
     seasonCardTime = phaseCueTime = 0;
 }
@@ -1217,55 +1220,36 @@ function updateSkyCues() {
 }
 
 // Brief season title, drawn in the plant area under any messages. It takes no input.
-function drawSeasonCard(area) {
+function drawSeasonCard(r) {
     if (seasonCardTime <= 0 || gamePaused) return;
     const m = metrics();
     const season = SEASONS[seasonIndex()];
     const age = SEASON_CARD_MS - seasonCardTime;
-    const alpha = reducedMotion.matches ? 1 : min(1, age / 300, seasonCardTime / 500);
-    const messages = min(notifications.length, toastZone ? toastZone.max : 0);
-    const w = min(270 * m.k, area.w - m.pad * 2);
-    const h = 52 * m.k;
-    const x = area.x + (area.w - w) / 2;
-    const y = area.y + m.pad + messages * (32 * m.k + 5);
 
     push();
-    drawingContext.globalAlpha = alpha;
-    fill(14, 24, 18, 225);
+    drawingContext.globalAlpha = reducedMotion.matches ? 1 : min(1, age / 300, seasonCardTime / 500);
+    fill(...UI.raised);
     stroke(...season.grass);
     strokeWeight(2);
-    rect(x, y, w, h, 10);
+    rect(r.x, r.y, r.w, r.h, 8);
     noStroke();
     textFont(UI_FONT);
-    textStyle(NORMAL);
     textAlign(CENTER, CENTER);
-    fill(255);
-    fitText(`${season.icon} ${season.name.toUpperCase()}`, x + w / 2, y + h * 0.36, w - 20, 22 * m.k);
-    fill(215, 230, 215);
-    fitText(`Day ${floor(gameTime / DAY_TICKS)} • ${season.note}`, x + w / 2, y + h * 0.75, w - 20, 13 * m.k);
+    textStyle(BOLD);
+    fill(...UI.ink);
+    fitText(`${season.icon} ${season.name.toUpperCase()}`, r.x + r.w / 2, r.y + r.h * 0.32, r.w - 16, min(17 * m.k, r.h * 0.42));
+    textStyle(NORMAL);
+    fill(...UI.soft);
+    fitText(`Day ${floor(gameTime / DAY_TICKS)} • ${season.note}`, r.x + r.w / 2, r.y + r.h * 0.74, r.w - 16, min(12 * m.k, r.h * 0.32));
     pop();
 }
 
 // Phase over season, in words as well as icons. Outlined for a moment when the phase changes.
 function drawSkyIndicator(r) {
-    const m = metrics();
     const phase = PHASES[skyState().phase];
     const season = SEASONS[seasonIndex()];
-    push();
-    fill(40, 58, 46);
-    if (phaseCueTime > 0 || seasonCardTime > 0) {
-        stroke(255, 225, 130);
-        strokeWeight(2);
-    } else noStroke();
-    rect(r.x, r.y, r.w, r.h, 6);
-    noStroke();
-    textFont(UI_FONT);
-    textAlign(CENTER, CENTER);
-    fill(255, 240, 200);
-    fitText(`${phase.icon} ${phase.name}`, r.x + r.w / 2, r.y + r.h * 0.29, r.w - 6, min(13 * m.k, r.h * 0.42));
-    fill(215, 240, 215);
-    fitText(`${season.icon} ${season.name}`, r.x + r.w / 2, r.y + r.h * 0.73, r.w - 6, min(13 * m.k, r.h * 0.42));
-    pop();
+    drawHudTile(r, `Day ${floor(gameTime / DAY_TICKS)} • ${season.name}`, `${phase.icon} ${phase.name}`, UI.ink,
+        phaseCueTime > 0 || seasonCardTime > 0 ? UI.amber : null);
 }
 
 function rgbCss(c, alpha = 1) {
@@ -1766,7 +1750,6 @@ class Plant {
     warm() {
         this.frostDamage = max(0, this.frostDamage - FROST.warmDamage);
         this.frostExposure = max(0, this.frostExposure - FROST.warmExposure);
-        addNotification(`🔥 Warmed ${this.strain}`, 'success', this.strain);
     }
 
     calculateHealth() {
@@ -2209,7 +2192,6 @@ class Plant {
     addWater(amount) {
         this.water = min(100, this.water + amount);
         this.lastWatered = gameTime;
-        addNotification(`💧 Watered ${this.strain}`, 'success');
     }
 
     feed(nutrientType, amount) {
@@ -2221,12 +2203,10 @@ class Plant {
             this.nutrients.potassium = min(100, this.nutrients.potassium + amount);
         }
         this.lastFed = gameTime;
-        addNotification(`🌱 Fed ${nutrientType} to ${this.strain}`, 'success');
     }
 
     treatPests() {
         this.pests = max(0, this.pests - 50);
-        addNotification(`🔫 Treated pests on ${this.strain}`, 'success');
     }
 }
 
@@ -2269,6 +2249,9 @@ class Button {
         this.selected = false; // Active tab or switch
         this.ghost = false;
         this.stacked = false; // Icon above the words, whatever the width
+        this.note = ''; // Second line: a cost, a count, or why it cannot be used
+        this.textSize = 0; // Label size shared by a group, or 0 to fit this button alone
+        this.suggested = false; // Ringed in amber: what the selected plant needs
         this.dimmed = false; // Looks unavailable, but pressing it explains why
         this.hovered = false;
         this.enabled = true;
@@ -2310,6 +2293,12 @@ class Button {
         stroke(...(lit && !this.selected ? UI.ink : look.edge));
         strokeWeight(lit ? 2 : 1.5);
         rect(this.x + 1, y + 1, this.w - 2, h - 2, 8);
+        if (this.suggested) {
+            noFill();
+            stroke(...UI.amber);
+            strokeWeight(3);
+            rect(this.x + 1.5, y + 1.5, this.w - 3, h - 3, 8);
+        }
 
         noStroke();
         fill(...look.ink);
@@ -2327,6 +2316,12 @@ class Button {
         const cx = this.x + this.w / 2;
         const room = this.w - 10;
         const parts = /^(\P{L}+) (.*\p{L}.*)$/u.exec(this.label);
+        if (this.note) {
+            fitText(this.label, cx, y + h * 0.33, this.w - 6, this.textSize || min(15 * m.k, h * 0.36));
+            textStyle(this.look === 'primary' && !this.dimmed ? BOLD : NORMAL);
+            fitText(this.note, cx, y + h * 0.73, this.w - 5, min(12 * m.k, h * 0.28));
+            return;
+        }
         textSize(size);
         if (parts && h > 38 && (this.stacked || textWidth(this.label) > room)) {
             fitText(parts[1], cx, y + h * 0.34, room, size);
@@ -2645,7 +2640,7 @@ function fitText(str, x, y, maxW, size, minSize = 9) {
 }
 
 // Word-wrap centred text inside a box, shrinking until it fits.
-function fitParagraph(str, box, size, minSize = 8) {
+function fitParagraph(str, box, size, minSize = 8, align = CENTER) {
     let lines = [];
     for (; ; size -= 0.5) {
         textSize(size);
@@ -2658,10 +2653,10 @@ function fitParagraph(str, box, size, minSize = 8) {
         }
         if (lines.length * size * 1.25 <= box.h || size <= minSize) break;
     }
-    textAlign(CENTER, CENTER);
+    textAlign(align, CENTER);
     let y = box.y + box.h / 2 - (lines.length - 1) * size * 0.625;
     for (let line of lines) {
-        text(line, box.x + box.w / 2, y);
+        text(line, align === LEFT ? box.x : box.x + box.w / 2, y);
         y += size * 1.25;
     }
 }
@@ -3441,14 +3436,19 @@ function drawAchievementCard(r, a, earned, day, progress) {
 // === NOTIFICATION SYSTEM ===
 // strain or achievement, when given, puts that badge or medal beside the message
 function addNotification(message, type = 'info', strain = null, achievement = null) {
-    notifications.push({
+    notifications = notifications.filter(n => n.message !== message); // A repeat starts over
+    if (type === 'error') notifications = notifications.filter(n => n.type !== 'error');
+    const notif = {
         message: message,
         type: type,
         strain: strain,
         achievement: achievement,
-        frame: frameCount, // Not gameTime: that stops while paused and the message would never clear
+        seen: 0, // Frames on screen
         alpha: 255
-    });
+    };
+    // In order, except that an answer to a refused press comes at once
+    if (type === 'error') notifications.unshift(notif);
+    else notifications.push(notif);
     playNotificationSFX();
 }
 
@@ -3457,17 +3457,10 @@ function displayNotifications() {
     if (!toastZone) return;
 
     const m = metrics();
-    let shown = 0;
-    for (let i = notifications.length - 1; i >= 0; i--) {
-        let notif = notifications[i];
-        if (frameCount - notif.frame > 180) {
-            notif.alpha -= 12;
-            if (notif.alpha <= 0) {
-                notifications.splice(i, 1);
-                continue;
-            }
-        }
-        if (shown >= toastZone.max) continue;
+    const waiting = notifications.length > toastZone.max;
+    notifications.slice(0, toastZone.max).forEach((notif, shown) => {
+        if (++notif.seen > (waiting ? 90 : 180)) notif.alpha -= 12; // Shorter when others wait
+        if (notif.alpha <= 0) return;
 
         const edge = notif.type === 'success' ? UI.mint :
                      notif.type === 'error' ? [255, 125, 110] : UI.amber;
@@ -3485,7 +3478,7 @@ function displayNotifications() {
         rect(box.x, box.y, box.w, box.h, 8);
         noStroke();
         fill(...UI.ink, notif.alpha);
-                textAlign(RIGHT, CENTER);
+        textAlign(RIGHT, CENTER);
         textSize(14 * m.k);
         text('✕', box.x + box.w - 10, box.y + box.h / 2);
         textFont(UI_FONT);
@@ -3499,12 +3492,12 @@ function displayNotifications() {
             drawingContext.globalAlpha = 1;
             fill(...UI.ink, notif.alpha);
         }
-        fitText(notif.message, box.x + 10 + badge, box.y + box.h / 2, box.w - 24 - 14 * m.k - badge, 13 * m.k);
+        fitParagraph(notif.message, { x: box.x + 10 + badge, y: box.y + 3, w: box.w - 24 - 14 * m.k - badge, h: box.h - 6 }, 13 * m.k, 9, LEFT);
         pop();
 
         notificationBounds.push({ ...box, notif });
-        shown++;
-    }
+    });
+    notifications = notifications.filter(n => n.alpha > 0);
 }
 
 // === P5.JS SETUP ===
@@ -3918,27 +3911,229 @@ function startGrowing(location) {
 // === GROWING SCREEN ===
 let selectedPlant = null;
 
+// === GROWING SCREEN HELPERS ===
+// View-only state: none of it is saved or used by the simulation
+let plantTab = 'status'; // What a small plant panel shows: 'status' or 'stats'
+let carePage = 0;
+let plantChange = null; // { plant, id, before, after, until }: what the last care action did
+let shownMoney = null;
+let moneyChange = { amount: 0, until: 0 };
+const WEATHER_LABELS = { clear: '🌤️ Clear', cloudy: '☁️ Cloudy', rainy: '🌧️ Rain', frost: '❄️ Frost' };
+const CARE_NAMES = { water: 'Water', nitrogen: 'Nitrogen', phosphorus: 'Phosphorus', potassium: 'Potassium', pesticide: 'Pests', warm: 'Frost damage' };
+
+function showChange(plant, id, before, after) {
+    plantChange = { plant, id, before, after, until: millis() + 1800 };
+}
+
+function recentChange(plant) {
+    return plantChange && plantChange.plant === plant && millis() < plantChange.until ? plantChange : null;
+}
+
+// How far through its life a plant is, up to harvest
+function plantProgress(plant) {
+    const total = 3000 + strainDatabase[plant.strain].flowering * 3;
+    return min(plant.stage === 'harvest' ? 100 : 99, floor(plant.age / total * 100));
+}
+
+// The one thing a plant needs most: { action, title, detail, level: 'ready' | 'urgent' | 'soon' | 'fine' }
+function plantNeed(plant) {
+    if (plant.stage === 'harvest') {
+        return { action: 'harvest', level: 'ready', title: 'Harvest now',
+            detail: plant.gender === 'female' ? `${plant.yield}g, ${floor(plant.health)}% quality` : 'Gives seeds' };
+    }
+    const n = plant.nutrients;
+    // lack is over 1 when urgent; the limits match the tags shown on the plant.
+    // cost is the health lost, as calculateHealth() weighs it: it ranks the urgent ones.
+    const wants = [
+        { action: 'water', title: 'Needs water', soon: 'Water soon', detail: `Water ${floor(plant.water)}%`, lack: (100 - plant.water) / 80, cost: 100 - plant.water },
+        { action: 'pesticide', title: 'Treat pests', soon: 'Watch for pests', detail: `Pests ${floor(plant.pests)}%`, lack: plant.pests / 40, cost: plant.pests },
+        ...[['nitrogen', 'N'], ['phosphorus', 'P'], ['potassium', 'K']].map(([name, letter]) => ({
+            action: name, title: `Needs feed ${letter}`, soon: `Feed ${letter} soon`, detail: `${CARE_NAMES[name]} ${floor(n[name])}%`, lack: (100 - n[name]) / 70, cost: (100 - n[name]) / 3
+        }))
+    ];
+    if (plant.location === 'outdoor') {
+        wants.push({ action: 'warm', title: 'Warm it up', soon: 'Frost is biting', detail: `Frost damage ${floor(plant.frostDamage)}%`, lack: plant.frostDamage / FROST.warnDamage, cost: plant.frostDamage });
+    }
+    const urgent = wants.filter(w => w.lack > 1);
+    const worst = urgent.length ? urgent.reduce((a, b) => b.cost > a.cost ? b : a) : wants.reduce((a, b) => b.lack > a.lack ? b : a);
+    if (urgent.length) return { ...worst, level: 'urgent' };
+    if (worst.lack > 0.8) return { ...worst, title: worst.soon, level: 'soon' };
+    return { action: null, level: 'fine', title: 'Doing fine', detail: 'Nothing needed now' };
+}
+
+// Where the parts of the plant panel go. Small panels swap status for details with a button.
+function plantPanel(r) {
+    const m = metrics();
+    const inset = 8 * m.k;
+    const gap = 6 * m.k;
+    const inner = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
+    const compact = m.portrait || r.h < 200 * m.k;
+    const full = !compact && r.h >= 280 * m.k;
+    const tabW = 58 * m.k;
+    const toggle = full ? null : compact ? { x: inner.x + inner.w - tabW, y: inner.y, w: tabW, h: m.btn }
+        : { x: inner.x, y: inner.y + inner.h - m.btn, w: inner.w, h: m.btn };
+    const head = { x: inner.x, y: inner.y, w: inner.w - (compact ? tabW + gap : 0), h: (compact ? 44 : 50) * m.k };
+    const top = head.y + head.h + gap;
+    const bottom = toggle && !compact ? toggle.y - gap : inner.y + inner.h;
+    return { compact, full, toggle, head, body: { x: inner.x, y: top, w: inner.w, h: bottom - top } };
+}
+
+// Care on the left and management on the right, or one above the other in portrait
+function controlGroups(g) {
+    const m = metrics();
+    const gap = m.portrait || m.short ? 5 : 6 * m.k;
+    const w = min(width - m.pad * 2 - 4, 1100 * m.k);
+    const x = (width - w) / 2;
+    const y = g.controlsY + m.pad;
+    if (g.controlRows === 2) {
+        return { gap, care: { x, y, w, h: m.btn }, manage: { x, y: y + m.btn + m.pad, w, h: m.btn } };
+    }
+    const between = 20 * m.k;
+    const careW = (w - between) * (growLocation === 'outdoor' ? 0.62 : 0.59);
+    return { gap, care: { x, y, w: careW, h: m.btn }, manage: { x: x + careW + between, y, w: w - careW - between, h: m.btn } };
+}
+
+// A named value in the top bar
+function drawHudTile(r, name, value, tint, edge = null) {
+    const m = metrics();
+    push();
+    fill(...UI.surface);
+    if (edge) {
+        stroke(...edge);
+        strokeWeight(2);
+    } else noStroke();
+    rect(r.x, r.y, r.w, r.h, 8);
+    noStroke();
+    textFont(UI_FONT);
+    textAlign(CENTER, CENTER);
+    textStyle(NORMAL);
+    fill(...(edge || UI.soft));
+    fitText(name, r.x + r.w / 2, r.y + r.h * 0.27, r.w - 8, 11.5 * m.k);
+    textStyle(BOLD);
+    fill(...tint);
+    fitText(value, r.x + r.w / 2, r.y + r.h * 0.67, r.w - 8, 18 * m.k);
+    pop();
+}
+
+function drawPlantHealth(plant, r, inline) {
+    const m = metrics();
+    const value = `${floor(plant.health)}%`;
+    const tint = plant.health > 70 ? UI.mint : plant.health > 40 ? UI.amber : UI.warn;
+    const bar = inline ? { x: r.x + 48 * m.k, y: r.y + r.h / 2 - 4 * m.k, w: r.w - 88 * m.k, h: 8 * m.k }
+        : { x: r.x, y: r.y + r.h - 10 * m.k, w: r.w, h: 9 * m.k };
+    const textY = inline ? r.y + r.h / 2 : r.y + (r.h - 10 * m.k) / 2;
+    push();
+    noStroke();
+    textAlign(LEFT, CENTER);
+    textStyle(NORMAL);
+    fill(...UI.soft);
+    fitText('Health', r.x, textY, r.w * 0.5, 13 * m.k);
+    textAlign(RIGHT, CENTER);
+    textStyle(BOLD);
+    fill(...tint);
+    fitText(value, r.x + r.w, textY, r.w * 0.4, (inline ? 13 : 16) * m.k);
+    fill(8, 12, 10);
+    rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
+    fill(...tint);
+    if (plant.health >= 1) rect(bar.x, bar.y, max(bar.h, bar.w * plant.health / 100), bar.h, bar.h / 2);
+    pop();
+}
+
+// The most urgent need, or for a moment what the last action changed
+function drawPlantNeed(plant, r) {
+    const m = metrics();
+    const change = recentChange(plant);
+    const need = plantNeed(plant);
+    const title = change ? `✓ ${CARE_NAMES[change.id]}` : (need.level === 'fine' ? '✓ ' : '') + need.title;
+    const detail = change ? `${floor(change.before)}% → ${floor(change.after)}%` : need.detail;
+    const tint = change || need.level === 'fine' ? UI.mint : need.level === 'urgent' ? UI.warn : UI.amber;
+    push();
+    fill(...UI.bg);
+    stroke(...tint);
+    strokeWeight(change || need.level !== 'fine' ? 2 : 1);
+    rect(r.x + 1, r.y, r.w - 2, r.h, 8);
+    noStroke();
+    textAlign(CENTER, CENTER);
+    textStyle(BOLD);
+    fill(...tint);
+    if (r.h < 36 * m.k) fitText(`${title}${change ? ' ' : ' • '}${detail}`, r.x + r.w / 2, r.y + r.h / 2, r.w - 14, min(14 * m.k, r.h * 0.6));
+    else {
+        fitText(title, r.x + r.w / 2, r.y + r.h * 0.33, r.w - 14, 16 * m.k);
+        textStyle(change ? BOLD : NORMAL);
+        fill(...UI.ink);
+        fitText(detail, r.x + r.w / 2, r.y + r.h * 0.71, r.w - 14, 13 * m.k);
+    }
+    pop();
+}
+
+// Secondary measurements, in as many columns as the height calls for
+function drawPlantStats(plant, r) {
+    const m = metrics();
+    const percent = v => `${floor(v)}%`;
+    const change = recentChange(plant);
+    const stats = [
+        ['Water', percent(plant.water), 'water'], ['Light', percent(plant.light)],
+        ['Feed N', percent(plant.nutrients.nitrogen), 'nitrogen'], ['Pests', percent(plant.pests), 'pesticide'],
+        ['Feed P', percent(plant.nutrients.phosphorus), 'phosphorus'], ['Age', `${floor(plant.age / 30)}d`],
+        ['Feed K', percent(plant.nutrients.potassium), 'potassium'], ['Height', `${floor(plant.height)}cm`]
+    ];
+    if (plant.location === 'outdoor') {
+        stats.push(['Frost', `${floor(plant.frostExposure)}/${FROST.minExposure}`], ['Damage', percent(plant.frostDamage), 'warm'],
+            ['Resist', percent(frostResistance(plant.strain) * 100)]);
+    }
+    let cols = 2;
+    while (cols < 4 && ceil(stats.length / cols) * 12 * m.k > r.h + 1) cols++;
+    const lineH = min(21 * m.k, r.h / ceil(stats.length / cols));
+    const between = 12 * m.k;
+    const w = (r.w - between * (cols - 1)) / cols;
+    textStyle(BOLD);
+    textSize(10); // One size for them all, set by the longest
+    const size = min(13 * m.k, lineH * 0.85, ...stats.map(([label, value]) => (w - 6) / textWidth(label + value) * 10));
+    stats.forEach(([label, value, id], i) => {
+        const x = r.x + (i % cols) * (w + between);
+        const y = r.y + lineH * (floor(i / cols) + 0.5);
+        if (change && change.id === id) { // The value just changed
+            push();
+            noStroke();
+            fill(...UI.mint, 70);
+            rect(x - 4, y - lineH / 2, w + 8, lineH, 4);
+            pop();
+        }
+        drawStat(label, value, x, y, w, size);
+    });
+}
+
 // Regions of the growing screen: HUD on top, controls at the bottom, and between them
 // the field, split into a plant area and a reserved plant-details panel.
 function growingLayout() {
     const m = metrics();
-    const twoRowHud = m.portrait;
-    const hudH = m.btn + 6 + (twoRowHud ? 38 * m.k : 0);
+    const row = m.btn + 6;
+    const hudH = row + (m.portrait ? 42 * m.k : 0);
+    const pause = { x: width - 56 * m.k - m.pad, y: 3, w: 56 * m.k, h: m.btn };
+
+    // Top bar: cash, day and conditions, then messages up to Pause (on a row of their own in portrait)
+    const tileW = m.portrait ? (pause.x - m.pad - m.gap * 3) / 3 : min(150 * m.k, (width - pause.w) * 0.185);
+    const tiles = [0, 1, 2].map(i => ({ x: m.pad + i * (tileW + m.gap), y: 3, w: tileW, h: m.btn }));
+    const tilesEnd = tiles[2].x + tileW + m.gap;
+    const alerts = m.portrait ? { x: m.pad, y: row, w: width - m.pad * 2, h: hudH - row - 5 }
+        : { x: tilesEnd, y: 3, w: min(440 * m.k, pause.x - m.gap - tilesEnd), h: m.btn };
+
     const controlRows = m.portrait ? 2 : 1;
     const controlsH = controlRows * m.btn + (controlRows + 1) * m.pad;
     const field = { x: 0, y: hudH, w: width, h: height - hudH - controlsH };
 
+    // The panel's place is kept free even when it is closed, so selecting never moves a plant
     let details, plantArea;
     if (m.portrait) {
-        details = { x: m.pad, y: field.y + m.pad, w: width - m.pad * 2, h: min(92 * m.k, field.h * 0.3) };
+        details = { x: m.pad, y: field.y + m.pad, w: width - m.pad * 2, h: min(116 * m.k, field.h * 0.34) };
         const top = details.y + details.h;
         plantArea = { x: 0, y: top, w: width, h: field.y + field.h - top };
     } else {
         const w = constrain(width * 0.3, 190, 330);
-        details = { x: width - w - m.pad, y: field.y + m.pad, w, h: min(230 * m.k, field.h - m.pad * 2) };
+        details = { x: width - w - m.pad, y: field.y + m.pad, w, h: min((m.short ? 236 : 300) * m.k, field.h - m.pad * 2) };
         plantArea = { x: 0, y: field.y, w: details.x, h: field.h };
     }
-    return { hudH, twoRowHud, controlRows, controlsH, controlsY: height - controlsH, field, details, plantArea };
+    return { hudH, tiles, alerts, pause, controlRows, controlsH, controlsY: height - controlsH, field, details, plantArea };
 }
 
 // Plants are placed by slot on every frame. The x/y kept in saves are only what the
@@ -3984,16 +4179,9 @@ function drawGrowingScreen() {
     drawControlPanel(g);
     setupGrowingButtons(g);
 
-    const m = metrics();
-    const toastH = 32 * m.k;
-    toastZone = {
-        x: m.pad,
-        y: g.plantArea.y + m.pad,
-        w: min(320 * m.k, g.plantArea.w - m.pad * 2),
-        h: toastH,
-        max: constrain(floor(g.plantArea.h * 0.4 / (toastH + 5)), 1, 3)
-    };
-    drawSeasonCard(g.plantArea);
+    // Messages have the top bar to themselves, clear of plants and controls
+    toastZone = { ...g.alerts, max: seasonCardTime > 0 ? 0 : 1 };
+    drawSeasonCard(g.alerts);
 }
 
 // H is the scenery height; the ground occupies its last ~100px.
@@ -4129,64 +4317,41 @@ function drawTopUI(g) {
     stroke(...UI.edge);
     strokeWeight(2);
     line(0, g.hudH - 1, width, g.hudH - 1);
-    noStroke();
-    textFont(UI_FONT);
-    textStyle(NORMAL);
+    pop();
 
-    const inv = player.inventory;
-    const chips = [
-        ['Water', `💧 ${floor(inv.water)}`],
-        ['N feed', `🌱 ${floor(inv.nutrients.nitrogen)}`],
-        ['P feed', `🌸 ${floor(inv.nutrients.phosphorus)}`],
-        ['K feed', `🍌 ${floor(inv.nutrients.potassium)}`],
-        ['Spray', `🔫 ${inv.pesticide}`],
-        ['Lights', `💡 ${inv.lights.power}%`]
-    ];
-
-    const row = m.btn + 6; // First row shares its height with the pause button
-    const pauseW = m.btn + m.pad * 2;
-    const money = `💰 $${player.money}`;
-    const day = `📅 Day ${floor(gameTime / DAY_TICKS)}`;
-    const stat = (str, tint, x, y, w, size) => {
-        fill(...tint);
-        fitText(str, x, y, w, size);
-    };
-    textAlign(LEFT, CENTER);
-    textStyle(BOLD);
-    let chipArea;
-    if (g.twoRowHud) {
-        const third = (width - pauseW - m.pad) / 3;
-        stat(money, UI.amber, m.pad, row / 2, third - m.pad, 18 * m.k);
-        stat(day, UI.ink, m.pad + third, row / 2, third - m.pad, 16 * m.k);
-        drawSkyIndicator({ x: m.pad + third * 2, y: 4, w: third - m.pad, h: row - 8 });
-        chipArea = { x: m.pad, y: row, w: width - m.pad * 2, h: g.hudH - row - 5 };
-    } else {
-        const statW = min(170 * m.k, width * 0.18);
-        stat(money, UI.amber, m.pad, row * 0.3, statW - m.pad * 2, 18 * m.k);
-        stat(day, UI.ink, m.pad, row * 0.72, statW - m.pad * 2, 14 * m.k);
-        const skyW = 82 * m.k;
-        drawSkyIndicator({ x: statW, y: 4, w: skyW, h: row - 8 });
-        const w = min(110 * m.k * 6, width - statW - skyW - m.pad - pauseW);
-        chipArea = { x: width - pauseW - w, y: 4, w, h: row - 8 };
+    // Cash, with the change since it was last on screen
+    if (shownMoney !== player.money) {
+        if (shownMoney !== null) moneyChange = { amount: player.money - shownMoney, until: millis() + 2500 };
+        shownMoney = player.money;
     }
+    const recent = millis() < moneyChange.until;
+    const sign = moneyChange.amount < 0 ? '−' : '+';
+    drawHudTile(g.tiles[0], recent ? `${sign}$${abs(moneyChange.amount)}` : 'Cash', `$${player.money}`, UI.amber,
+        recent ? UI.mint : null);
 
-    const chipW = chipArea.w / chips.length;
-    textAlign(CENTER, CENTER);
-    chips.forEach(([label, amount], i) => {
-        const cx = chipArea.x + (i + 0.5) * chipW;
-        fill(...UI.surface);
-        rect(chipArea.x + i * chipW + 2, chipArea.y, chipW - 4, chipArea.h, 6);
+    drawSkyIndicator(g.tiles[1]);
+
+    if (growLocation === 'outdoor') {
+        const frost = weather.current === 'frost';
+        drawHudTile(g.tiles[2], frost ? 'Frost warning' : 'Weather', WEATHER_LABELS[weather.current] || WEATHER_LABELS.clear,
+            UI.ink, frost ? UI.warn : null);
+    } else drawHudTile(g.tiles[2], 'Grow light', `💡 ${player.inventory.lights.power}%`, UI.ink);
+
+    // The message area says what to do next when there is no message
+    if (!gamePaused && !notifications.length && seasonCardTime <= 0 && !selectedPlant) {
+        push();
+        noStroke();
+        textFont(UI_FONT);
         textStyle(NORMAL);
         fill(...UI.soft);
-        fitText(label, cx, chipArea.y + chipArea.h * 0.28, chipW - 6, min(11 * m.k, chipArea.h * 0.36));
-        textStyle(BOLD);
-        fill(...UI.ink);
-        fitText(amount, cx, chipArea.y + chipArea.h * 0.7, chipW - 6, min(15 * m.k, chipArea.h * 0.46), 8);
-    });
-    pop();
+        fitParagraph(plants.length ? '👆 Select a plant to care for it' : player.inventory.seeds.length
+            ? '🌱 Press Plant to start a new crop' : '🏪 Sell your harvest and breed plants for seeds', g.alerts, 13 * m.k, 9);
+        pop();
+    }
 }
 
 function drawControlPanel(g) {
+    const m = metrics();
     push();
     noStroke();
     fill(...UI.bg);
@@ -4194,15 +4359,22 @@ function drawControlPanel(g) {
     stroke(...UI.edge);
     strokeWeight(2);
     line(0, g.controlsY, width, g.controlsY);
+    noStroke();
+    fill(...UI.raised); // Behind the care buttons, setting them apart from the management ones
+    const { care } = controlGroups(g);
+    rect(care.x - 4, care.y - 4, care.w + 8, care.h + 8, 11);
     pop();
 }
 
 function setupGrowingButtons(g) {
     const m = metrics();
     const inv = player.inventory;
+    const plant = selectedPlant;
+    const need = plant && plantNeed(plant);
+    const growing = plants.length;
     buttons = [];
 
-    buttons.push(new Button(width - m.btn - m.pad, 3, m.btn, m.btn, '⏸ Pause', () => {
+    buttons.push(new Button(g.pause.x, g.pause.y, g.pause.w, g.pause.h, '⏸ Pause', () => {
         playButtonSFX();
         savedGameplayState = 'growing'; // Save the actual gameplay state
         previousGameState = 'growing';
@@ -4210,154 +4382,184 @@ function setupGrowingButtons(g) {
         gamePaused = true;
     }, 'quiet', 'escape'));
 
-    // A care action needs a selected plant and enough stock; it is dimmed, not disabled,
-    // so that pressing it explains what is missing.
-    const care = (id, label, stock, missing, apply) => ({
-        id, label, ready: selectedPlant && stock, action: () => {
+    const { toggle } = plantPanel(g.details);
+    if (plant && toggle) {
+        buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '🌿 Status' : '📋 Details', () => {
             playButtonSFX();
-            if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
-            else if (!stock) addNotification(missing, 'error');
-            else apply();
+            plantTab = plantTab === 'stats' ? 'status' : 'stats';
+        }, 'quiet', 'plant-tab'));
+    }
+
+    // An action that cannot be used is dimmed, not disabled: its note says why in short,
+    // and pressing it says why in full without spending anything.
+    const action = (id, label, note, problem, run, look = 'secondary') => ({
+        id, label, note, look, dimmed: !!problem, action: () => {
+            playButtonSFX();
+            if (problem) addNotification(problem, 'error');
+            else run();
         }
     });
-    const feed = (label, name) => care(name, label, inv.nutrients[name] >= 5, `❌ Not enough ${name}!`, () => {
-        selectedPlant.feed(name, 30);
-        inv.nutrients[name] -= 5;
-    });
-
+    // Care for the selected plant: cost and stock are in units, value is what the action changes
+    const care = (id, label, name, cost, stock, value, done, apply) => {
+        const amount = stock > 999 ? '999+' : floor(stock);
+        const problem = stock < cost ? `Not enough ${name}: ${amount} of ${cost}. Buy more in the shop.`
+            : !plant ? 'Select a plant first' : done ? `${plant.strain}: ${done[1]}` : null;
+        const note = stock < cost ? `Have ${amount}/${cost}` : !plant ? `${amount} left` : done ? done[0] : `−${cost} of ${amount}`;
+        const item = action(id, label, note, problem, () => {
+            const before = value();
+            apply();
+            showChange(plant, id, before, value());
+        });
+        item.suggested = !problem && !!need && need.action === id;
+        return item;
+    };
+    const feed = (label, name) => care(name, label, name, 5, inv.nutrients[name],
+        () => plant.nutrients[name], plant && plant.nutrients[name] >= 99.5 && ['Full', `${name} is already full`], () => {
+            plant.feed(name, 30);
+            inv.nutrients[name] -= 5;
+        });
     const tools = [
-        care('water', '💧 Water', inv.water >= 10, '❌ Not enough water!', () => {
-            selectedPlant.addWater(30);
-            inv.water -= 10;
-        }),
+        care('water', '💧 Water', 'water', 10, inv.water, () => plant.water,
+            plant && plant.water >= 99.5 && ['Full', 'water is already full'], () => {
+                plant.addWater(30);
+                inv.water -= 10;
+            }),
         feed('🌱 Feed N', 'nitrogen'),
         feed('🌸 Feed P', 'phosphorus'),
         feed('🍌 Feed K', 'potassium'),
-        care('pesticide', '🔫 Spray', inv.pesticide >= 1, '❌ No pesticide!', () => {
-            selectedPlant.treatPests();
-            inv.pesticide -= 1;
-        }),
-        ...(growLocation !== 'outdoor' ? [] : [
-            care('warm', '🔥 Warm', !selectedPlant || selectedPlant.frostExposure > 0, '❌ This plant has no frost to treat!',
-                () => selectedPlant.warm())
-        ]),
-        { id: 'shop', label: '🏪 Shop', ready: true, action: () => {
-            playButtonSFX();
-            gameState = 'shop';
-        } }
+        care('pesticide', '🔫 Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
+            plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
+                plant.treatPests();
+                inv.pesticide -= 1;
+            })
     ];
-    const main = [
-        { id: 'harvest', label: '✂️ Harvest', look: 'primary',
-          ready: selectedPlant && selectedPlant.stage === 'harvest', action: () => {
-            playButtonSFX();
-            if (!selectedPlant) addNotification('❌ Select a plant first!', 'error');
-            else if (selectedPlant.stage !== 'harvest') addNotification('❌ Plant not ready!', 'error');
-            else harvestPlant(selectedPlant);
-        } },
-        { id: 'plant', label: '🌱 Plant',
-          ready: inv.seeds.length > 0 && plants.length < maxPlants, action: () => {
-            playButtonSFX();
-            if (plants.length >= maxPlants) addNotification('❌ Maximum plants reached!', 'error');
-            else plantNewSeed();
-        } }
-    ];
+    if (growLocation === 'outdoor') {
+        const frosted = plant && (plant.frostExposure > 0 || plant.frostDamage > 0);
+        const warm = action('warm', '🔥 Warm', !plant || frosted ? 'Free' : 'No frost',
+            !plant ? 'Select a plant first' : !frosted ? `${plant.strain}: no frost to treat` : null, () => {
+                const before = plant.frostDamage;
+                plant.warm();
+                showChange(plant, 'warm', before, plant.frostDamage);
+            });
+        warm.suggested = !!need && need.action === 'warm';
+        tools.push(warm);
+    }
 
-    const rows = g.controlRows === 2 ? [tools, main] : [[...tools, ...main]];
-    const panelW = min(width, 1200 * m.k);
-    // Seven tools on a narrow phone need the space more than the gaps do
-    const gap = min(m.gap, (panelW < 360 ? 4 : 6) * m.k);
-    rows.forEach((row, r) => {
-        // On a shared row the two worded buttons take a wider share
-        const units = row.map(b => rows.length === 1 && main.includes(b) ? 1.6 : 1);
-        const unitW = (panelW - gap * (row.length + 1)) / units.reduce((a, b) => a + b, 0);
-        let x = (width - panelW) / 2 + gap;
-        const y = g.controlsY + m.pad + r * (m.btn + m.pad);
-        row.forEach((b, i) => {
-            const w = unitW * units[i];
-            const btn = new Button(x, y, w, m.btn, b.label, b.action, b.look, b.id);
-            btn.dimmed = !b.ready;
+    const ready = plant && plant.stage === 'harvest';
+    const waiting = plants.filter(p => p.stage === 'harvest').length;
+    const full = growing >= maxPlants;
+    const manage = [
+        action('harvest', '✂️ Harvest',
+            ready ? (plant.gender === 'female' ? `${plant.yield}g ready` : 'Seeds ready')
+                : plant ? `${plantProgress(plant)}% grown` : waiting ? `${waiting} ready` : 'None ready',
+            ready ? null : plant ? `${plant.strain} is not ready: ${plantProgress(plant)}% grown`
+                : waiting ? 'Select the ready plant first' : 'No plant is ready to harvest',
+            () => harvestPlant(plant), ready ? 'primary' : 'secondary'),
+        action('plant', '🌱 Plant', full ? `Full ${growing}/${maxPlants}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
+            full ? `All ${maxPlants} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
+            plantNewSeed, growing ? 'secondary' : 'primary'),
+        action('shop', '🏪 Shop', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, () => {
+            gameState = 'shop';
+        })
+    ];
+    // Out of what the plant needs: the way forward is the shop
+    manage[2].suggested = tools.some(t => need && need.action === t.id && t.note.startsWith('Have '));
+
+    const groups = controlGroups(g);
+    const place = (area, items, shares) => {
+        const unit = (area.w - groups.gap * (items.length - 1)) / shares.reduce((a, b) => a + b, 0);
+        // One label size for the group. Icons go first when the words need the room.
+        push();
+        textFont(UI_FONT);
+        textStyle(BOLD);
+        textSize(10);
+        const most = min(15 * m.k, m.btn * 0.34);
+        const sizeOf = labels => min(most, ...labels.map((label, i) => (unit * shares[i] - 7) / textWidth(label) * 10));
+        let labels = items.map(item => item.label);
+        if (sizeOf(labels) < 11) labels = labels.map(label => label.replace(/^\P{L}+ /u, ''));
+        const size = sizeOf(labels);
+        textStyle(NORMAL);
+        const notes = items.map((item, i) => textWidth(item.note) > unit * shares[i] - 6 ? item.note.replace(' of ', '/') : item.note);
+        pop();
+        let x = area.x;
+        items.forEach((item, i) => {
+            const btn = new Button(x, area.y, unit * shares[i], area.h, labels[i], item.action, item.look, item.id);
+            btn.note = notes[i];
+            btn.textSize = size;
+            btn.dimmed = item.dimmed;
+            btn.suggested = item.suggested;
             buttons.push(btn);
-            x += w + gap;
+            x += unit * shares[i] + groups.gap;
         });
-    });
+    };
+
+    // Care actions that cannot all be 44px wide share pages, with More as the last button
+    const fits = max(2, floor((groups.care.w + groups.gap) / (44 + groups.gap)));
+    let shown = tools;
+    if (fits < tools.length) {
+        const perPage = fits - 1;
+        const pages = ceil(tools.length / perPage);
+        const page = min(carePage, pages - 1);
+        shown = tools.slice(page * perPage, (page + 1) * perPage);
+        shown.push({
+            id: 'more', label: 'More', note: `${page + 1} / ${pages}`, look: 'quiet',
+            suggested: tools.some(t => t.suggested && !shown.includes(t)),
+            action: () => {
+                playButtonSFX();
+                carePage = (page + 1) % pages;
+            }
+        });
+    }
+    place(groups.care, shown, shown.map(() => 1));
+    place(groups.manage, manage, [1.45, 1, 1]);
 }
 
 function drawPlantDetails(plant, r) {
+    if (!plant) return;
     const m = metrics();
+    const { compact, full, head, body } = plantPanel(r);
+    const stats = plantTab === 'stats';
+
     push();
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-
-    if (!plant) {
-        if (plants.length > 0) {
-            const hintH = 30 * m.k;
-            noStroke();
-            fill(...UI.bg, 200);
-            rect(r.x, r.y, r.w, hintH, 8);
-            fill(...UI.ink);
-            textAlign(CENTER, CENTER);
-            fitText('👆 Select a plant to care for it', r.x + r.w / 2, r.y + hintH / 2, r.w - 16, 13 * m.k);
-        }
-        pop();
-        return;
-    }
-
     drawCard(r, [...UI.surface, 250], UI.mint, 2);
+    textFont(UI_FONT);
 
-    const plain = UI.ink;
-    const name = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.strain}`,
-        plant.gender === 'female' ? [255, 150, 200] : [150, 150, 255]];
-    const health = [`Health: ${floor(plant.health)}%`,
-        plant.health > 70 ? [100, 255, 100] : plant.health > 40 ? [255, 255, 100] : [255, 100, 100]];
-    const stage = [`Stage: ${plant.stage}`, plain];
-    const age = [`Age: ${floor(plant.age / 30)} days`, plain];
-    const tall = [`Height: ${floor(plant.height)}cm`, plain];
-    const npk = [
-        [`N: ${floor(plant.nutrients.nitrogen)}%`, [120, 255, 120]],
-        [`P: ${floor(plant.nutrients.phosphorus)}%`, [220, 120, 255]],
-        [`K: ${floor(plant.nutrients.potassium)}%`, [255, 200, 120]]
-    ];
-    const status = [
-        [`💧 ${floor(plant.water)}%`, [100, 200, 255]],
-        [`💡 ${floor(plant.light)}%`, [255, 215, 100]],
-        [`🐛 ${floor(plant.pests)}%`, [255, 100, 100]]
-    ];
-    const frost = plant.location !== 'outdoor' ? [] : [[
-        [`❄️ ${floor(plant.frostExposure)}/${FROST.minExposure}`, [205, 232, 255]],
-        [`Dmg: ${floor(plant.frostDamage)}%`, plant.frostDamage < FROST.warnDamage ? plain
-            : plant.frostDamage < FROST.maxDamage ? [255, 255, 100] : [255, 120, 120]],
-        [`Resist: ${frostResistance(plant.strain) * 100}%`, plain]
-    ]];
-    const ready = plant.stage === 'harvest' ? [[`🌿 READY! ${plant.yield}g`, [255, 230, 100]]] : [];
-
-    const compact = m.portrait || r.h < 130 * m.k;
-    const rows = compact
-        ? [[name, ...ready], [stage, age], [health, tall], ...frost, [...npk, ...status]]
-        : [[name], [stage], [age], [health], [tall], npk, status, ...frost, ...(ready.length ? [ready] : [])];
-
-    const inset = 10;
-    const lineH = (r.h - inset * 1.2) / rows.length;
-
-    // Badge beside the first rows: on the left when compact, on the right otherwise
-    const badgeRows = compact ? rows.length - 1 : 4;
-    const badge = min(lineH * badgeRows * (compact ? 0.9 : 1), r.w * 0.36, 84 * m.k);
-    drawStrainBadge(plant.strain, compact ? r.x + inset + badge / 2 : r.x + r.w - inset - badge / 2,
-        r.y + inset * 0.6 + lineH * badgeRows / 2 + (compact ? 0 : lineH / 2), badge, plant.isFrostPlus());
-
+    // Strain and stage
+    let x = head.x;
+    if (!compact) {
+        const badge = min(head.h, 44 * m.k);
+        drawStrainBadge(plant.strain, x + badge / 2, head.y + head.h / 2, badge, plant.isFrostPlus());
+        x += badge + 7 * m.k;
+    }
+    const textW = head.x + head.w - x;
+    textStyle(BOLD);
+    fill(...UI.ink);
+    fitParagraph(`${plant.gender === 'female' ? '♀' : '♂'} ${plant.strain}`,
+        { x, y: head.y, w: textW, h: head.h * 0.62 }, 15 * m.k, 9, LEFT);
+    textStyle(NORMAL);
+    fill(...UI.soft);
     textAlign(LEFT, CENTER);
-    noStroke();
-    rows.forEach((cells, i) => {
-        // The name gets the full width when the badge can sit below it
-        const beside = i < badgeRows + (compact ? 0 : 1) && (compact || i > 0) ? badge + 6 : 0;
-        const x0 = r.x + inset + (compact ? beside : 0);
-        const cellW = (r.w - inset * 2 - beside) / cells.length;
-        cells.forEach(([label, tint], j) => {
-            fill(...tint);
-            textStyle(i === 0 ? BOLD : NORMAL);
-            fitText(label, x0 + j * cellW, r.y + inset * 0.6 + lineH * (i + 0.5), cellW - 4,
-                min((i === 0 ? 16 : 13) * m.k, lineH * 0.8));
-        });
-    });
+    const stage = plant.stage === 'harvest' ? 'Ready to harvest' : `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
+    fitText(stage + (plant.stage === 'harvest' ? '' : ` • ${plantProgress(plant)}%`), x, head.y + head.h * 0.82, textW, 13 * m.k);
+
+    // Health, then the most urgent need. Details take the place of health when space is tight.
+    const gap = 5 * m.k;
+    const healthH = compact ? 15 * m.k : 32 * m.k;
+    if (stats && compact) drawPlantStats(plant, body);
+    else {
+        const slim = compact || stats;
+        const needH = slim ? min(30 * m.k, body.h * 0.6) : full ? 48 * m.k : min(64 * m.k, body.h - healthH - gap);
+        let y = body.y;
+        if (stats) {
+            drawPlantStats(plant, { x: body.x, y, w: body.w, h: body.h - needH - gap });
+            y = body.y + body.h - needH;
+        } else {
+            drawPlantHealth(plant, { x: body.x, y, w: body.w, h: min(healthH, body.h - needH - gap) }, compact);
+            y += min(healthH, body.h - needH - gap) + gap;
+        }
+        drawPlantNeed(plant, { x: body.x, y, w: body.w, h: needH });
+        if (full) drawPlantStats(plant, { x: body.x, y: y + needH + gap, w: body.w, h: body.y + body.h - y - needH - gap });
+    }
     pop();
 }
 
@@ -4614,7 +4816,8 @@ function buyItem(type, amount, cost) {
             player.inventory.nutrients[type] += amount;
         }
         
-        addNotification(`✅ Purchased ${type}!`, 'success');
+        const stock = type === 'water' || type === 'pesticide' ? player.inventory[type] : player.inventory.nutrients[type];
+        addNotification(`✅ Bought ${amount} ${type === 'pesticide' ? 'pest spray' : type}. You have ${floor(stock)}.`, 'success');
     } else {
         addNotification('❌ Not enough money!', 'error');
     }
@@ -5081,7 +5284,8 @@ function handlePress(x, y) {
 
     // Handle plant selection in growing screen
     if (gameState === 'growing') {
-        const d = growingLayout().details;
+        const { details: d, field } = growingLayout();
+        if (y < field.y || y > field.y + field.h) return; // Gaps between controls
         if (selectedPlant && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h) return;
         selectPlant(plants.find(p => p.isClicked(x, y)) || null);
     }
@@ -5138,7 +5342,8 @@ function handleKey(e) {
     }
     const back = e.key === 'ArrowLeft' || e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey);
     const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey);
-    if ((!back && !forward) || !targets.length) return;
+    if (!back && !forward) return;
+    if (!targets.length) return e.preventDefault(); // A new screen is about to draw: keep focus here
 
     let next = at === -1 ? (back ? targets.length - 1 : 0) : at + (back ? -1 : 1);
     if (next < 0 || next >= targets.length) {

@@ -109,37 +109,29 @@
 - **Enhanced trichomes** on harvest-ready buds
 
 ### UI Enhancements:
-- **Weather indicator** shows current conditions
-- **Light status** displays ON/OFF and power%
-- **Frost damage %** in plant details panel
+- **Top bar**: cash, day and phase, weather (outdoor) or grow light (indoor), messages, Pause
+- **Plant panel**: strain, stage, health and the most urgent need, with a Details button on small screens
+- **Frost damage %** in the plant details
 - **FROST+** badge for resistant plants
-- **7 buttons indoor** / **6 buttons outdoor**
-- Larger control panel (140px height)
-- Better button organization and spacing
+- **Care and management buttons in separate groups**, each showing its cost or why it cannot be used
 
 ## 🎯 Gameplay Features
 
-### Button Layout (Indoor):
-1. 💧 **Spray** - Efficient watering (5 water)
-2. 🌱 **N** - Nitrogen fertilizer
-3. 🌸 **P** - Phosphorus fertilizer
-4. 🍌 **K** - Potassium fertilizer
-5. 🔫 **Pest** - Pesticide treatment
-6. 💡 **Light** - Toggle grow lights
-7. 🏪 **Shop** - Visit the store
-8. ✂️ **HARVEST** - Collect mature plants
-9. 🌱 **PLANT** - Plant new seeds
+### Care buttons (for the selected plant):
+1. 💧 **Water** - 10 water, +30%
+2. 🌱 **Feed N** - 5 nitrogen, +30%
+3. 🌸 **Feed P** - 5 phosphorus, +30%
+4. 🍌 **Feed K** - 5 potassium, +30%
+5. 🔫 **Spray** - 1 pest spray, −50% pests
+6. 🔥 **Warm** (outdoor only) - Treat frost damage, free
 
-### Button Layout (Outdoor):
-1. 💧 **Water** - Regular watering (10 water)
-2. 🌱 **N** - Nitrogen fertilizer
-3. 🌸 **P** - Phosphorus fertilizer
-4. 🍌 **K** - Potassium fertilizer
-5. 🔫 **Pest** - Pesticide treatment
-6. 🔥 **Warm** - Treat frost damage
-7. 🏪 **Shop** - Visit the store
-8. ✂️ **HARVEST** - Collect mature plants
-9. 🌱 **PLANT** - Plant new seeds
+### Management buttons:
+1. ✂️ **Harvest** - Turns amber when the selected plant is ready
+2. 🌱 **Plant** - Plant a seed in a free tray
+3. 🏪 **Shop** - Buy supplies and sell your harvest
+
+An action that would do nothing, such as watering a full plant, is refused and costs nothing.
+On very narrow screens, **More** pages through the care buttons.
 
 ## 📊 Game Balance
 
