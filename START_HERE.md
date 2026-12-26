@@ -42,7 +42,7 @@ You now have a complete cannabis cultivation simulator game with extensive docum
 - Shop system for buying/selling
 - Multiple plant growing (up to 4 simultaneously)
 - Beautiful 2D cannabis plant graphics with:
-  - Detailed 7-finger leaves
+  - Serrated fan leaves with 5 to 9 leaflets
   - Realistic buds with trichomes
   - Health-based color changes
   - Proper pot and soil rendering
@@ -149,7 +149,7 @@ The guide provides:
 - Gradient pots with 5 shading layers
 - Textured soil
 - Segmented stems with highlights
-- Detailed 7-point cannabis leaves
+- Serrated cannabis fan leaves on branching plants
 - Realistic female buds with:
   - Multiple calyx layers
   - Orange pistils (hairs)
