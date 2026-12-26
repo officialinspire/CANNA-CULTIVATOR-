@@ -15,3 +15,7 @@ The game reads `manifest.json` when it starts. For each strain, `id` is the slug
 2. Add or edit the strain's entry in `manifest.json`.
 
 No screen code changes. Transparent margins are cropped automatically. A strain without an entry, or whose image fails to load, shows a framed plant and an initials badge in its own colour.
+
+## Adding achievement art
+
+The game cuts achievement medals from the atlas by frame ID. `lifetime-sales`, `lifetime-yield` and `max-lights` have no frame yet and show a drawn medal. To add them, extend the atlas and list the new IDs, rows and columns in the manifest.
