@@ -6,3 +6,12 @@ The paths in `manifest.json` are relative to this directory. Resolve assets rela
 - **Plant effects** has a transparent 2 × 2 atlas with 512 × 512 cells. These sprites layer over the current p5.js plant. The leaf-vein and frost sprites work best blended at low opacity.
 - **Strains** has 288 × 384 card portraits and 128 × 128 badges. Match each exact strain name to its entry in the manifest. Render names, stats, unlock hints, and FROST+ state in the UI.
 - **Achievements** has a transparent 3 × 3 atlas with 400 × 400 cells. Both atlases list their frame IDs left to right, top to bottom.
+
+## Adding strain art
+
+The game reads `manifest.json` when it starts. For each strain, `id` is the slug of its exact `strainDatabase` name: lower case, with every run of other characters replaced by one hyphen (`Gorilla Glue #4` → `gorilla-glue-4`).
+
+1. Put the card and badge images in `strains/`.
+2. Add or edit the strain's entry in `manifest.json`.
+
+No screen code changes. Transparent margins are cropped automatically. A strain without an entry, or whose image fails to load, shows a framed plant and an initials badge in its own colour.

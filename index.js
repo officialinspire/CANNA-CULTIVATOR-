@@ -630,6 +630,7 @@ const strainDatabase = {
 
 let availableStrains = Object.keys(strainDatabase).filter(s => strainDatabase[s].unlocked);
 let unlockedStrains = ['Northern Lights', 'Sour Diesel', 'Purple Haze']; // Track what player has unlocked
+const STARTER_STRAINS = ['Northern Lights', 'Sour Diesel', 'Purple Haze'];
 let selectedStrain = null;
 let growLocation = null; // 'indoor' or 'outdoor'
 
@@ -829,6 +830,7 @@ class Plant {
         this.lastWatered = 0;
         this.lastFed = 0;
         this.selected = false;
+        this.frostPlus = false; // Grown from a FROST+ seed
         // View-only, set by layoutPlants and never saved
         this.viewScale = 1;
         this.slotW = 100;
@@ -1427,6 +1429,7 @@ class Plant {
         // Worded tags, so no state depends on colour or movement alone
         const tags = [];
         if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
+        if (this.frostPlus) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
         if (cues.frost) tags.push(['FROST', [205, 232, 255], [15, 45, 80]]);
         if (cues.dry) tags.push(['DRY', [225, 120, 45], [40, 15, 0]]);
         if (cues.pests) tags.push(['PESTS', [215, 75, 65], [255, 255, 255]]);
@@ -1520,11 +1523,22 @@ class Button {
         this.color = color;
         this.id = id; // Stable across frames, for keyboard focus
         this.selected = false; // Active tab
+        this.ghost = false;
         this.hovered = false;
         this.enabled = true;
     }
 
     display() {
+        if (this.ghost) { // Hit area over something already drawn; only hover shows
+            if (!this.hovered) return;
+            push();
+            noFill();
+            stroke(255, 255, 255, 150);
+            strokeWeight(2);
+            rect(this.x + 3, this.y + 3, this.w - 6, this.h - 6, 8);
+            pop();
+            return;
+        }
         push();
         
         // Button shadow
@@ -1719,7 +1733,8 @@ function saveGame() {
                 yield: p.yield,
                 potency: p.potency,
                 lastWatered: p.lastWatered,
-                lastFed: p.lastFed
+                lastFed: p.lastFed,
+                frostPlus: p.frostPlus || undefined // Left out of the save unless set
             })),
             gameTime: gameTime,
             dayNightCycle: dayNightCycle,
@@ -1781,6 +1796,7 @@ function loadGame() {
             plant.potency = pData.potency;
             plant.lastWatered = pData.lastWatered;
             plant.lastFed = pData.lastFed;
+            plant.frostPlus = !!pData.frostPlus;
             plant.generateLeaves();
             plants.push(plant);
         }
@@ -2042,11 +2058,301 @@ function drawMiniPlant(x, y, s, leafColor) {
     pop();
 }
 
+// === STRAIN ART ===
+// strainDatabase owns the roster; assets/canna-art/manifest.json maps each strain's slug to its
+// images. To add or replace art, add the files and the manifest entry: no screen code changes.
+// A strain with no entry, or whose image fails to load, gets the drawn fallback.
+const STRAIN_ART_ROOT = 'assets/canna-art/';
+
+function strainSlug(name) {
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+let strainArtMap = {}; // slug -> { card, badge } paths, from the manifest
+const strainArtCache = {}; // path -> { image } once requested; image stays null until loaded
+
+function loadStrainArt() {
+    fetch(STRAIN_ART_ROOT + 'manifest.json')
+        .then(response => response.json())
+        .then(manifest => {
+            for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
+            STARTER_STRAINS.forEach(name => strainImage(name, 'card'));
+        })
+        .catch(error => console.log('Strain art manifest unavailable, using fallback art:', error));
+}
+
+// The strain's 'card' or 'badge' image, or null while loading, unmapped or missing.
+// Images are fetched the first time a screen asks for them.
+function strainImage(name, kind) {
+    const entry = strainArtMap[strainSlug(name)];
+    const path = entry && entry[kind];
+    if (!path) return null;
+    if (!strainArtCache[path]) {
+        const slot = strainArtCache[path] = { image: null };
+        const img = new Image();
+        img.onload = () => { slot.image = trimTransparent(img); };
+        img.src = STRAIN_ART_ROOT + path;
+    }
+    return strainArtCache[path].image;
+}
+
+// Crop fully transparent margins, so art fills its slot whatever padding it was exported with
+function trimTransparent(img) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    let data;
+    try {
+        data = ctx.getImageData(0, 0, w, h).data;
+    } catch (e) {
+        return img; // Pixels are unreadable when opened from file://
+    }
+    let left = w, right = -1, top = h, bottom = -1;
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            if (data[(y * w + x) * 4 + 3] > 16) {
+                left = min(left, x);
+                right = max(right, x);
+                top = min(top, y);
+                bottom = y;
+            }
+        }
+    }
+    if (right < 0) return null; // Blank image: treat as missing
+    const out = document.createElement('canvas');
+    out.width = right - left + 1;
+    out.height = bottom - top + 1;
+    out.getContext('2d').drawImage(c, -left, -top);
+    return out;
+}
+
+function drawArtImage(image, box) {
+    const ctx = drawingContext;
+    const s = min(box.w / image.width, box.h / image.height);
+    const w = image.width * s, h = image.height * s;
+    ctx.save();
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h);
+    ctx.restore();
+}
+
+function drawStrainPortrait(name, box) {
+    const image = strainImage(name, 'card');
+    if (image) return drawArtImage(image, box);
+    // Fallback: a framed plant and badge in the strain's own colour, in the same shape as the art
+    const c = strainDatabase[name].color;
+    const h = min(box.h, box.w * 1.85);
+    box = { x: box.x, y: box.y + (box.h - h) / 2, w: box.w, h };
+    push();
+    fill(14, 20, 17);
+    stroke(...c);
+    strokeWeight(2);
+    rect(box.x + 1, box.y + 1, box.w - 2, box.h - 2, 6);
+    noFill();
+    stroke(...c, 90);
+    strokeWeight(1);
+    rect(box.x + 4, box.y + 4, box.w - 8, box.h - 8, 4);
+    const crest = min(box.w * 0.55, box.h * 0.32);
+    drawBadgeFallback(name, box.x + box.w / 2, box.y + 8 + crest / 2, crest);
+    drawMiniPlant(box.x + box.w / 2, box.y + box.h * 0.86, min(box.w * 0.8 / 76, box.h * 0.45 / 60), c);
+    pop();
+}
+
+// The strain's initials in a ring of its colour
+function drawBadgeFallback(name, x, y, size) {
+    const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const initials = words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2);
+    push();
+    fill(14, 20, 17);
+    stroke(...strainDatabase[name].color);
+    strokeWeight(max(1.5, size * 0.05));
+    ellipse(x, y, size * 0.92, size * 0.92);
+    noStroke();
+    fill(255);
+    textFont('Carter One');
+    textAlign(CENTER, CENTER);
+    textSize(size * 0.38);
+    text(initials.toUpperCase(), x, y);
+    pop();
+}
+
+// Round strain badge centred on (x, y). frostPlus adds a worded ribbon when there is room.
+function drawStrainBadge(name, x, y, size, frostPlus = false) {
+    const image = strainImage(name, 'badge');
+    push();
+    if (image) {
+        drawArtImage(image, { x: x - size / 2, y: y - size / 2, w: size, h: size });
+    } else {
+        drawBadgeFallback(name, x, y, size);
+    }
+    if (frostPlus && size >= 40) drawFrostPlusTag(x, y + size * 0.42, size, max(12, size * 0.26));
+    pop();
+}
+
+function drawFrostPlusTag(x, y, w, h) {
+    push();
+    fill(215, 238, 255);
+    stroke(20, 60, 100);
+    strokeWeight(1.5);
+    rect(x - w / 2, y - h / 2, w, h, h / 2);
+    noStroke();
+    fill(15, 45, 80);
+    textFont('Carter One');
+    textAlign(CENTER, CENTER);
+    fitText('FROST+', x, y, w - 6, h * 0.72, 8);
+    pop();
+}
+
+// === STRAIN CARDS ===
+let pickedCard = null; // 'screen:strain' of the card the player has picked out
+let pickedPart = 0; // Which part of its stats is showing
+
+function strainFacts(name) {
+    const d = strainDatabase[name];
+    return [
+        `Potency: ${d.potency}%`, `Rarity: ${d.rarity}`, `Diff: ${d.difficulty}`, `Value: $${d.price}/g`,
+        `Growth: ${d.growthRate}x`, `Flower: ${d.flowering}d`, `Leaf: ${d.leafShape}`, `Buds: ${d.budDensity}`
+    ];
+}
+
+// The one strain card used by starter selection, the catalog and seed selection.
+// o: { screen, name, locked, frostPlus, count, action: { label, id, run } }
+// Tapping a card picks it. If the card is too small for every stat, each tap shows the next part.
+function drawStrainCard(r, o) {
+    const m = metrics();
+    const data = strainDatabase[o.name];
+    const key = `${o.screen}:${o.name}${o.frostPlus && o.count ? '+' : ''}`;
+    const picked = !o.locked && pickedCard === key;
+    const inset = 7 * m.k;
+    const nameH = 24 * m.k;
+    const actionH = o.action ? m.btn + 6 : 0;
+    const body = { x: r.x + inset, y: r.y + nameH, w: r.w - inset * 2, h: r.h - nameH - actionH - 6 };
+
+    push();
+    textFont('Carter One');
+    textStyle(NORMAL);
+
+    if (o.locked) {
+        // Locked: dashed edge, padlock, the word, and the hint in place of art and stats
+        noStroke();
+        fill(28, 28, 34);
+        rect(r.x, r.y, r.w, r.h, 10);
+        drawingContext.setLineDash([7, 5]);
+        noFill();
+        stroke(135, 135, 150);
+        strokeWeight(2);
+        rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
+        drawingContext.setLineDash([]);
+        noStroke();
+        fill(225);
+        textAlign(CENTER, CENTER);
+        fitText('🔒 LOCKED ???', r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
+        fill(200, 200, 218);
+        fitParagraph(data.hint || 'Unlock by breeding', body, 13 * m.k);
+        pop();
+        return;
+    }
+
+    drawCard(r, picked ? [48, 74, 50] : [26, 40, 32], data.color, picked ? 5 : 2);
+    if (picked) { // A second line inside the edge, so picking reads as shape and not only colour
+        noFill();
+        stroke(255);
+        strokeWeight(1.5);
+        rect(r.x + 5, r.y + 5, r.w - 10, r.h - 10, 7);
+        noStroke();
+    }
+    fill(255);
+    textAlign(CENTER, CENTER);
+    fitText((picked ? '✓ ' : '') + o.name, r.x + r.w / 2, r.y + nameH / 2 + 3, body.w - 4, 15 * m.k, 8);
+
+    // Art on the left: the portrait, or the badge when the card is too short for one
+    const tall = body.h >= 66 * m.k;
+    const artW = tall ? min(body.h * 0.53, body.w * 0.36) : min(body.h, body.w * 0.36);
+    if (tall) drawStrainPortrait(o.name, { x: body.x, y: body.y, w: artW, h: body.h });
+    else drawStrainBadge(o.name, body.x + artW / 2, body.y + body.h / 2, artW);
+
+    const facts = strainFacts(o.name);
+    // On very short cards FROST+ shares a line with the seed count instead of having its own tag
+    const tight = body.h < 13 * m.k * (2 + (o.count ? 1 : 0) + (o.frostPlus ? 1 : 0));
+    const tagged = o.frostPlus && !tight;
+    const lead = [[tight && o.frostPlus && 'FROST+', o.count && `Seeds: ${o.count}`].filter(Boolean).join(' • ')].filter(Boolean);
+    const slots = floor(body.h / (13 * m.k)) - lead.length - (tagged ? 1 : 0);
+    const perPart = slots >= 8 ? 8 : slots >= 4 ? 4 : slots >= 2 ? 2 : 1;
+    const parts = facts.length / perPart;
+    const part = picked ? min(pickedPart, parts - 1) : 0;
+    const lines = [...lead, ...facts.slice(part * perPart, (part + 1) * perPart)];
+    if (parts > 1) { // Which part of the stats is showing
+        const pill = { w: 26 * m.k, h: 14 * m.k };
+        const px = body.x + artW / 2, py = body.y + body.h - pill.h / 2;
+        fill(0, 0, 0, 215);
+        rect(px - pill.w / 2, py - pill.h / 2, pill.w, pill.h, pill.h / 2);
+        fill(255);
+        textSize(10 * m.k);
+        text(`${part + 1}/${parts}`, px, py);
+    }
+    const rows = lines.length + (tagged ? 1 : 0);
+    const lineH = min(body.h / rows, 24 * m.k);
+    const textX = body.x + artW + 7 * m.k;
+    const textW = r.x + r.w - inset - textX;
+    let y = body.y + (body.h - lineH * rows) / 2 + lineH / 2;
+    if (tagged) {
+        drawFrostPlusTag(textX + min(textW, 74 * m.k) / 2, y, min(textW, 74 * m.k), min(lineH, 17 * m.k));
+        y += lineH;
+    }
+    textAlign(LEFT, CENTER);
+    for (let line of lines) {
+        fill(...(line === lead[0] ? [255, 230, 150] : [225, 238, 225]));
+        fitText(line, textX, y, textW, min(14 * m.k, lineH * 0.85), 8);
+        y += lineH;
+    }
+
+    const pick = new Button(r.x, r.y, r.w, r.h - actionH, '', () => {
+        playButtonSFX();
+        const next = picked ? part + 1 : min(1, parts - 1);
+        pickedCard = next < parts ? key : null;
+        pickedPart = next;
+    }, [0, 0, 0], 'card-' + key);
+    pick.ghost = true;
+    buttons.push(pick);
+    if (o.action) {
+        buttons.push(new Button(r.x + 8, r.y + r.h - m.btn - 6, r.w - 16, m.btn, o.action.label, o.action.run,
+            [56, 142, 60], o.action.id));
+    }
+    pop();
+}
+
+// A row of tabs: [{ id, label }]. The active one has a check mark as well as its colour.
+function drawTabs(y, tabs, active, choose) {
+    const m = metrics();
+    const f = footerArea();
+    const w = (f.w - m.gap * (tabs.length - 1)) / tabs.length;
+    tabs.forEach((tab, i) => {
+        const on = tab.id === active;
+        const btn = new Button(f.x + i * (w + m.gap), y, w, m.btn, (on ? '✓ ' : '') + tab.label, () => {
+            playButtonSFX();
+            choose(tab.id);
+        }, on ? [56, 142, 60] : [60, 75, 65], 'tab-' + tab.id);
+        btn.selected = on;
+        buttons.push(btn);
+    });
+    return m.btn + m.gap;
+}
+
+// Strains the player has harvested in frost
+function frostPlusStrains(owner) {
+    return owner.frostPlusStrains || [];
+}
+
 // === NOTIFICATION SYSTEM ===
-function addNotification(message, type = 'info') {
+// strain, when given, puts that strain's badge beside the message
+function addNotification(message, type = 'info', strain = null) {
     notifications.push({
         message: message,
         type: type,
+        strain: strain,
         frame: frameCount, // Not gameTime: that stops while paused and the message would never clear
         alpha: 255
     });
@@ -2093,7 +2399,14 @@ function displayNotifications() {
         text('✕', box.x + box.w - 10, box.y + box.h / 2);
         textFont('Carter One');
         textAlign(LEFT, CENTER);
-        fitText(notif.message, box.x + 10, box.y + box.h / 2, box.w - 24 - 14 * m.k, 13 * m.k);
+        const badge = notif.strain ? box.h - 4 : 0;
+        if (badge) {
+            drawingContext.globalAlpha = notif.alpha / 255;
+            drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
+            drawingContext.globalAlpha = 1;
+            fill(255, notif.alpha);
+        }
+        fitText(notif.message, box.x + 10 + badge, box.y + box.h / 2, box.w - 24 - 14 * m.k - badge, 13 * m.k);
         pop();
 
         notificationBounds.push({ ...box, notif });
@@ -2121,6 +2434,7 @@ function setup() {
     loadFonts();
     loadMenuArt();
     loadPlantFx();
+    loadStrainArt();
     // The intro may have finished first. p5 keeps the canvas hidden, so unfocusable, until setup returns.
     setTimeout(() => {
         if (introDone) focusCanvas();
@@ -2186,7 +2500,7 @@ function draw() {
 // === TITLE SCREEN ===
 let menuArt = null; // Greenhouse backdrop; stays null until loaded, and the layout never depends on it
 let menuArtAlpha = 0;
-let titleSavedUnlocks = null; // Unlocks shown when the strain list is opened from the title
+let titleSavedPlayer = null; // Whose unlocks are shown when the strain list is opened from the title
 
 function loadMenuArt() {
     const img = new Image();
@@ -2279,7 +2593,7 @@ function drawTitleScreen() {
     entries.push({ id: 'strains', label: '🧬 STRAINS', color: [125, 75, 165], action: () => {
         playButtonSFX();
         const save = readSave();
-        titleSavedUnlocks = save && save.player.unlockedStrains;
+        titleSavedPlayer = save && save.player;
         previousGameState = 'titleScreen';
         gameState = 'strainList';
     } });
@@ -2364,7 +2678,7 @@ function drawStrainSelect() {
 
     const m = metrics();
     // Always show the 3 starter strains on first selection
-    const strains = ['Northern Lights', 'Sour Diesel', 'Purple Haze'];
+    const strains = STARTER_STRAINS;
     const area = drawHeader('Choose Your Starter Strain', 'Select your first cannabis seed (Like choosing your starter Pokemon!)');
 
     const layout = a => gridLayout(a, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
@@ -2372,41 +2686,12 @@ function drawStrainSelect() {
     if (grid.pages > 1) grid = layout({ ...area, h: area.h - m.btn - m.gap });
     const { page, items } = pageOf('starter', strains.length, grid);
 
-    for (let { index, cell: r } of items) {
-        const strain = strains[index];
-        const data = strainDatabase[strain];
-        drawCard(r, [25, 50, 35], data.color, 3);
-
-        const inset = 12 * m.k;
-        const btnY = r.y + r.h - m.btn - inset * 0.75;
-        textFont('Carter One');
-        textStyle(NORMAL);
-        fill(data.color[0] + 30, data.color[1] + 30, data.color[2] + 30);
-        textAlign(CENTER, CENTER);
-        fitText(strain, r.x + r.w / 2, r.y + 17 * m.k, r.w - inset * 2, 18 * m.k);
-
-        const statTop = r.y + 32 * m.k;
-        const lineH = min(21 * m.k, (btnY - statTop - 4) / 5);
-        const diffColor = data.difficulty === 'easy' ? [100, 200, 100] :
-                       data.difficulty === 'medium' ? [255, 200, 100] : [255, 120, 120];
-        textAlign(LEFT, CENTER);
-        [
-            [`🌱 Growth: ${data.growthRate}x`, [200, 255, 200]],
-            [`💪 Potency: ${data.potency}%`, [200, 255, 200]],
-            [`💰 Value: $${data.price}/g`, [200, 255, 200]],
-            [`⏱️ Flower: ${data.flowering}d`, [200, 255, 200]],
-            [`📊 ${data.difficulty.toUpperCase()}`, diffColor]
-        ].forEach(([label, tint], i) => {
-            fill(...tint);
-            fitText(label, r.x + inset, statTop + lineH * (i + 0.5), r.w - inset * 2, min(14 * m.k, lineH * 0.8));
+    for (let { index, cell } of items) {
+        const name = strains[index];
+        drawStrainCard(cell, {
+            screen: 'starter', name,
+            action: { label: 'SELECT', id: 'select-' + name, run: () => selectStrain(name) }
         });
-
-        const artTop = statTop + lineH * 5;
-        const artH = btnY - artTop - 8;
-        if (artH > 36) drawMiniPlant(r.x + r.w / 2, btnY - 6, min(artH / 62, 2 * m.k), data.color);
-
-        buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, 'SELECT',
-            () => selectStrain(strain), data.color.map(c => c * 0.6), 'select-' + strain));
     }
 
     if (grid.pages > 1) {
@@ -3149,13 +3434,23 @@ function drawPlantDetails(plant, r) {
 
     const inset = 10;
     const lineH = (r.h - inset * 1.2) / rows.length;
+
+    // Badge beside the first rows: on the left when compact, on the right otherwise
+    const badgeRows = compact ? rows.length - 1 : 4;
+    const badge = min(lineH * badgeRows, r.w * 0.36, 84 * m.k);
+    drawStrainBadge(plant.strain, compact ? r.x + inset + badge / 2 : r.x + r.w - inset - badge / 2,
+        r.y + inset * 0.6 + lineH * badgeRows / 2 + (compact ? 0 : lineH / 2), badge, plant.frostPlus);
+
     textAlign(LEFT, CENTER);
     noStroke();
     rows.forEach((cells, i) => {
-        const cellW = (r.w - inset * 2) / cells.length;
+        // The name gets the full width when the badge can sit below it
+        const beside = i < badgeRows + (compact ? 0 : 1) && (compact || i > 0) ? badge + 6 : 0;
+        const x0 = r.x + inset + (compact ? beside : 0);
+        const cellW = (r.w - inset * 2 - beside) / cells.length;
         cells.forEach(([label, tint], j) => {
             fill(...tint);
-            fitText(label, r.x + inset + j * cellW, r.y + inset * 0.6 + lineH * (i + 0.5), cellW - 4,
+            fitText(label, x0 + j * cellW, r.y + inset * 0.6 + lineH * (i + 0.5), cellW - 4,
                 min((i === 0 ? 16 : 13) * m.k, lineH * 0.8));
         });
     });
@@ -3163,6 +3458,15 @@ function drawPlantDetails(plant, r) {
 }
 
 function harvestPlant(plant) {
+    // FROST+ is earned by harvesting in frost and passes on through that harvest's seeds.
+    // It is a label only: price, quality and breeding are unaffected.
+    const frostPlus = plant.frostPlus || weather.current === 'frost';
+    const mark = frostPlus ? { frostPlus: true } : {};
+    const label = (frostPlus ? 'FROST+ ' : '') + plant.strain;
+    if (frostPlus && !frostPlusStrains(player).includes(plant.strain)) {
+        player.frostPlusStrains = [...frostPlusStrains(player), plant.strain];
+    }
+
     if (plant.gender === 'female') {
         let harvestedAmount = plant.yield;
         let quality = floor(plant.health);
@@ -3172,10 +3476,11 @@ function harvestPlant(plant) {
             strain: plant.strain,
             amount: harvestedAmount,
             quality: quality,
-            price: pricePerGram
+            price: pricePerGram,
+            ...mark
         });
 
-        addNotification(`✂️ Harvested ${harvestedAmount}g of ${plant.strain}!`, 'success');
+        addNotification(`✂️ Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
 
         // Collect 1-2 seeds from healthy female plants (70%+ health)
         if (plant.health >= 70) {
@@ -3184,10 +3489,11 @@ function harvestPlant(plant) {
                 player.inventory.seeds.push({
                     strain: plant.strain,
                     gender: 'female',
-                    quality: plant.health / 100
+                    quality: plant.health / 100,
+                    ...mark
                 });
             }
-            addNotification(`🌰 Also collected ${seedCount} ${plant.strain} seed(s)!`, 'success');
+            addNotification(`🌰 Also collected ${seedCount} ${label} seed(s)!`, 'success', plant.strain);
         }
 
         if (!player.completedFirstHarvest) {
@@ -3201,10 +3507,11 @@ function harvestPlant(plant) {
             player.inventory.seeds.push({
                 strain: plant.strain,
                 gender: 'male',
-                quality: plant.health / 100
+                quality: plant.health / 100,
+                ...mark
             });
         }
-        addNotification(`🌰 Collected ${seedCount} ${plant.strain} seeds from male plant!`, 'success');
+        addNotification(`🌰 Collected ${seedCount} ${label} seeds from male plant!`, 'success', plant.strain);
     }
 
     // Remove plant
@@ -3223,16 +3530,20 @@ function plantNewSeed() {
 }
 
 // === SEED SELECTION SCREEN ===
-function plantSeedOfStrain(strainName) {
+function plantSeedOfStrain(strainName, frostPlus) {
     playButtonSFX();
-    let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName);
+    let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName && !!s.frostPlus === frostPlus);
     if (seedIndex !== -1) {
         let seed = player.inventory.seeds.splice(seedIndex, 1)[0];
-        plants.push(new Plant(seed.strain, growLocation, width / 2, height / 2));
-        addNotification(`🌱 Planted ${seed.strain} seed!`, 'success');
+        let plant = new Plant(seed.strain, growLocation, width / 2, height / 2);
+        plant.frostPlus = frostPlus;
+        plants.push(plant);
+        addNotification(`🌱 Planted ${seed.strain} seed!`, 'success', seed.strain);
         gameState = 'growing';
     }
 }
+
+let seedTab = 'all';
 
 function drawSeedSelectScreen() {
     background(30, 35, 30);
@@ -3240,45 +3551,43 @@ function drawSeedSelectScreen() {
     buttons = [];
 
     const m = metrics();
-    const counts = {};
-    for (let seed of player.inventory.seeds) counts[seed.strain] = (counts[seed.strain] || 0) + 1;
-    const strainNames = Object.keys(counts);
+    // One card per strain, with FROST+ seeds kept apart from ordinary ones
+    const groups = {};
+    for (let seed of player.inventory.seeds) {
+        const id = seed.strain + (seed.frostPlus ? '+' : '');
+        groups[id] = groups[id] || { name: seed.strain, frostPlus: !!seed.frostPlus, count: 0 };
+        groups[id].count++;
+    }
+    const all = Object.values(groups);
+    const frosty = all.filter(g => g.frostPlus);
+    const tabbed = frosty.length > 0; // Only worth the space once there is something to filter
+    const tab = tabbed ? seedTab : 'all';
+    const shown = tab === 'frost' ? frosty : all;
+    const total = list => list.reduce((sum, g) => sum + g.count, 0);
 
     // The page label depends on the grid, which only depends on the header height
-    const measure = drawHeader('', ' ');
-    const area = { ...measure, h: measure.h - m.btn - m.gap };
-    const grid = gridLayout(area, strainNames.length, 150 * m.k, 128 * m.k, 220 * m.k, 230 * m.k);
-    const { page, items } = pageOf('seeds', strainNames.length, grid);
+    const area = drawHeader('', ' ');
+    area.h -= m.btn + m.gap;
+    if (tabbed) {
+        const used = drawTabs(area.y, [{ id: 'all', label: `ALL (${total(all)})` }, { id: 'frost', label: `❄️ FROST+ (${total(frosty)})` }],
+            tab, id => { seedTab = id; });
+        area.y += used;
+        area.h -= used;
+    }
+    const key = tab === 'frost' ? 'seeds-frost' : 'seeds';
+    const grid = gridLayout(area, shown.length, 150 * m.k, 160 * m.k, 250 * m.k, 250 * m.k);
+    const { page, items } = pageOf(key, shown.length, grid);
     drawHeader('🌰 SELECT SEED TO PLANT', `Seeds Available: ${player.inventory.seeds.length}${pageLabel(page, grid)}`, [150, 255, 150]);
 
-    for (let { index, cell: r } of items) {
-        const strainName = strainNames[index];
-        const strain = strainDatabase[strainName];
-        const btnY = r.y + r.h - m.btn - 6;
-        drawCard(r, [40, 50, 40], strain.color);
-
-        textFont('Carter One');
-        fill(255);
-        textAlign(CENTER, CENTER);
-        fitText(strainName, r.x + r.w / 2, r.y + 14 * m.k, r.w - 16, 14 * m.k);
-
-        const top = r.y + 26 * m.k;
-        const infoH = btnY - top - 4;
-        const swatch = min(infoH * 0.6, 40 * m.k);
-        fill(...strain.color);
-        ellipse(r.x + 10 + swatch / 2, top + infoH / 2, swatch, swatch);
-
-        const textX = r.x + swatch + 18;
-        textAlign(LEFT, CENTER);
-        fill(220);
-        [`Seeds: ${counts[strainName]}`, `Potency: ${strain.potency}%`, `Difficulty: ${strain.difficulty}`, `Growth: ${strain.growthRate}x`]
-            .forEach((line, i) => fitText(line, textX, top + infoH * (i + 0.5) / 4, r.x + r.w - textX - 6, min(13 * m.k, infoH / 4 * 0.85), 8));
-
-        buttons.push(new Button(r.x + 8, btnY, r.w - 16, m.btn, '🌱 PLANT',
-            () => plantSeedOfStrain(strainName), [76, 175, 80], 'plant-' + strainName));
+    for (let { index, cell } of items) {
+        const g = shown[index];
+        drawStrainCard(cell, {
+            screen: 'seeds', ...g,
+            action: { label: '🌱 PLANT', id: `plant-${g.name}${g.frostPlus ? '+' : ''}`, run: () => plantSeedOfStrain(g.name, g.frostPlus) }
+        });
     }
 
-    drawFooter('seeds', grid, page, [{ id: 'escape', label: '⬅️ CANCEL', color: [150, 100, 100], action: () => {
+    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ CANCEL', color: [150, 100, 100], action: () => {
         playButtonSFX();
         gameState = 'growing';
     } }]);
@@ -3313,16 +3622,8 @@ function drawShop() {
     const { page, items: visible } = pageOf(key, count, grid);
     drawHeader('🏪 GROW SHOP', `💰 Balance: $${player.money}${pageLabel(page, grid)}`, [255, 215, 0]);
 
-    const f = footerArea();
-    const tabW = (f.w - m.gap) / 2;
-    [['buy', '🛒 BUY SUPPLIES'], ['sell', `🌿 SELL HARVEST (${player.harvestedWeed.length})`]].forEach(([tab, label], i) => {
-        const btn = new Button(f.x + i * (tabW + m.gap), tabY, tabW, m.btn, label, () => {
-            playButtonSFX();
-            shopTab = tab;
-        }, shopTab === tab ? [76, 175, 80] : [60, 75, 65], 'tab-' + tab);
-        btn.selected = shopTab === tab;
-        buttons.push(btn);
-    });
+    drawTabs(tabY, [{ id: 'buy', label: '🛒 BUY SUPPLIES' }, { id: 'sell', label: `🌿 SELL HARVEST (${player.harvestedWeed.length})` }],
+        shopTab, id => { shopTab = id; });
 
     textFont('Carter One');
     textStyle(NORMAL);
@@ -3339,9 +3640,12 @@ function drawShop() {
             drawCard(r, [30, 50, 30], [139, 195, 74]);
             fill(200, 255, 200);
             textAlign(LEFT, CENTER);
-            const textW = r.w - btnW - 26;
-            fitText(`🌿 ${weed.strain}`, r.x + 10, r.y + r.h * 0.32, textW, 14 * m.k);
-            fitText(`${weed.amount}g (${weed.quality}% quality)`, r.x + 10, r.y + r.h * 0.7, textW, 13 * m.k);
+            const badge = r.h - 10;
+            drawStrainBadge(weed.strain, r.x + 6 + badge / 2, r.y + r.h / 2, badge);
+            const textX = r.x + badge + 13;
+            const textW = r.w - btnW - badge - 26;
+            fitText(weed.strain, textX, r.y + r.h * 0.32, textW, 14 * m.k);
+            fitText(`${weed.frostPlus ? 'FROST+ • ' : ''}${weed.amount}g (${weed.quality}% quality)`, textX, r.y + r.h * 0.7, textW, 13 * m.k);
             buttons.push(new Button(r.x + r.w - btnW - 6, r.y + (r.h - m.btn) / 2, btnW, m.btn,
                 `SELL $${weed.amount * weed.price}`, () => sellWeed(index), [139, 195, 74], 'sell-' + index));
         } else {
@@ -3552,6 +3856,8 @@ function drawSettingsMenu() {
 }
 
 // === STRAIN LIST MENU ===
+let strainTab = 'all';
+
 function drawStrainListMenu() {
     background(25, 30, 35);
     push();
@@ -3560,50 +3866,39 @@ function drawStrainListMenu() {
     const m = metrics();
     const allStrains = Object.keys(strainDatabase);
     const fromTitle = previousGameState === 'titleScreen';
-    const unlockedNames = (fromTitle && titleSavedUnlocks) || player.unlockedStrains;
-    const measure = drawHeader('', ' ');
-    const area = { ...measure, h: measure.h - m.btn - m.gap };
-    const grid = gridLayout(area, allStrains.length, 150 * m.k, 112 * m.k, 260 * m.k, 200 * m.k);
-    const { page, items } = pageOf('strains', allStrains.length, grid);
+    const owner = (fromTitle && titleSavedPlayer) || player;
+    const unlocked = allStrains.filter(name => owner.unlockedStrains.includes(name));
+    const locked = allStrains.filter(name => !owner.unlockedStrains.includes(name));
+    const frosty = frostPlusStrains(owner);
+    const shown = { all: allStrains, unlocked, locked }[strainTab];
+
+    const area = drawHeader('', ' ');
+    area.h -= m.btn + m.gap;
+    const used = drawTabs(area.y, [
+        { id: 'all', label: `ALL (${allStrains.length})` },
+        { id: 'unlocked', label: `UNLOCKED (${unlocked.length})` },
+        { id: 'locked', label: `LOCKED (${locked.length})` }
+    ], strainTab, id => { strainTab = id; });
+    area.y += used;
+    area.h -= used;
+
+    const key = strainTab === 'all' ? 'strains' : 'strains-' + strainTab;
+    const grid = gridLayout(area, shown.length, 150 * m.k, 98 * m.k, 260 * m.k, 220 * m.k);
+    const { page, items } = pageOf(key, shown.length, grid);
     drawHeader('🧬 STRAIN COLLECTION',
-        `Unlocked: ${unlockedNames.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
+        `Unlocked: ${unlocked.length} / ${allStrains.length}${pageLabel(page, grid)}`, [255, 215, 0]);
 
-    textFont('Carter One');
-    textStyle(NORMAL);
-    for (let { index, cell: r } of items) {
-        const strainName = allStrains[index];
-        const strain = strainDatabase[strainName];
-        const unlocked = unlockedNames.includes(strainName);
-        if (unlocked) drawCard(r, [40, 60, 40], [80, 255, 100]);
-        else drawCard(r, [30, 30, 35], [80, 80, 90]);
-
-        fill(255);
-        textAlign(CENTER, CENTER);
-        fitText(unlocked ? strainName : '🔒 ???', r.x + r.w / 2, r.y + 15 * m.k, r.w - 12, 14 * m.k);
-
-        const top = r.y + 28 * m.k;
-        const bodyH = r.y + r.h - top - 6;
-        if (unlocked) {
-            const swatch = min(bodyH * 0.45, 44 * m.k);
-            const leafIcon = strain.leafShape === 'wide' ? '🍃' : strain.leafShape === 'narrow' ? '🌿' : '🌱';
-            fill(...strain.color);
-            ellipse(r.x + 10 + swatch / 2, top + bodyH * 0.3, swatch, swatch);
-            fill(255);
-            textSize(swatch * 0.5);
-            text(leafIcon, r.x + 10 + swatch / 2, top + bodyH * 0.78);
-
-            const textX = r.x + swatch + 18;
-            textAlign(LEFT, CENTER);
-            fill(210);
-            [`Potency: ${strain.potency}%`, `Rarity: ${strain.rarity}`, `Diff: ${strain.difficulty}`, `$${strain.price}/g`]
-                .forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / 4, r.x + r.w - textX - 6, min(13 * m.k, bodyH / 4 * 0.85)));
-        } else {
-            fill(190, 190, 210);
-            fitParagraph(strain.hint || 'Unlock by breeding', { x: r.x + 7, y: top, w: r.w - 14, h: bodyH }, 12 * m.k);
-        }
+    if (shown.length === 0) {
+        textFont('Carter One');
+        fill(200, 255, 200);
+        fitParagraph('Every strain is unlocked!', area, 18 * m.k);
+    }
+    for (let { index, cell } of items) {
+        const name = shown[index];
+        drawStrainCard(cell, { screen: 'strains', name, locked: locked.includes(name), frostPlus: frosty.includes(name) });
     }
 
-    drawFooter('strains', grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
+    drawFooter(key, grid, page, [{ id: 'escape', label: '⬅️ BACK', color: [100, 100, 150], action: () => {
         playButtonSFX();
         gameState = fromTitle ? 'titleScreen' : 'paused';
     } }]);
@@ -3660,8 +3955,7 @@ function drawHybridizationScreen() {
         const top = r.y + 26 * m.k;
         const bodyH = btnY - top - 4;
         const swatch = min(bodyH * 0.6, 50 * m.k);
-        fill(...plant.baseColor);
-        ellipse(r.x + 10 + swatch / 2, top + bodyH / 2, swatch, swatch);
+        drawStrainBadge(plant.strain, r.x + 10 + swatch / 2, top + bodyH / 2, swatch);
         const textX = r.x + swatch + 18;
         textAlign(LEFT, CENTER);
         fill(210);
