@@ -3739,6 +3739,7 @@ function parseBackup(raw) {
 // offers a new release without interrupting play.
 const RESUME_KEY = 'cannaCultivatorResume'; // A game that could not go in the save slot, kept through an update
 const UPDATE_CHECK_MS = 30 * 60 * 1000;
+const RETRY_MS = 60 * 1000; // After a download that failed. Doubles each time, up to the above.
 
 const app = {
     offline: 'serviceWorker' in navigator ? 'starting' : 'unsupported', // starting, downloading, ready, failed, unsupported
@@ -3751,6 +3752,8 @@ const app = {
 };
 let registration = null;
 let lastUpdateCheck = 0;
+let failedDownloads = 0; // In a row
+const watchedWorkers = new WeakSet();
 let appNotices = []; // Held until the title is on screen, where they can be read
 
 function tellPlayer(message, type) {
@@ -3777,15 +3780,22 @@ async function startApp() {
     workers.addEventListener('message', ({ data }) => {
         if (data.type === 'progress') app.progress = `${data.done} of ${data.total}`;
     });
+    await registerWorker();
+    setInterval(checkForUpdate, RETRY_MS);
+}
+
+// Also starts a first download over: the browser forgets a worker that never finished installing
+async function registerWorker() {
+    lastUpdateCheck = Date.now();
     try {
-        registration = await workers.register('sw.js', { scope: './', updateViaCache: 'none' });
+        registration = await navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' });
         if (!registration) throw new Error('Blocked by the browser');
     } catch (e) {
         console.log('Offline play unavailable:', e);
         app.offline = 'failed';
+        failedDownloads++;
         return;
     }
-    lastUpdateCheck = Date.now();
     if (registration.waiting && registration.active) offerUpdateSoon('waiting');
     if (registration.installing) watchDownload(registration.installing);
     registration.addEventListener('updatefound', () => watchDownload(registration.installing));
@@ -3793,12 +3803,22 @@ async function startApp() {
 }
 
 function watchDownload(worker) {
+    if (!worker || watchedWorkers.has(worker)) return;
+    watchedWorkers.add(worker);
     const first = !registration.active;
+    let arrived = false;
     if (first) app.offline = 'downloading';
     worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && !first) offerUpdateSoon('waiting');
+        if (worker.state === 'installed') {
+            arrived = true;
+            failedDownloads = 0;
+            if (!first) offerUpdateSoon('waiting');
+        }
         if (worker.state === 'activated') checkPack(worker, first);
-        if (worker.state === 'redundant' && app.offline === 'downloading') app.offline = 'failed';
+        if (worker.state === 'redundant' && !arrived) { // What did arrive is kept, and the next try goes on from it
+            failedDownloads++;
+            if (first) app.offline = 'failed';
+        }
     });
 }
 
@@ -3824,15 +3844,26 @@ function offlineLabel() {
     }[app.offline];
 }
 
+// Look for a new release, or pick up a download that failed. Often called, seldom acts.
 function checkForUpdate() {
-    if (!registration || Date.now() - lastUpdateCheck < UPDATE_CHECK_MS) return;
+    const wait = failedDownloads ? min(UPDATE_CHECK_MS, RETRY_MS * 2 ** (failedDownloads - 1)) : UPDATE_CHECK_MS;
+    if (!lastUpdateCheck || Date.now() - lastUpdateCheck < wait) return;
+    if (!registration || !registration.active) {
+        if (app.offline === 'failed') registerWorker();
+        return;
+    }
     lastUpdateCheck = Date.now();
+    if (app.offline === 'failed') checkPack(registration.active, true);
     registration.update().catch(() => console.log('Update check skipped: no connection'));
 }
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) checkForUpdate();
 });
-setInterval(checkForUpdate, UPDATE_CHECK_MS);
+window.addEventListener('online', () => {
+    if (!lastUpdateCheck) return; // Not started yet
+    lastUpdateCheck = 1; // Whatever was waiting need not wait longer
+    checkForUpdate();
+});
 
 // --- Updating ---
 function offerUpdateSoon(state) {
