@@ -1,5 +1,5 @@
 // === GAME STATE ===
-let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements
+let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData
 const newPlayer = () => ({
     money: 500,
     inventory: {
@@ -1923,6 +1923,12 @@ function frostResistance(strain) {
 }
 
 // === PLANT CLASS ===
+function stageAt(strain, age) {
+    if (age < 1000) return 'seedling';
+    if (age < 3000) return 'vegetative';
+    return age < 3000 + strainDatabase[strain].flowering * 3 ? 'flowering' : 'harvest';
+}
+
 class Plant {
     constructor(strain, location, x, y) {
         this.strain = strain;
@@ -2087,10 +2093,7 @@ class Plant {
         this.age += timeSpeed;
         
         // Update growth stage - MUCH slower progression
-        if (this.age < 1000) this.stage = 'seedling';
-        else if (this.age < 3000) this.stage = 'vegetative';
-        else if (this.age < 3000 + strainDatabase[this.strain].flowering * 3) this.stage = 'flowering';
-        else this.stage = 'harvest';
+        this.stage = stageAt(this.strain, this.age);
 
         // Growth - slower and more observable
         if (this.health > 50 && this.stage !== 'harvest') {
@@ -3162,34 +3165,362 @@ function updateWeather() {
 }
 
 // === SAVE/LOAD SYSTEM ===
-let ownsSave = false; // The stored save, if any, is an earlier point in this same game
+// There is one save slot. A run is one playthrough, from choosing a starter onwards, and has an id
+// that stays with it through saves, reloads, exports and imports. A run may write to the slot
+// without asking only while the slot is empty or holds exactly what this page last read or wrote
+// there. Anything else in it is another run, a newer save from another tab, or something
+// unreadable, and only the player can choose to replace those.
+const SAVE_KEY = 'cannaCultivatorSave';
+const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
+const SAVE_VERSION = 2; // 1: saves without a version, run id or revision
+const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
+
+let runId = null; // null when no game is being played
+let runRevision = 0; // Goes up with every save of the run
+let slotText = null; // What this run last read from or wrote to the slot
 let progressSaved = false; // Nothing has happened since the last save
+let saveWarning = null; // Trouble the player has been told about: 'failed' or 'lost'
+
+function newRunId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); // Only on secure pages
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// A save from before run ids gets one from its own text, so that every tab gives it the same one
+function legacyRunId(raw) {
+    let hash = 5381;
+    for (let i = 0; i < raw.length; i++) hash = (hash * 33 + raw.charCodeAt(i)) >>> 0;
+    return `legacy-${hash.toString(36)}-${raw.length}`;
+}
 
 function gameSummary(money, time, plantCount) {
     return `Day ${floor(time / DAY_TICKS)} • $${money.toLocaleString('en-US')} • ${plantCount} plant${plantCount === 1 ? '' : 's'}`;
 }
 
-// Saving over this game's own save is routine. Saving over another game asks first.
+function liveSummary() {
+    return gameSummary(player.money, gameTime, plants.length);
+}
+
+// --- Reading ---
+// Turn save text into { status, save }. status is 'ok', 'damaged' or 'newer' (made by a later
+// version of the game). The save is a fresh, complete copy with every value in range, or null.
+function parseSave(raw) {
+    try {
+        const data = JSON.parse(raw);
+        if (data && Number.isFinite(data.version) && data.version > SAVE_VERSION) return { status: 'newer', save: null };
+        return { status: 'ok', save: normalizeSave(data, raw) };
+    } catch (e) {
+        return { status: 'damaged', save: null };
+    }
+}
+
+// Throws if the save lacks something that cannot be made up without losing what the player had.
+// Smaller gaps, common in older saves, are filled in.
+function normalizeSave(data, raw) {
+    const need = (ok, what) => {
+        if (!ok) throw new Error(`Bad save: ${what}`);
+    };
+    const num = (value, fallback, low = 0, high = Infinity) => Number.isFinite(value) ? min(high, max(low, value)) : fallback;
+    const known = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const gender = value => value === 'male' || value === 'female' ? value : null;
+    const mark = item => item.frostPlus === true ? { frostPlus: true } : {};
+
+    need(object(data) && object(data.player) && object(data.player.inventory), 'player');
+    const from = data.player;
+    const stock = from.inventory;
+    need(Number.isFinite(from.money), 'money');
+    need(Number.isFinite(data.gameTime), 'time');
+    need(object(stock.nutrients) && object(stock.lights) && object(data.weather), 'stock or weather');
+    need(Array.isArray(stock.seeds) && stock.seeds.every(seed => object(seed) && known(seed.strain)), 'seeds');
+    need(Array.isArray(from.harvestedWeed) && from.harvestedWeed.every(weed => object(weed) && known(weed.strain)), 'harvest');
+    need(Array.isArray(from.unlockedStrains), 'strains');
+    need(Array.isArray(data.plants) && data.plants.length <= maxPlants &&
+        data.plants.every(plant => object(plant) && known(plant.strain) && object(plant.nutrients)), 'plants');
+
+    const start = newPlayer();
+    const owner = {
+        money: num(from.money, 0),
+        inventory: {
+            seeds: stock.seeds.map(seed => ({ strain: seed.strain, gender: gender(seed.gender), quality: num(seed.quality, 1, 0, 1), ...mark(seed) })),
+            nutrients: Object.fromEntries(Object.keys(start.inventory.nutrients).map(name => [name, num(stock.nutrients[name], 0)])),
+            pesticide: num(stock.pesticide, 0),
+            water: num(stock.water, 0),
+            lights: { type: stock.lights.power >= 150 ? 'advanced' : 'basic', power: num(stock.lights.power, 100, 100, 150) }
+        },
+        harvestedWeed: from.harvestedWeed.map(weed => ({
+            strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
+        })),
+        completedFirstHarvest: from.completedFirstHarvest === true,
+        unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
+    };
+    if (Array.isArray(from.frostPlusStrains)) owner.frostPlusStrains = [...new Set(from.frostPlusStrains.filter(known))];
+
+    const growLocation = [data.growLocation, data.plants.length && data.plants[0].location].find(place => place === 'indoor' || place === 'outdoor') || 'indoor';
+    const grown = data.plants.map(plant => {
+        const age = num(plant.age, 0);
+        const size = num(plant.height, 20, 1, 1000);
+        return {
+            strain: plant.strain,
+            location: plant.location === 'indoor' || plant.location === 'outdoor' ? plant.location : growLocation,
+            x: num(plant.x, 0),
+            y: num(plant.y, 0),
+            age,
+            stage: ['seedling', 'vegetative', 'flowering', 'harvest'].includes(plant.stage) ? plant.stage : stageAt(plant.strain, age),
+            health: num(plant.health, 100, 0, 100),
+            height: size,
+            width: num(plant.width, size * 0.4, 1, 1000),
+            gender: gender(plant.gender) || 'female',
+            nutrients: Object.fromEntries(Object.keys(start.inventory.nutrients).map(name => [name, num(plant.nutrients[name], 50, 0, 100)])),
+            water: num(plant.water, 80, 0, 100),
+            light: num(plant.light, 100, 0, 150),
+            pests: num(plant.pests, 0, 0, 100),
+            yield: num(plant.yield, 0),
+            potency: num(plant.potency, strainDatabase[plant.strain].potency, 0, 100),
+            // Left missing if the save has none, for regrowBuds()
+            buds: Array.isArray(plant.buds) ? plant.buds.filter(object).slice(0, 16) : undefined,
+            lastWatered: num(plant.lastWatered, 0),
+            lastFed: num(plant.lastFed, 0),
+            frostPlus: plant.frostPlus === true,
+            frostExposure: num(plant.frostExposure, 0, 0, 100),
+            frostDamage: num(plant.frostDamage, 0, 0, 100)
+        };
+    });
+
+    const isNew = !object(from.achievements);
+    if (!isNew) owner.achievements = from.achievements;
+    owner.achievements = achievementRecord(owner, grown.length);
+    const sky = data.weather;
+    const calm = newWeather();
+    const version = Number.isFinite(data.version) ? data.version : 1;
+    return {
+        version,
+        runId: typeof data.runId === 'string' && data.runId.length > 0 && data.runId.length <= 80 ? data.runId : legacyRunId(raw),
+        revision: floor(num(data.revision, 0, 0, Number.MAX_SAFE_INTEGER - 1)),
+        savedAt: Number.isFinite(data.savedAt) ? data.savedAt : null,
+        player: owner,
+        plants: grown,
+        gameTime: num(data.gameTime, 0),
+        dayNightCycle: num(data.dayNightCycle, 0),
+        growLocation,
+        selectedStrain: known(data.selectedStrain) ? data.selectedStrain : STARTER_STRAINS[0],
+        weather: {
+            current: ['clear', 'cloudy', 'rainy', 'frost'].includes(sky.current) ? sky.current : calm.current,
+            temperature: num(sky.temperature, calm.temperature, -100, 200),
+            humidity: num(sky.humidity, calm.humidity, 0, 100),
+            cloudCover: num(sky.cloudCover, 0, 0, 1),
+            rainIntensity: num(sky.rainIntensity, 0, 0, 1),
+            frostWarning: sky.frostWarning === true
+        },
+        audioSettings: data.audioSettings
+    };
+}
+
+// The text under a key: null when there is none, undefined when the browser blocks storage
+function readStored(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch (e) {
+        return undefined;
+    }
+}
+
+// What the slot holds now: { raw, status, summary, savedAt, runId }, where status is 'empty',
+// 'blocked' or as parseSave has it. Asked every frame by the title, so parsed only on change.
+let slotSeen = null;
+function saveSlot() {
+    const raw = readStored(SAVE_KEY);
+    if (slotSeen && slotSeen.raw === raw) return slotSeen;
+    if (raw === null || raw === undefined) return slotSeen = { raw, status: raw === null ? 'empty' : 'blocked', summary: '' };
+    const { status, save } = parseSave(raw);
+    return slotSeen = save ? {
+        raw, status, savedAt: save.savedAt, runId: save.runId,
+        summary: gameSummary(save.player.money, save.gameTime, save.plants.length)
+    } : { raw, status, summary: status === 'newer' ? 'From a newer version' : 'Cannot be read' };
+}
+
+function hasSavedGame() {
+    return saveSlot().status === 'ok';
+}
+
+// A fresh copy of the saved game, or null when there is none that can be used
+function readSave() {
+    const raw = readStored(SAVE_KEY);
+    return raw ? parseSave(raw).save : null;
+}
+
+// --- Writing ---
+function ownsSlot() {
+    const { raw } = saveSlot();
+    return raw === null || (slotText !== null && raw === slotText);
+}
+
+function buildSave() {
+    return {
+        version: SAVE_VERSION,
+        runId,
+        revision: runRevision + 1,
+        savedAt: Date.now(),
+        player: player,
+        plants: plants.map(p => ({
+            strain: p.strain,
+            location: p.location,
+            x: p.x,
+            y: p.y,
+            age: p.age,
+            stage: p.stage,
+            health: p.health,
+            height: p.height,
+            width: p.width,
+            gender: p.gender,
+            nutrients: p.nutrients,
+            water: p.water,
+            light: p.light,
+            pests: p.pests,
+            yield: p.yield,
+            potency: p.potency,
+            buds: p.buds, // Counted for the yield
+            lastWatered: p.lastWatered,
+            lastFed: p.lastFed,
+            // Left out of the save unless set
+            frostPlus: p.frostPlus || undefined,
+            frostExposure: p.frostExposure || undefined,
+            frostDamage: p.frostDamage || undefined
+        })),
+        gameTime: gameTime,
+        dayNightCycle: dayNightCycle,
+        growLocation: growLocation,
+        selectedStrain: selectedStrain,
+        weather: weather,
+        audioSettings: audioSettings
+    };
+}
+
+// Put text in the slot, keeping the good save it replaces as the backup. A write either happens
+// whole or leaves the slot as it was; returns whether it happened.
+function writeSlot(text) {
+    const before = saveSlot();
+    const put = () => {
+        localStorage.setItem(SAVE_KEY, text);
+        if (localStorage.getItem(SAVE_KEY) !== text) throw new Error('The save did not stay');
+    };
+    try {
+        if (before.status === 'ok') localStorage.setItem(BACKUP_KEY, before.raw);
+    } catch (e) { /* No room for a backup: the save itself matters more */ }
+    try {
+        put();
+        return true;
+    } catch (e) {
+        try {
+            // Room may be short because of the backup. The slot is still good, so let that go.
+            if (before.status === 'ok') {
+                localStorage.removeItem(BACKUP_KEY);
+                put();
+                return true;
+            }
+        } catch (e) { /* Reported below */ }
+        console.error('Save failed:', e);
+        return false;
+    }
+}
+
+// Write this run to the slot, whatever is there. Callers have checked ownsSlot() or asked.
+function storeRun() {
+    const text = JSON.stringify(buildSave());
+    if (!writeSlot(text)) return false;
+    runRevision++;
+    slotText = text;
+    progressSaved = true;
+    saveWarning = null;
+    return true;
+}
+
+function saveGame() {
+    if (storeRun()) {
+        addNotification('💾 Game saved successfully!', 'success');
+        return true;
+    }
+    addNotification(saveTrouble(), 'error');
+    return false;
+}
+
+function saveTrouble() {
+    return saveSlot().status === 'blocked' ? '❌ This browser blocks saving. Export from Settings.'
+        : '❌ Not saved: storage is full or failing. Export from Settings.';
+}
+
+// Quiet autosave, for moments worth keeping. Never per frame, and never over anything but this
+// run's own latest save. Trouble is mentioned once, not at every checkpoint.
+function checkpoint() {
+    if (runId === null || noticeLostSlot()) return;
+    const blocked = saveSlot().status === 'blocked';
+    if (!blocked && (!ownsSlot() || storeRun())) return;
+    if (saveWarning === 'failed') return;
+    saveWarning = 'failed';
+    addNotification(saveTrouble(), 'error');
+}
+
+// True if another tab has written to the slot since this run last did
+function noticeLostSlot() {
+    const { raw, status } = saveSlot();
+    if (runId === null || slotText === null || status === 'blocked' || raw === null || raw === slotText) return false;
+    if (saveWarning !== 'lost') {
+        saveWarning = 'lost';
+        addNotification('⚠️ Another tab changed the save. Autosave is off here.', 'warning');
+    }
+    return true;
+}
+
+window.addEventListener('storage', e => {
+    if (e.key === SAVE_KEY) noticeLostSlot();
+});
+
+// Best effort: phones may close a background page without another word
+function flushRun() {
+    if (!progressSaved) checkpoint();
+}
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushRun();
+});
+window.addEventListener('pagehide', flushRun);
+
+// Saving over this run's own save is routine. Anything else in the slot asks first.
 function requestSave() {
-    if (ownsSave || !hasSavedGame()) {
+    const slot = saveSlot();
+    if (slot.status === 'blocked' || ownsSlot()) {
         playButtonSFX();
         saveGame();
         return;
     }
+    const newer = slot.runId === runId;
     openModal({
-        title: 'Replace saved game?',
-        text: 'There is one save slot, and it holds a different game. Replacing it cannot be undone.',
-        rows: [['Saved game', saveCheck.summary], ['This game', gameSummary(player.money, gameTime, plants.length)]],
-        confirm: 'Replace save', danger: true, run: saveGame
+        title: newer ? 'Replace newer save?' : slot.status === 'ok' ? 'Replace saved game?' : 'Replace unreadable save?',
+        text: newer ? 'Another tab saved this game after this one did. Replacing that save cannot be undone.'
+            : slot.status === 'ok' ? 'There is one save slot, and it holds a different game. Replacing it cannot be undone.'
+            : 'The save slot holds something this game cannot read. You can export it from Settings first.',
+        rows: [['Saved game', slot.summary], ['This game', liveSummary()]],
+        confirm: 'Replace save', danger: true, run: () => ifSlotIs(slot.raw, saveGame, requestSave)
     });
+}
+
+// A confirmation holds only for the save it described
+function ifSlotIs(raw, run, otherwise) {
+    if (saveSlot().raw === raw) run();
+    else otherwise();
 }
 
 function requestQuit() {
     const leave = () => {
+        // Nothing of this run stays behind to mix with the saved game or the next one
+        player = newPlayer();
+        plants = [];
+        selectedPlant = null;
+        runId = slotText = null;
         gameState = 'titleScreen';
         gamePaused = false;
         switchToMenuMusic();
     };
+    flushRun();
     if (progressSaved) {
         playButtonSFX();
         leave();
@@ -3197,148 +3528,204 @@ function requestQuit() {
     }
     openModal({
         title: 'Leave this game?',
-        text: ownsSave ? 'Anything since your last save will be lost.' : 'This game has not been saved, so all of it will be lost.',
-        rows: [['This game', gameSummary(player.money, gameTime, plants.length)]],
+        text: slotText !== null ? 'Anything since your last save will be lost.' : 'This game has not been saved, so all of it will be lost.',
+        rows: [['This game', liveSummary()]],
         confirm: 'Leave game', danger: true, run: leave
     });
 }
 
-function saveGame() {
-    try {
-        let saveData = {
-            player: player,
-            plants: plants.map(p => ({
-                strain: p.strain,
-                location: p.location,
-                x: p.x,
-                y: p.y,
-                age: p.age,
-                stage: p.stage,
-                health: p.health,
-                height: p.height,
-                width: p.width,
-                gender: p.gender,
-                nutrients: p.nutrients,
-                water: p.water,
-                light: p.light,
-                pests: p.pests,
-                yield: p.yield,
-                potency: p.potency,
-                buds: p.buds, // Counted for the yield
-                lastWatered: p.lastWatered,
-                lastFed: p.lastFed,
-                // Left out of the save unless set
-                frostPlus: p.frostPlus || undefined,
-                frostExposure: p.frostExposure || undefined,
-                frostDamage: p.frostDamage || undefined
-            })),
-            gameTime: gameTime,
-            dayNightCycle: dayNightCycle,
-            growLocation: growLocation,
-            selectedStrain: selectedStrain,
-            weather: weather,
-            audioSettings: audioSettings
-        };
-
-        localStorage.setItem('cannaCultivatorSave', JSON.stringify(saveData));
-        ownsSave = progressSaved = true;
-        addNotification('💾 Game saved successfully!', 'success');
-        return true;
-    } catch (e) {
-        console.error('Save failed:', e);
-        addNotification('❌ Failed to save game!', 'error');
+// --- Loading ---
+function loadGame() {
+    const raw = readStored(SAVE_KEY);
+    const { status, save } = raw ? parseSave(raw) : { status: 'empty', save: null };
+    if (!save) {
+        addNotification(raw === undefined ? '❌ This browser blocks saved games.' : status === 'empty' ? '❌ No saved game found!'
+            : '❌ The saved game cannot be read. See Save data in Settings.', 'error');
         return false;
     }
+    return applySave(save, raw, '📂 Game loaded successfully!');
 }
 
-function loadGame() {
+// Make a save from parseSave() the live game. raw: the slot text it came from, or null if it is
+// not in the slot. Everything that could fail happens before the live game is touched.
+function applySave(save, raw, message) {
+    let grown;
     try {
-        const saveData = readSave();
-        if (!saveData) {
-            addNotification('❌ No saved game found!', 'error');
-            return false;
-        }
-
-        // Restore player data
-        player = saveData.player;
-        const credited = loadAchievements(saveData);
-        gameTime = saveData.gameTime;
-        dayNightCycle = saveData.dayNightCycle || 0;
-        resetSkyCues();
-        growLocation = saveData.growLocation;
-        selectedStrain = saveData.selectedStrain;
-        weather = saveData.weather;
-
-        restoreAudioSettings(saveData);
-
-        // Restore plants
-        plants = [];
-        selectedPlant = null;
-        for (let pData of saveData.plants) {
-            let plant = new Plant(pData.strain, pData.location, pData.x, pData.y);
-            plant.age = pData.age;
-            plant.stage = pData.stage;
-            plant.health = pData.health;
-            plant.height = pData.height;
-            plant.width = pData.width;
-            plant.gender = pData.gender;
-            plant.nutrients = pData.nutrients;
-            plant.water = pData.water;
-            plant.light = pData.light;
-            plant.pests = pData.pests;
-            plant.yield = pData.yield;
-            plant.potency = pData.potency;
-            plant.lastWatered = pData.lastWatered;
-            plant.lastFed = pData.lastFed;
-            if (Array.isArray(pData.buds)) plant.buds = pData.buds;
+        grown = save.plants.map(data => {
+            const { buds, ...rest } = data;
+            const plant = Object.assign(new Plant(data.strain, data.location, data.x, data.y), rest);
+            if (buds) plant.buds = buds;
             else plant.regrowBuds();
-            plant.frostPlus = !!pData.frostPlus;
-            plant.frostExposure = pData.frostExposure || 0;
-            plant.frostDamage = pData.frostDamage || 0;
-            plants.push(plant);
-        }
-
-        gameState = 'growing';
-        ownsSave = true;
-        switchToGameplayMusic();
-        addNotification('📂 Game loaded successfully!', 'success');
-        if (credited.length) announceAchievements(credited, ' credited from your save');
-        return true;
+            return plant;
+        });
     } catch (e) {
         console.error('Load failed:', e);
         addNotification('❌ Failed to load game!', 'error');
         return false;
     }
+
+    // Credit anything the save already proves
+    const credited = earnAchievements(save.player.achievements, save.player, null);
+    player = save.player;
+    plants = grown;
+    selectedPlant = selectedParentPlant1 = selectedParentPlant2 = null;
+    gameTime = save.gameTime;
+    dayNightCycle = save.dayNightCycle;
+    growLocation = save.growLocation;
+    selectedStrain = save.selectedStrain;
+    weather = save.weather;
+    resetSkyCues();
+    restoreAudioSettings(save);
+
+    runId = save.runId;
+    runRevision = save.revision;
+    slotText = raw;
+    saveWarning = null;
+    progressSaved = raw !== null;
+    gamePaused = false;
+    gameState = 'growing';
+    switchToGameplayMusic();
+    addNotification(message, 'success');
+    if (credited.length) announceAchievements(credited, ' credited from your save');
+    if (raw !== null && (credited.length || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
+    return true;
 }
 
-// The parsed save, or null when it is missing or lacks something loadGame depends on
-function readSave() {
-    try {
-        const save = JSON.parse(localStorage.getItem('cannaCultivatorSave'));
-        const inv = save.player.inventory;
-        const usable = Number.isFinite(save.player.money) && Array.isArray(inv.seeds) &&
-            inv.seeds.every(s => strainDatabase[s.strain]) && inv.nutrients && inv.lights &&
-            Array.isArray(save.player.harvestedWeed) && Array.isArray(save.player.unlockedStrains) &&
-            Number.isFinite(save.gameTime) && save.weather &&
-            Array.isArray(save.plants) && save.plants.every(p => strainDatabase[p.strain] && p.nutrients);
-        return usable ? save : null;
-    } catch (e) {
-        return null; // No save, corrupt JSON, or storage blocked
-    }
+// --- Export, import and recovery ---
+let saveDataFrom = 'settings'; // Where Back goes
+
+function openSaveData(from) {
+    playButtonSFX();
+    saveDataFrom = from;
+    gameState = 'saveData';
 }
 
-let saveCheck = { raw: null, usable: false, summary: '' }; // The title asks every frame; only re-parse on change
-
-function hasSavedGame() {
-    let raw = null;
-    try {
-        raw = localStorage.getItem('cannaCultivatorSave');
-    } catch (e) { /* storage blocked */ }
-    if (raw !== saveCheck.raw) {
-        const save = readSave();
-        saveCheck = { raw, usable: save !== null, summary: save ? gameSummary(save.player.money, save.gameTime, save.plants.length) : '' };
+// The game being played, or else whatever the slot holds, readable or not
+function exportSave() {
+    playButtonSFX();
+    const text = runId !== null ? JSON.stringify(buildSave()) : saveSlot().raw;
+    if (!text) {
+        addNotification('There is no saved game to export', 'error');
+        return;
     }
-    return saveCheck.usable;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    link.download = `canna-cultivator-save-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    addNotification('💾 Save file exported', 'success');
+}
+
+let importInput = null; // Held so the browser cannot drop it while the file picker is open
+function chooseImport() {
+    playButtonSFX();
+    const input = importInput = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('change', async () => {
+        const file = input.files[0];
+        if (!file) return;
+        let text = null;
+        try {
+            if (file.size <= IMPORT_LIMIT) text = await file.text();
+        } catch (e) { /* Reported by offerImport */ }
+        if (gameState === 'saveData' && !modal) offerImport(text);
+    });
+    input.click();
+}
+
+function offerImport(text) {
+    const { status, save } = text === null ? { status: 'damaged' } : parseSave(text);
+    if (!save) {
+        addNotification(status === 'newer' ? '❌ That save needs a newer version. Reload this page first.' : '❌ That file is not a usable save. Nothing changed.', 'error');
+        return;
+    }
+    const slot = saveSlot();
+    const rows = [['Imported game', gameSummary(save.player.money, save.gameTime, save.plants.length)]];
+    if (slot.summary) rows.push(['Saved game', slot.summary]);
+    const replaces = slot.raw !== null && slot.status !== 'blocked';
+    const unsaved = runId !== null && !progressSaved;
+    openModal({
+        title: 'Import this save?',
+        text: `${replaces ? 'It replaces the game in the save slot.' : 'It becomes your saved game.'}${unsaved ? ' The game you are playing is not saved and will be lost.' : ''}`,
+        rows, confirm: replaces ? 'Replace save' : 'Import', danger: replaces || unsaved,
+        run: () => ifSlotIs(slot.raw, () => {
+            // If it cannot be stored it can still be played, as a run that does not own the slot
+            const stored = writeSlot(text);
+            if (applySave(save, stored ? text : null, '📂 Save imported') && !stored) addNotification(saveTrouble(), 'error');
+        }, () => offerImport(text))
+    });
+    lockInput();
+}
+
+function offerRestore() {
+    const raw = readStored(BACKUP_KEY);
+    const { save } = raw ? parseSave(raw) : { save: null };
+    if (!save) return;
+    const slot = saveSlot();
+    openModal({
+        title: 'Restore the backup?',
+        text: 'This puts back the last good save. Export the unreadable one first if you want to keep it.',
+        rows: [['Backup', gameSummary(save.player.money, save.gameTime, save.plants.length)], ['Saved game', slot.summary]],
+        confirm: 'Restore', run: () => ifSlotIs(slot.raw, () => {
+            if (writeSlot(raw)) addNotification('✅ Backup restored. Continue from the title.', 'success');
+            else addNotification(saveTrouble(), 'error');
+        }, offerRestore), focusAfter: 'escape'
+    });
+}
+
+function drawSaveDataScreen() {
+    push();
+    drawMenuBackdrop();
+    buttons = [];
+
+    const m = metrics();
+    const slot = saveSlot();
+    const playing = runId !== null;
+    const backup = !['ok', 'empty', 'blocked'].includes(slot.status) && !playing && readStored(BACKUP_KEY);
+    const inner = drawPanel(560 * m.k, 330 * m.k);
+    const area = drawHeader('Save data', null, inner);
+    const btnRows = 2;
+    const btnY = area.y + area.h - m.btn * btnRows - m.gap * (btnRows - 1);
+
+    const rows = [['Saved game', { empty: 'None yet', blocked: 'Blocked by this browser' }[slot.status] || slot.summary],
+        ['Last saved', slot.savedAt ? new Date(slot.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : slot.status === 'ok' ? 'Not recorded' : '—']];
+    if (playing) rows.push(['This game', `${liveSummary()} • ${progressSaved ? 'Saved' : 'Not saved'}`]);
+    textFont(UI_FONT);
+    noStroke();
+    const rowH = min(28 * m.k, (btnY - m.gap - area.y) * 0.62 / rows.length);
+    rows.forEach(([name, value], i) => drawStat(name, value, area.x, area.y + rowH * (i + 0.5), area.w, min(15 * m.k, rowH * 0.75)));
+    const noteY = area.y + rowH * rows.length;
+    fill(...UI.soft);
+    textStyle(NORMAL);
+    fitParagraph(slot.status === 'newer' ? 'This save was made by a newer version of the game. Reload the page to update.'
+        : slot.status === 'damaged' ? 'This save is damaged. Nothing will overwrite it unless you say so.'
+        : 'Saves stay in this browser. Export a file to keep a copy or move to another device.',
+        { x: area.x, y: noteY, w: area.w, h: btnY - m.gap - noteY }, 13 * m.k, 9);
+
+    const entries = [
+        ['export', playing ? 'Export this game' : 'Export save', 'secondary', exportSave, playing || !!slot.raw],
+        ['import', 'Import a file', 'secondary', chooseImport, true],
+        ...(backup && parseBackup(backup) ? [['restore', 'Restore backup', 'primary', offerRestore, true]] : []),
+        ['escape', '← Back', 'quiet', () => {
+            playButtonSFX();
+            gameState = saveDataFrom;
+        }, true]
+    ];
+    const half = (area.w - m.gap) / 2;
+    entries.forEach(([id, label, look, action, usable], i) => {
+        const last = i === entries.length - 1 && i % 2 === 0; // Alone on its row
+        const btn = new Button(area.x + (i % 2) * (half + m.gap), btnY + floor(i / 2) * (m.btn + m.gap), last ? area.w : half, m.btn, label, action, look, id);
+        btn.enabled = usable;
+        buttons.push(btn);
+    });
+    pop();
+}
+
+let backupSeen = { raw: null, usable: false }; // Parsed only on change
+function parseBackup(raw) {
+    if (raw !== backupSeen.raw) backupSeen = { raw, usable: parseSave(raw).status === 'ok' };
+    return backupSeen.usable;
 }
 
 // === VIEWPORT LAYOUT ===
@@ -3961,7 +4348,8 @@ function achievementRecord(owner, plantCount = 0) {
     const from = known ? saved.stats : legacyAchievementStats(owner, plantCount);
     const stats = {};
     for (let key of ACHIEVEMENT_STATS) stats[key] = Number.isFinite(from[key]) ? max(0, from[key]) : 0;
-    const earned = known && saved.earned && typeof saved.earned === 'object' && !Array.isArray(saved.earned) ? { ...saved.earned } : {};
+    const earned = known && saved.earned && typeof saved.earned === 'object' && !Array.isArray(saved.earned)
+        ? Object.fromEntries(Object.entries(saved.earned).map(([id, day]) => [id, Number.isFinite(day) ? day : null])) : {};
     return { version: 1, stats, earned };
 }
 
@@ -3972,60 +4360,32 @@ function earnAchievements(record, owner, day) {
     return fresh;
 }
 
-// A game started without loading carries on the record in the save it would replace
-function ensureAchievements() {
-    if (player.achievements) return;
+// Achievements last beyond one run: a new one starts from a copy of the saved game's record. The
+// saved game itself is not touched.
+function carriedAchievements() {
     const save = readSave();
-    if (save) {
-        const record = achievementRecord(save.player, save.plants.length);
-        earnAchievements(record, save.player, null);
-        player.achievements = record;
-    } else player.achievements = achievementRecord(player);
+    if (!save) return achievementRecord(player);
+    earnAchievements(save.player.achievements, save.player, null);
+    return save.player.achievements;
 }
 
 // stats: amounts to add, e.g. { sales: 1, salesTotal: 250 }. Call once, after the action succeeds.
+// Also the run's autosave: every action worth a checkpoint ends here. A day passing is not one,
+// unless it earned something.
 function recordAchievement(stats = {}) {
-    ensureAchievements();
+    if (!player.achievements) player.achievements = achievementRecord(player);
     const record = player.achievements;
     for (let key in stats) record.stats[key] += stats[key];
     const fresh = earnAchievements(record, player, floor(gameTime / DAY_TICKS));
-    if (!fresh.length) return;
-    storeEarned(record.earned);
-    announceAchievements(fresh, '');
+    if (fresh.length) announceAchievements(fresh, '');
+    // The whole run is saved together, so what is earned always matches its stats and money
+    if (fresh.length || !('days' in stats)) checkpoint();
 }
 
 function announceAchievements(list, suffix) {
     const names = list.map(a => a.name).join(', ');
     addNotification(list.length === 1 ? `Achievement: ${names}${suffix}` : `${list.length} achievements${suffix}: ${names}`,
         'achievement', null, list[0].id);
-}
-
-// Earned achievements go into the existing save at once, so a reload cannot award them again.
-// Progress is left to the normal save: it has to match the harvests and money saved with it.
-function storeEarned(earned) {
-    const save = readSave();
-    if (!save) return;
-    const record = achievementRecord(save.player, save.plants.length);
-    record.earned = { ...earned, ...record.earned };
-    storeRecord(save, record);
-}
-
-function storeRecord(save, record) {
-    save.player.achievements = record;
-    try {
-        localStorage.setItem('cannaCultivatorSave', JSON.stringify(save));
-    } catch (e) {
-        console.log('Achievements not stored:', e);
-    }
-}
-
-// After loading: tidy the record, and credit anything the save already proves
-function loadAchievements(saveData) {
-    const isNew = !player.achievements;
-    player.achievements = achievementRecord(player, saveData.plants.length);
-    const fresh = earnAchievements(player.achievements, player, null);
-    if (isNew || fresh.length) storeRecord(saveData, player.achievements);
-    return fresh;
 }
 
 // One step of the game clock. Finishing a calendar day in play is an event; days that pass on
@@ -4097,12 +4457,11 @@ function openAchievements(from) {
     playButtonSFX();
     previousGameState = from;
     titleAchievements = null;
-    if (from === 'titleScreen' && !player.achievements) {
+    if (from === 'titleScreen') {
         const save = readSave();
         if (save) {
-            const record = achievementRecord(save.player, save.plants.length);
-            earnAchievements(record, save.player, null);
-            titleAchievements = { owner: save.player, record };
+            earnAchievements(save.player.achievements, save.player, null);
+            titleAchievements = { owner: save.player, record: save.player.achievements };
         }
     }
     gameState = 'achievements';
@@ -4326,6 +4685,8 @@ function draw() {
         drawPauseMenu();
     } else if (gameState === 'settings') {
         drawSettingsMenu();
+    } else if (gameState === 'saveData') {
+        drawSaveDataScreen();
     } else if (gameState === 'achievements') {
         drawAchievementsScreen();
     } else if (gameState === 'strainList') {
@@ -4719,10 +5080,13 @@ function drawTitleScreen() {
         playButtonSFX();
         gameState = 'strainSelect';
     } };
-    const rows = hasSavedGame() ? [[{ id: 'continue', label: 'Continue', note: saveCheck.summary, look: 'primary', action: () => {
+    const rows = hasSavedGame() ? [[{ id: 'continue', label: 'Continue', note: saveSlot().summary, look: 'primary', action: () => {
         playButtonSFX();
         loadGame();
     } }], [newGame]] : [[{ ...newGame, look: 'primary' }]];
+    if (['damaged', 'newer'].includes(saveSlot().status)) {
+        rows.push([{ id: 'recover', label: 'Check saved game', note: saveSlot().summary, look: 'secondary', action: () => openSaveData('titleScreen') }]);
+    }
     rows.push([{ id: 'strains', icon: 'strains', label: 'Strains', look: 'quiet', action: () => {
         playButtonSFX();
         const save = readSave();
@@ -4901,13 +5265,14 @@ function drawLocationSelect() {
 
 function startGrowing(location) {
     playButtonSFX();
-    // Drop anything left from a game quit to the menu; only achievements carry over
-    const { achievements } = player;
     player = newPlayer();
-    if (achievements) player.achievements = achievements;
+    player.achievements = carriedAchievements();
     plants = [];
     selectedPlant = null;
-    ownsSave = progressSaved = false;
+    runId = newRunId();
+    runRevision = 0;
+    slotText = saveWarning = null;
+    progressSaved = false;
     gameTime = 0;
     dayNightCycle = 0;
     weather = newWeather();
@@ -4921,6 +5286,7 @@ function startGrowing(location) {
     switchToGameplayMusic(); // Switch to gameplay music
     addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
     recordAchievement({ planted: 1 });
+    if (hasSavedGame() && !ownsSlot()) addNotification('Your other save is safe. Use Save game to keep this one instead.', 'info');
 }
 
 // === GROWING SCREEN ===
@@ -5398,6 +5764,7 @@ function setupGrowingButtons(g) {
         previousGameState = 'growing';
         gameState = 'paused';
         gamePaused = true;
+        flushRun();
     }, 'quiet', 'escape'));
 
     const { toggle } = plantPanel(g.details);
@@ -5965,9 +6332,10 @@ function drawSettingsMenu() {
     const area = drawHeader('Settings', null, inner);
     const free = area.h - m.btn - m.gap;
     const shareRow = free / 6 < m.btn; // Short windows: all the switches on one row
-    const shareBack = free / 4 < m.btn; // The shortest: Back joins them
+    const shareBack = free / 4 < m.btn; // The shortest: Save data and Back join them
     const rowsH = shareBack ? area.h : free;
-    const cell = (area.w - m.gap * (shareBack ? 3 : 2)) / (shareBack ? 4 : 3);
+    const cells = shareBack ? 5 : 3;
+    const cell = (area.w - m.gap * (cells - 1)) / cells;
     const rowH = rowsH / (shareRow ? 4 : 6);
     const btnH = min(m.btn, rowH - 4);
     const labelW = area.w * 0.4;
@@ -6035,8 +6403,11 @@ function drawSettingsMenu() {
     toggle(4, shareRow ? 'Sounds' : 'Sound effects', 'sfxEnabled', () => {});
     toggle(5, 'Vibration', 'hapticsEnabled', () => buzz('success'), hapticsSupported());
 
-    const back = shareBack ? { x: area.x + area.w - cell, y: area.y + rowH * 3.5 - btnH / 2, w: cell, h: btnH }
-        : { x: area.x, y: area.y + area.h - m.btn, w: area.w, h: m.btn };
+    const half = (area.w - m.gap) / 2;
+    const footer = i => shareBack ? { x: area.x + (3 + i) * (cell + m.gap), y: area.y + rowH * 3.5 - btnH / 2, w: cell, h: btnH }
+        : { x: area.x + i * (half + m.gap), y: area.y + area.h - m.btn, w: half, h: m.btn };
+    const files = footer(0), back = footer(1);
+    buttons.push(new Button(files.x, files.y, files.w, files.h, 'Save data', () => openSaveData('settings'), 'secondary', 'saveData'));
     buttons.push(new Button(back.x, back.y, back.w, back.h, '← Back', () => {
         playButtonSFX();
         gameState = previousGameState || 'titleScreen';
