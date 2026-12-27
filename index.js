@@ -3462,8 +3462,10 @@ function checkpoint() {
 
 // True if another tab has written to the slot since this run last did
 function noticeLostSlot() {
+    // Also keeps the save from being read while the page loads, before p5 has added min() and max()
+    if (runId === null || slotText === null) return false;
     const { raw, status } = saveSlot();
-    if (runId === null || slotText === null || status === 'blocked' || raw === null || raw === slotText) return false;
+    if (status === 'blocked' || raw === null || raw === slotText) return false;
     if (saveWarning !== 'lost') {
         saveWarning = 'lost';
         addNotification('⚠️ Another tab changed the save. Autosave is off here.', 'warning');
