@@ -1,0 +1,20 @@
+{
+  "id": "/CANNA-CULTIVATOR-/",
+  "name": "Canna Cultivator",
+  "short_name": "Cultivator",
+  "description": "Grow, breed and harvest your own strains in a cannabis cultivation simulator.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0b2416",
+  "background_color": "#111614",
+  "categories": ["games", "simulation"],
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
