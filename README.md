@@ -228,6 +228,24 @@ If the game is open in two tabs, only the tab that saved last keeps saving. The 
 
 **Settings → Save data** exports your game to a file and imports one, on this or another device. Files are checked before anything is replaced. If a save cannot be read, nothing overwrites it without asking: you can export it, or restore the backup of the save before it when there is one.
 
+## 📲 Install and Play Offline
+
+The game installs as an app and then opens without a connection. Choose **Install** on the title screen where the browser offers it. On iPhone and iPad tap **Share**, then **Add to Home Screen**; on a Mac in Safari choose **File → Add to Dock**. Apple gives an installed app storage of its own, so export your save first and import it there.
+
+The first visit downloads the whole game in the background, about 10 MB. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
+
+A new version downloads beside the one you are playing. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
+
+### For developers
+
+`sw.js` holds the list of files kept offline, with their hashes. After changing any game file run this, and commit `sw.js` with the change:
+
+```bash
+node tools/build-pack.mjs
+```
+
+Players with the game installed get an update only when that list changes. `node tools/build-pack.mjs --check` fails if it is out of date. Icons are drawn from the SVG files in `assets/icons`. p5.js 1.7.0 and p5.sound are in `assets/lib`, under the LGPL 2.1.
+
 ## 🔊 Sound and Vibration
 
 Outdoors you hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.

@@ -2664,6 +2664,8 @@ const BUTTON_LOOKS = {
 const MENU_ICONS = {
     strains: 'M12 21V10M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13M12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5M7 21H17',
     achievements: 'M7 4H17V9.5A5 5 0 0 1 7 9.5ZM7 5.5H3.5V7A3.5 3.5 0 0 0 7 10.5M17 5.5H20.5V7A3.5 3.5 0 0 1 17 10.5M12 14.5V18M8 20.5H16M9.5 20.5C9.5 19 10.5 18 12 18C13.5 18 14.5 19 14.5 20.5',
+    install: 'M12 3V14.5M7 9.5L12 14.5L17 9.5M4 16V20.5H20V16',
+    update: 'M20 11A8.2 8.2 0 0 0 5.5 7.5M4.5 3V8H9.5M4 13A8.2 8.2 0 0 0 18.5 16.5M19.5 21V16H14.5',
     settings: 'M3 7H12M18 7H21M3 17H6M12 17H21M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2M9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2'
 };
 
@@ -3334,7 +3336,7 @@ function saveSlot() {
     if (raw === null || raw === undefined) return slotSeen = { raw, status: raw === null ? 'empty' : 'blocked', summary: '' };
     const { status, save } = parseSave(raw);
     return slotSeen = save ? {
-        raw, status, savedAt: save.savedAt, runId: save.runId,
+        raw, status, savedAt: save.savedAt, runId: save.runId, revision: save.revision,
         summary: gameSummary(save.player.money, save.gameTime, save.plants.length)
     } : { raw, status, summary: status === 'newer' ? 'From a newer version' : 'Cannot be read' };
 }
@@ -3437,6 +3439,7 @@ function storeRun() {
 
 function saveGame() {
     if (storeRun()) {
+        requestPersistence();
         addNotification('💾 Game saved successfully!', 'success');
         return true;
     }
@@ -3639,7 +3642,7 @@ function chooseImport() {
 function offerImport(text) {
     const { status, save } = text === null ? { status: 'damaged' } : parseSave(text);
     if (!save) {
-        addNotification(status === 'newer' ? '❌ That save needs a newer version. Reload this page first.' : '❌ That file is not a usable save. Nothing changed.', 'error');
+        addNotification(status === 'newer' ? '❌ That save needs a newer version. Update the game first.' : '❌ That file is not a usable save. Nothing changed.', 'error');
         return;
     }
     const slot = saveSlot();
@@ -3692,6 +3695,7 @@ function drawSaveDataScreen() {
 
     const rows = [['Saved game', { empty: 'None yet', blocked: 'Blocked by this browser' }[slot.status] || slot.summary],
         ['Last saved', slot.savedAt ? new Date(slot.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : slot.status === 'ok' ? 'Not recorded' : '—']];
+    rows.push(['Offline play', offlineLabel()]);
     if (playing) rows.push(['This game', `${liveSummary()} • ${progressSaved ? 'Saved' : 'Not saved'}`]);
     textFont(UI_FONT);
     noStroke();
@@ -3700,9 +3704,9 @@ function drawSaveDataScreen() {
     const noteY = area.y + rowH * rows.length;
     fill(...UI.soft);
     textStyle(NORMAL);
-    fitParagraph(slot.status === 'newer' ? 'This save was made by a newer version of the game. Reload the page to update.'
+    fitParagraph(slot.status === 'newer' ? 'This save was made by a newer version of the game. Update the game to open it.'
         : slot.status === 'damaged' ? 'This save is damaged. Nothing will overwrite it unless you say so.'
-        : 'Saves stay in this browser. Export a file to keep a copy or move to another device.',
+        : `Saves stay in this browser${app.persisted ? '' : ', which may clear them if space runs short'}. Export a file to keep a copy or move to another device.`,
         { x: area.x, y: noteY, w: area.w, h: btnY - m.gap - noteY }, 13 * m.k, 9);
 
     const entries = [
@@ -3728,6 +3732,230 @@ let backupSeen = { raw: null, usable: false }; // Parsed only on change
 function parseBackup(raw) {
     if (raw !== backupSeen.raw) backupSeen = { raw, usable: parseSave(raw).status === 'ok' };
     return backupSeen.usable;
+}
+
+// === INSTALLED APP ===
+// sw.js keeps the whole game on the device. This side registers it, says how far it has got, and
+// offers a new release without interrupting play.
+const RESUME_KEY = 'cannaCultivatorResume'; // A game that could not go in the save slot, kept through an update
+const UPDATE_CHECK_MS = 30 * 60 * 1000;
+
+const app = {
+    offline: 'serviceWorker' in navigator ? 'starting' : 'unsupported', // starting, downloading, ready, failed, unsupported
+    progress: '',
+    version: '',
+    update: '', // 'waiting' for the player's word, or 'reload' once another tab has given it
+    applying: false,
+    installPrompt: null, // The browser's own install dialog, when it offers one
+    persisted: false
+};
+let registration = null;
+let lastUpdateCheck = 0;
+let appNotices = []; // Held until the title is on screen, where they can be read
+
+function tellPlayer(message, type) {
+    if (introDone) addNotification(message, type);
+    else appNotices.push([message, type]);
+}
+
+function showAppNotices() {
+    for (let [message, type] of appNotices) addNotification(message, type);
+    appNotices = [];
+}
+
+// Called once the title is up, so the pack never competes with what the first screens need
+async function startApp() {
+    refreshPersistence();
+    if (app.offline === 'unsupported') return;
+    const workers = navigator.serviceWorker;
+    let controlled = !!workers.controller;
+    workers.addEventListener('controllerchange', () => {
+        if (app.applying) location.reload();
+        else if (controlled) offerUpdateSoon('reload');
+        controlled = true;
+    });
+    workers.addEventListener('message', ({ data }) => {
+        if (data.type === 'progress') app.progress = `${data.done} of ${data.total}`;
+    });
+    try {
+        registration = await workers.register('sw.js', { scope: './', updateViaCache: 'none' });
+        if (!registration) throw new Error('Blocked by the browser');
+    } catch (e) {
+        console.log('Offline play unavailable:', e);
+        app.offline = 'failed';
+        return;
+    }
+    lastUpdateCheck = Date.now();
+    if (registration.waiting && registration.active) offerUpdateSoon('waiting');
+    if (registration.installing) watchDownload(registration.installing);
+    registration.addEventListener('updatefound', () => watchDownload(registration.installing));
+    if (registration.active) checkPack(registration.active, false);
+}
+
+function watchDownload(worker) {
+    const first = !registration.active;
+    if (first) app.offline = 'downloading';
+    worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && !first) offerUpdateSoon('waiting');
+        if (worker.state === 'activated') checkPack(worker, first);
+        if (worker.state === 'redundant' && app.offline === 'downloading') app.offline = 'failed';
+    });
+}
+
+// Ready means the worker has counted every file of its pack. isNews: say so when it is.
+function checkPack(worker, isNews) {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+        app.version = data.version;
+        app.offline = data.failed ? 'failed' : data.missing ? 'downloading' : 'ready';
+        if (app.offline === 'ready' && isNews) tellPlayer('✅ Offline ready. The whole game is on this device.', 'success');
+        isNews = true; // Anything after the first answer is a repair finishing
+    };
+    worker.postMessage('status', [port2]);
+}
+
+function offlineLabel() {
+    return {
+        starting: 'Checking…',
+        downloading: `Downloading ${app.progress}`,
+        ready: `Ready • version ${app.version.slice(0, 6)}`,
+        failed: 'Not downloaded yet',
+        unsupported: 'Not available in this browser'
+    }[app.offline];
+}
+
+function checkForUpdate() {
+    if (!registration || Date.now() - lastUpdateCheck < UPDATE_CHECK_MS) return;
+    lastUpdateCheck = Date.now();
+    registration.update().catch(() => console.log('Update check skipped: no connection'));
+}
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkForUpdate();
+});
+setInterval(checkForUpdate, UPDATE_CHECK_MS);
+
+// --- Updating ---
+function offerUpdateSoon(state) {
+    if (!app.update) tellPlayer('⬆️ Update ready. Get it from the title or pause menu.', 'info');
+    app.update = state;
+}
+
+function requestUpdate(cannotKeep = false) {
+    flushRun();
+    const unsaved = runId !== null && !progressSaved;
+    const kept = keptRun();
+    openModal({
+        title: 'Update the game?',
+        text: cannotKeep ? 'This browser cannot store the game you are playing. Updating now loses it. Export it from Settings first.'
+            : unsaved ? `The game reopens on the new version and offers this game again.${kept && kept.runId !== runId ? ' It takes the place of the one kept from the last update.' : ''}`
+            : 'The game reopens on the new version. Your saved game stays as it is.',
+        rows: runId === null ? [] : [['This game', `${liveSummary()} • ${!unsaved ? 'Saved' : cannotKeep ? 'Not saved' : 'Will be kept'}`]],
+        confirm: cannotKeep ? 'Lose it and update' : 'Update now', danger: cannotKeep,
+        run: () => {
+            if (unsaved && !cannotKeep && !keepRun()) requestUpdate(true);
+            else applyUpdate();
+        }
+    });
+}
+
+function applyUpdate() {
+    app.applying = true;
+    if (!registration.waiting) { // Another tab got there first
+        location.reload();
+        return;
+    }
+    registration.waiting.postMessage('apply'); // Its taking over reloads the page
+    setTimeout(() => {
+        app.applying = false;
+        addNotification('❌ The update did not start. Close every tab of the game and reopen it.', 'error');
+    }, 10000);
+}
+
+// A run that does not own the save slot gets through the reload in a place of its own
+function keepRun() {
+    const text = JSON.stringify(buildSave());
+    try {
+        localStorage.setItem(RESUME_KEY, text);
+        return localStorage.getItem(RESUME_KEY) === text;
+    } catch (e) {
+        return false;
+    }
+}
+
+let keptSeen = { raw: null, save: null }; // Asked every frame by the title, so parsed only on change
+function keptRun() {
+    const raw = readStored(RESUME_KEY) || null;
+    if (raw !== keptSeen.raw) keptSeen = { raw, save: raw && parseSave(raw).save };
+    return keptSeen.save;
+}
+
+function resumeKeptRun() {
+    const { save } = parseSave(readStored(RESUME_KEY));
+    const slot = saveSlot();
+    // It may still own the slot, if all that went wrong before the update was a failed write
+    const owns = slot.runId === save.runId && slot.revision < save.revision;
+    if (!applySave(save, owns ? slot.raw : null, '📂 Welcome back. This game is not saved yet.')) return;
+    progressSaved = false;
+    localStorage.removeItem(RESUME_KEY);
+}
+
+// --- Installing ---
+window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault(); // Offered from the title instead
+    app.installPrompt = event;
+});
+window.addEventListener('appinstalled', () => {
+    app.installPrompt = null;
+    tellPlayer('✅ Installed. Open it from your home screen or apps.', 'success');
+});
+
+// How this browser installs the game: 'prompt', the steps to follow by hand, or null
+function installWay() {
+    if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) return null;
+    if (app.installPrompt) return 'prompt';
+    const agent = navigator.userAgent;
+    const touchMac = /Macintosh/.test(agent) && navigator.maxTouchPoints > 1; // How an iPad describes itself
+    if (/iPhone|iPad|iPod/.test(agent) || touchMac) return 'Tap Share, then Add to Home Screen. If it is not listed, open this page in Safari.';
+    if (/Android.*Firefox/.test(agent)) return 'Open the browser menu, then choose Install or Add to Home screen.';
+    if (/Macintosh.*Version\/(1[7-9]|[2-9]\d).*Safari/.test(agent)) return 'In the menu bar choose File, then Add to Dock.';
+    return null;
+}
+
+function requestInstall() {
+    const way = installWay();
+    if (way === 'prompt') {
+        playButtonSFX();
+        const event = app.installPrompt;
+        app.installPrompt = null; // Each can be shown once; the browser sends another if it may be asked again
+        event.prompt();
+        event.userChoice.then(({ outcome }) => {
+            if (outcome === 'accepted') requestPersistence();
+        });
+        return;
+    }
+    if (!way) return;
+    // Apple gives the installed app storage of its own
+    const separate = !/Android/.test(navigator.userAgent) && hasSavedGame();
+    openModal({
+        title: 'Install the game',
+        text: way + (separate ? ' The installed app starts without your saved game: export it here, then import it there from Settings.' : ''),
+        confirm: separate ? 'Export save' : 'Got it', run: separate ? exportSave : () => {}
+    });
+}
+
+// --- Keeping saves ---
+function refreshPersistence() {
+    if (!navigator.storage || !navigator.storage.persisted) return;
+    navigator.storage.persisted().then(yes => { app.persisted = yes; }).catch(() => {});
+}
+
+// Ask the browser not to clear the game when space runs short. Some show a question, so this
+// follows only a press that says the player means to keep the game, and once per visit.
+let askedPersistence = false;
+function requestPersistence() {
+    if (askedPersistence || app.persisted || !navigator.storage || !navigator.storage.persist) return;
+    askedPersistence = true;
+    navigator.storage.persist().then(yes => { app.persisted = yes; }).catch(() => {});
 }
 
 // === VIEWPORT LAYOUT ===
@@ -5082,10 +5310,19 @@ function drawTitleScreen() {
         playButtonSFX();
         gameState = 'strainSelect';
     } };
-    const rows = hasSavedGame() ? [[{ id: 'continue', label: 'Continue', note: saveSlot().summary, look: 'primary', action: () => {
+    const saved = { id: 'continue', label: 'Continue', note: saveSlot().summary, look: 'primary', action: () => {
         playButtonSFX();
         loadGame();
-    } }], [newGame]] : [[{ ...newGame, look: 'primary' }]];
+    } };
+    const rows = hasSavedGame() ? [[saved], [newGame]] : [[{ ...newGame, look: 'primary' }]];
+    const kept = keptRun();
+    if (kept) { // From before an update. It comes first, and the rest shares a row to leave room.
+        const summary = gameSummary(kept.player.money, kept.gameTime, kept.plants.length);
+        rows.splice(0, rows.length, [{ id: 'resume', label: 'Resume game', note: `${summary} • Not saved`, look: 'primary', action: () => {
+            playButtonSFX();
+            resumeKeptRun();
+        } }], hasSavedGame() ? [{ ...saved, look: 'secondary' }, newGame] : [newGame]);
+    }
     if (['damaged', 'newer'].includes(saveSlot().status)) {
         rows.push([{ id: 'recover', label: 'Check saved game', note: saveSlot().summary, look: 'secondary', action: () => openSaveData('titleScreen') }]);
     }
@@ -5100,7 +5337,8 @@ function drawTitleScreen() {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
-    } }]);
+    } }, ...(app.update ? [{ id: 'update', icon: 'update', label: 'Update', look: 'secondary', action: () => requestUpdate() }]
+        : installWay() ? [{ id: 'install', icon: 'install', label: 'Install', look: 'quiet', action: requestInstall }] : [])]);
 
     // Text and buttons share one column: on the left in landscape, centred in portrait
     const edge = m.portrait ? m.pad * 2 : max(m.pad * 2, width * 0.045);
@@ -5112,10 +5350,15 @@ function drawTitleScreen() {
     const btnH = m.btn + 4;
     const top = bottom - mainH - (rows.length - 1) * (btnH + m.gap);
     buttons = rows.flatMap((row, r) => {
-        const w = (colW - m.gap * (row.length - 1)) / row.length;
+        // Four small buttons are tight on a phone, so the longest word gets more of the row
+        const share = e => row.length > 3 && e.label.length > 9 ? 1.45 : 1;
+        const unit = (colW - m.gap * (row.length - 1)) / row.reduce((sum, e) => sum + share(e), 0);
+        let x = colX;
         const y = r === 0 ? top : top + mainH + m.gap + (r - 1) * (btnH + m.gap);
-        return row.map((e, i) => {
-            const btn = new Button(colX + i * (w + m.gap), y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
+        return row.map(e => {
+            const w = unit * share(e);
+            const btn = new Button(x, y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
+            x += w + m.gap;
             btn.icon = e.icon || '';
             btn.titled = !e.icon;
             if (e.note) btn.note = e.note;
@@ -6305,13 +6548,14 @@ function drawPauseMenu() {
             previousGameState = 'paused';
             gameState = 'settings';
         }],
+        ...(app.update ? [['update', '⬆️ Update game', 'secondary', () => requestUpdate()]] : []),
         ['menu', '🏠 Main menu', 'quiet', requestQuit]
     ];
 
     const cols = m.short ? 2 : 1;
     const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
     const rows = ceil(entries.length / cols);
-    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470) * m.k);
+    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470 + (entries.length - 7) * 54) * m.k);
     const area = drawHeader('Paused', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
@@ -6846,6 +7090,8 @@ function setupIntroVideoHandling() {
         gameState = 'titleScreen';
         lockInput();
         focusCanvas();
+        showAppNotices();
+        startApp();
     }
 
     function watchForStall() {
