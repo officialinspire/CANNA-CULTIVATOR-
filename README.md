@@ -222,13 +222,19 @@ On very narrow screens, **More** pages through the care buttons.
 
 **Save game** in the pause menu writes to the one save slot in your browser. **Continue** on the title shows the day, money and plants it holds. Saving over a different game, or leaving with unsaved progress, asks first.
 
+Once a game holds the slot it also saves itself, quietly, after planting, harvesting, selling, breeding, upgrading lights or earning an achievement, and when you pause or leave the page. A new game takes an empty slot by itself. If another game is saved there, that one stays untouched until you choose **Save game** and confirm.
+
+If the game is open in two tabs, only the tab that saved last keeps saving. The other tells you, and asks before replacing the newer save.
+
+**Settings → Save data** exports your game to a file and imports one, on this or another device. Files are checked before anything is replaced. If a save cannot be read, nothing overwrites it without asking: you can export it, or restore the backup of the save before it when there is one.
+
 ## 🔊 Sound and Vibration
 
 Outdoors you hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 
 ## 🏆 Achievements
 
-Open **Achievements** from the title or pause menu to see progress. They are kept in your save.
+Open **Achievements** from the title or pause menu to see progress. They are kept in your save, and a new game starts with the ones the saved game has earned.
 
 | Achievement | Goal |
 |---|---|
