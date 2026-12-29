@@ -248,7 +248,7 @@ Players with the game installed get an update only when that list changes. `node
 
 ## 🔊 Sound and Vibration
 
-Music follows the game: one track for the title, one for the strain screens and Genetics Lab, and others for day, night, outdoor rain and outdoor frost or snow. Tracks cross over gently and pick up where they left off. `assets/music/README.md` lists them.
+Music follows the game: one track for the title, one for the strain screens and Genetics Lab, and others for day, night, outdoor rain and outdoor frost or snow. Tracks cross over gently and pick up where they left off. In the field each plays for at least 45 seconds, so it can lag behind a quick change of sky or weather. `assets/music/README.md` lists them.
 
 Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 
