@@ -45,7 +45,7 @@ let audioSettings = { ...AUDIO_DEFAULTS };
 let audioLoaded = false;
 let wantGameplayMusic = false;
 
-let fadeAlpha = 255; // For fade-in effect on title screen
+let fadeAlpha = 255; // For the light reveal of the title screen
 
 // === WEATHER SYSTEM ===
 const newWeather = () => ({
@@ -5127,7 +5127,8 @@ function drawModal() {
 let menuArt = null; // Farm backdrop; stays null until loaded, and the layout never depends on it
 let menuFocusX = 0.5; // How far across the art its hero plant stands
 let menuArtAlpha = 0;
-let sunrise = 0; // 0..1: the title's reveal, once per visit
+let titleArt = null; // The same farm with its shaded side lifted, for the title screen
+let plainDawnShown = false; // Only then does the art need to fade in
 let hazeArt = null;
 let titleSavedPlayer = null; // Whose unlocks are shown when the strain list is opened from the title
 
@@ -5136,15 +5137,47 @@ function loadMenuArt(menu) {
     img.onload = () => {
         menuFocusX = menu.focusX;
         menuArt = img;
+        titleArtwork(); // Ready before the title is first seen
     };
     img.src = STRAIN_ART_ROOT + menu.backdrop;
 }
 
-function linearScrim(x0, y0, x1, y1, stops) {
-    const g = drawingContext.createLinearGradient(x0, y0, x1, y1);
-    for (let [at, alpha] of stops) g.addColorStop(at, `rgba(3, 14, 9, ${alpha})`);
-    drawingContext.fillStyle = g;
-    drawingContext.fillRect(0, 0, width, height);
+// The art is drawn dim on the side away from the sun. Brightened once, here, so that the title
+// shows clear sky and field rows while the darker menu backdrop still uses the art as it is.
+function titleArtwork() {
+    if (titleArt) return titleArt;
+    const { width: w, height: h } = menuArt;
+    titleArt = document.createElement('canvas');
+    titleArt.width = w;
+    titleArt.height = h;
+    const ctx = titleArt.getContext('2d');
+    ctx.drawImage(menuArt, 0, 0);
+    // Screened with itself: middle tones rise, black stays black and the sun does not burn out
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.6;
+    ctx.drawImage(menuArt, 0, 0);
+    // Then daylight from the left, where the art is darkest
+    ctx.globalCompositeOperation = 'color-dodge';
+    ctx.globalAlpha = 1;
+    const light = ctx.createLinearGradient(0, 0, w * 0.5, 0);
+    light.addColorStop(0, 'rgb(108, 104, 100)');
+    light.addColorStop(1, 'rgb(0, 0, 0)');
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, w, h);
+    return titleArt;
+}
+
+// A soft oval of shade behind one block of text or buttons, clear of the rest of the scene
+function softShade(box, alpha) {
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.translate(box.x + box.w / 2, box.y + box.h / 2);
+    ctx.scale(box.w * 0.68, box.h * 0.8);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (let [at, share] of [[0, 1], [0.45, 0.85], [0.75, 0.35], [1, 0]]) g.addColorStop(at, `rgba(3, 14, 9, ${alpha * share})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
 }
 
 // Where the art goes to cover the window, with its hero plant as near to atX as the edges allow
@@ -5192,16 +5225,16 @@ function drawPlainDawn(m) {
     const ctx = drawingContext;
     const horizon = height * 0.6, sunX = width * (m.portrait ? 0.72 : 0.85);
     const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, '#1d3a42');
-    sky.addColorStop(0.6, '#94704a');
-    sky.addColorStop(1, '#e6a552');
+    sky.addColorStop(0, '#6f9aa8');
+    sky.addColorStop(0.6, '#d9ab78');
+    sky.addColorStop(1, '#ffc873');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#ffe9b0';
     ctx.beginPath();
     ctx.arc(sunX, horizon - height * 0.1, height * 0.05, 0, TWO_PI);
     ctx.fill();
-    for (let [lift, color] of [[0.05, '#5d6b45'], [0, '#1d3a22']]) {
+    for (let [lift, color] of [[0.05, '#8d9a62'], [0, '#3f6b3a']]) {
         ctx.fillStyle = color;
         ctx.beginPath();
         ctx.moveTo(0, height);
@@ -5220,13 +5253,17 @@ function drawTitleBackdrop(m) {
     const step = min(deltaTime, 100);
     ctx.save();
 
-    if (menuArt) menuArtAlpha = still ? 1 : min(1, menuArtAlpha + step * 0.0025);
-    if (menuArtAlpha < 1) drawPlainDawn(m);
+    // Art that is ready in time is there in full from the first frame
+    if (menuArt) menuArtAlpha = still || !plainDawnShown ? 1 : min(1, menuArtAlpha + step / 250);
+    if (menuArtAlpha < 1) {
+        drawPlainDawn(m);
+        plainDawnShown = true;
+    }
 
     if (menuArt) {
         const { x, y, w, h } = menuArtBox(m.portrait ? 0.5 : 0.67);
         ctx.globalAlpha = menuArtAlpha;
-        ctx.drawImage(menuArt, x, y, w, h);
+        ctx.drawImage(titleArtwork(), x, y, w, h);
 
         // Haze over the hills, the far rows and the field: [height, thickness, strength, seconds to cross]
         const haze = hazeSprite();
@@ -5237,27 +5274,6 @@ function drawTitleBackdrop(m) {
             const span = ceil(w), left = floor(x + shift * w);
             for (let copy of [left - span, left]) ctx.drawImage(haze, copy, y + (at - thick / 2) * h, span, thick * h);
         }
-        ctx.globalAlpha = 1;
-
-        // Sunrise: blue shade lifts off the scene from the sun outward
-        sunrise = still ? 1 : min(1, sunrise + step / 3200);
-        const dark = 1 - sunrise * sunrise * (3 - 2 * sunrise);
-        if (dark > 0) {
-            const sunX = x + 0.795 * w, sunY = y + 0.4 * h;
-            const shade = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, w * 0.8);
-            shade.addColorStop(0, `rgba(30, 32, 54, ${0.8 * dark * dark})`);
-            shade.addColorStop(1, `rgba(8, 22, 40, ${0.8 * dark})`);
-            ctx.fillStyle = shade;
-            ctx.fillRect(0, 0, width, height);
-        }
-    }
-
-    // Darken behind the text and buttons
-    if (m.portrait) linearScrim(0, 0, 0, height, [[0, 0.8], [0.3, 0.66], [0.45, 0], [0.55, 0], [0.75, 0.6], [1, 0.9]]);
-    else {
-        // Eased, so that the scene has no visible edge where the shade ends
-        linearScrim(0, 0, width * 0.66, 0, [[0, 0.68], [0.4, 0.64], [0.68, 0.56], [0.84, 0.24], [0.94, 0.06], [1, 0]]);
-        linearScrim(0, height * 0.4, 0, height, [[0, 0], [1, 0.45]]);
     }
     ctx.restore();
 }
@@ -5287,6 +5303,7 @@ function drawWordmark(box, sits) {
     const w = full * (1 - edge * 2);
     const x = box.x + (sits === 0 ? (box.w - w) / 2 : full * edge);
     let y = box.y + (box.h - full * shares) * sits + full * edge;
+    softShade({ x: x - full * edge, y: y - full * edge, w: full, h: full * shares }, 0.6);
 
     for (let line of lines) {
         const size = w / line.wide;
@@ -5314,7 +5331,8 @@ function drawWordmark(box, sits) {
     const wordsW = ctx.measureText(words).width * size / 100;
     ctx.font = `600 ${size}px ${UI_FONT}`;
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(3, 14, 9, 0.95)'; // The far trees come close behind it
+    softShade({ x, y: y - size * 1.1, w, h: size * 2.2 }, 0.65); // The pale horizon comes close behind it
+    ctx.shadowColor = 'rgba(3, 14, 9, 0.95)';
     ctx.shadowBlur = size * 0.6 * pixelDensity();
     for (let pass = 0; pass < 2; pass++) {
         ctx.fillStyle = rgbCss(UI.ink);
@@ -5404,17 +5422,20 @@ function drawTitleScreen() {
     // The name fills the space above the buttons
     const textTop = m.portrait ? toastZone.y + toastZone.h + m.pad : m.pad;
     const box = { x: colX, y: textTop, w: colW, h: top - m.gap * 1.5 - textTop };
+    // Light shade only, as the buttons bring their own solid surfaces
+    softShade({ x: colX, y: top, w: colW, h: bottom - top }, 0.45);
     drawWordmark(box, m.portrait ? 0 : 0.5);
     pop();
 }
 
-// Black fade over the whole title screen, buttons included
+// A thin veil of morning light that clears in a quarter of a second, buttons included. The scene
+// and the controls can be made out through it from the first frame.
 function drawTitleFade() {
     if (fadeAlpha <= 0) return;
-    fadeAlpha = reducedMotion.matches ? 0 : fadeAlpha - min(deltaTime, 100) * 0.3; // About 0.85s
+    fadeAlpha = reducedMotion.matches ? 0 : fadeAlpha - min(deltaTime, 100);
     push();
     noStroke();
-    fill(0, max(0, fadeAlpha));
+    fill(255, 236, 196, max(0, fadeAlpha) * 0.3);
     rect(0, 0, width, height);
     pop();
 }
