@@ -3660,7 +3660,8 @@ function offerImport(text) {
             if (applySave(save, stored ? text : null, '📂 Save imported') && !stored) addNotification(saveTrouble(), 'error');
         }, () => offerImport(text))
     });
-    lockInput();
+    pressed.held = false;
+    guardRepeats({ all: true }); // It opens by itself, so a press may already be on its way
 }
 
 function offerRestore() {
@@ -4970,77 +4971,58 @@ function draw() {
     drawFocusRing();
     if (gameState === 'titleScreen') drawTitleFade();
     drawTransition();
+    targetsReady();
 }
 
 // === SCREEN CHANGES ===
-// The game moves to a new screen at once. Only the picture lags: the old one fades out and the
-// new one fades in, so nothing is left half done if the window turns or the tab is hidden.
-const FADE_OUT_MS = 110;
-const FADE_IN_MS = 150;
-const INPUT_GUARD_MS = 300; // A second tap of a double tap must not land on what has just appeared
-let transition = null; // { snap, mark, dissolve, time }
-const REPEAT_REACH = 48; // Taps this close together are repeats of one another
-let inputLockedUntil = 0;
-let lockPoint = null; // Where the last accepted press landed, or null if it was a key
-let lockKey = null; // The last accepted key, or null if it was a press
-let snapCanvas = null; // Reused
+// The new screen is drawn in the very next frame and can be used at once. A major change also
+// lifts out of a light shade. It is one rectangle: copying the old screen would cost a whole
+// canvas on a phone, and would keep the player looking at what they have already left.
+const FADE_MS = 100;
+let fadeLeft = 0;
 
-function lockInput() {
-    inputLockedUntil = performance.now() + INPUT_GUARD_MS;
-    pressed.held = false;
-}
-
-// Someone still tapping the same spot has not read the new screen yet, so the wait starts again
-function holdOffRepeats(x, y) {
-    if (lockPoint && dist(x, y, lockPoint.x, lockPoint.y) <= REPEAT_REACH) lockInput();
-}
-
-function inputLocked() {
-    return transition !== null || performance.now() < inputLockedUntil;
-}
-
-// Call after gameState has changed and before the next frame, while the canvas shows the old
-// screen. mark: the control that was pressed, lit as the old screen goes.
-function beginTransition(from, mark) {
-    if (reducedMotion.matches) return;
-    const view = drawingContext.canvas;
-    snapCanvas = snapCanvas || document.createElement('canvas');
-    snapCanvas.width = view.width;
-    snapCanvas.height = view.height;
-    snapCanvas.getContext('2d').drawImage(view, 0, 0);
-    // The pause menu lies over the field, so it dissolves instead of going through dark
-    const dissolve = [from, gameState].every(state => state === 'growing' || state === 'paused');
-    transition = { mark: { x: mark.x, y: mark.y, w: mark.w, h: mark.h }, dissolve, time: 0 };
+function beginTransition(from) {
+    // Pausing and resuming already shade or clear the field themselves
+    const pausing = [from, gameState].every(state => state === 'growing' || state === 'paused');
+    fadeLeft = reducedMotion.matches || pausing ? 0 : FADE_MS;
 }
 
 function drawTransition() {
-    if (!transition) return;
-    const { mark, dissolve } = transition;
-    transition.time += min(deltaTime, 50);
-    const out = transition.time / FADE_OUT_MS;
-    const into = (transition.time - FADE_OUT_MS) / FADE_IN_MS;
-    if (reducedMotion.matches || (dissolve ? transition.time >= FADE_IN_MS : into >= 1)) {
-        transition = null;
+    if (fadeLeft <= 0) return;
+    if (reducedMotion.matches) {
+        fadeLeft = 0;
         return;
     }
-    const ctx = drawingContext;
-    const fits = snapCanvas.width === ctx.canvas.width && snapCanvas.height === ctx.canvas.height; // Not after a turn
     push();
     noStroke();
-    if (fits && (dissolve || out < 1)) {
-        ctx.save();
-        ctx.globalAlpha = dissolve ? 1 - transition.time / FADE_IN_MS : 1;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(snapCanvas, 0, 0);
-        ctx.restore();
-        fill(...UI.mint, 70 * (1 - min(1, out)));
-        rect(mark.x, mark.y, mark.w, mark.h, 9);
-    }
-    if (!dissolve) {
-        fill(...UI.bg, 255 * (out < 1 && fits ? out : 1 - max(0, into)));
-        rect(0, 0, width, height);
-    }
+    fill(...UI.bg, 110 * fadeLeft / FADE_MS);
+    rect(0, 0, width, height);
     pop();
+    fadeLeft -= min(deltaTime, 50);
+}
+
+// === REPEATED PRESSES ===
+// The second tap of a double tap must not land on whatever has just appeared under the finger, nor
+// buy or sell again. Only that spot, or that key, is held off. Everything else works at once.
+const REPEAT_MS = 300; // Presses closer together than this are repeats
+const REPEAT_REACH = 40; // As are taps this close together
+const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
+const ONE_AT_A_TIME = /^(buy|sell)-\d+$|^harvest$/; // Ids of controls that spend or use something up
+let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
+
+// by: the press that was just accepted. limit: how long repeats can go on stretching the guard.
+function guardRepeats(by, limit = REPEAT_MS) {
+    const now = performance.now();
+    repeatGuard = { ...by, until: now + REPEAT_MS, limit: now + limit };
+}
+
+function isRepeat(by) {
+    const g = repeatGuard, now = performance.now();
+    if (!g || now >= g.until) return false;
+    const same = g.all || (by.key ? by.key === g.key
+        : g.x !== undefined && dist(by.x, by.y, g.x, g.y) <= (g.reach || REPEAT_REACH));
+    if (same) g.until = min(now + REPEAT_MS, g.limit);
+    return same;
 }
 
 // === MODAL ===
@@ -6947,15 +6929,18 @@ function setupInput(canvas) {
         if (!e.isPrimary || e.button !== 0) return;
         track(e);
         focusVisible = false;
-        if (!modal && !inputLocked()) focusId = null;
         handlePress(pointer.x, pointer.y);
     });
     canvas.addEventListener('pointerup', e => {
-        if (!e.isPrimary || !pressed.held) return;
+        if (!e.isPrimary || !(pressed.held || earlyPress)) return;
         track(e);
-        handleRelease(pointer.x, pointer.y);
+        if (earlyPress) earlyPress.release = { x: pointer.x, y: pointer.y };
+        else handleRelease(pointer.x, pointer.y);
     });
-    canvas.addEventListener('pointercancel', () => { pressed.held = false; });
+    canvas.addEventListener('pointercancel', () => {
+        pressed.held = false;
+        earlyPress = null;
+    });
     canvas.addEventListener('pointermove', track);
     const clear = e => {
         if (e.type === 'pointerleave' || e.pointerType !== 'mouse') pointer = { x: -1, y: -1 };
@@ -6967,27 +6952,47 @@ function setupInput(canvas) {
 // Run a control's action, then drop the hit targets until the next frame rebuilds them. Their
 // actions belong to the state before this press: on a slow frame a second one could sell, harvest
 // or spend twice, or land on controls that are gone.
-function activate(target) {
+// by: the press behind it, { x, y } or { key }.
+function activate(target, by) {
     const before = gameState;
     const asked = modal;
     pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
     target.action();
     buzz('tap'); // Gives way to a pulse from the action itself
     buttons = [];
-    if (gameState === before && modal === asked) return; // Tabs, pages and the like stay immediate
+    if (gameState === before && modal === asked) { // Tabs, pages and care stay immediate
+        targetsDue = 'same';
+        if (ONE_AT_A_TIME.test(target.id)) guardRepeats(by);
+        return;
+    }
+    targetsDue = 'new';
     notificationBounds = [];
-    lockInput();
-    if (gameState !== before) beginTransition(before, target);
+    guardRepeats(by, REPEAT_LIMIT_MS);
+    if (gameState !== before) beginTransition(before);
+}
+
+// Until the next frame there is nothing to hit. A press meant for the screen that is still there
+// waits for that frame. One made as the screen changes was meant for the old screen, and is dropped.
+let targetsDue = null; // 'same' or 'new' screen, or null when buttons are current
+let earlyPress = null; // { x, y, release }
+
+function targetsReady() {
+    targetsDue = null;
+    if (!earlyPress) return;
+    const { x, y, release } = earlyPress;
+    earlyPress = null;
+    handlePress(x, y);
+    if (release && pressed.held) handleRelease(release.x, release.y);
 }
 
 function handlePress(x, y) {
     resumeAudio();
-    if (inputLocked()) {
-        holdOffRepeats(x, y);
+    if (isRepeat({ x, y })) return;
+    if (targetsDue) {
+        if (targetsDue === 'same') earlyPress = { x, y };
         return;
     }
-    lockPoint = { x, y };
-    lockKey = null;
+    if (!modal) focusId = null;
     // Check if tap/click is on a notification (tap to clear)
     for (let b of notificationBounds) {
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -7000,7 +7005,7 @@ function handlePress(x, y) {
     // Handle button clicks
     const btn = buttons.find(b => b.isClicked(x, y));
     if (btn) {
-        pressed = { id: btn.id, state: gameState, held: true, until: 0 };
+        pressed = { id: btn.id, state: gameState, held: true, until: 0, x, y };
         return;
     }
 
@@ -7015,13 +7020,13 @@ function handlePress(x, y) {
 
 // Buttons act when let go. Sliding off first cancels the press.
 function handleRelease(x, y) {
-    const { id, state } = pressed;
+    const { id, state, x: fromX, y: fromY } = pressed;
     pressed.held = false;
-    if (state !== gameState || inputLocked()) return;
+    if (state !== gameState) return;
     const btn = buttons.find(b => b.id === id && b.isClicked(x, y));
     if (!btn) return;
     resumeAudio();
-    activate(btn);
+    activate(btn, { x: fromX, y: fromY });
 }
 
 function selectPlant(plant) {
@@ -7044,17 +7049,14 @@ function focusTargets() {
 function handleKey(e) {
     if (gameState === 'openingCredits' || e.ctrlKey || e.metaKey || e.altKey) return;
     resumeAudio();
-    if (inputLocked()) {
-        if (e.key === lockKey) lockInput(); // Held down or pressed again, as with holdOffRepeats
+    if (isRepeat({ key: e.key })) {
         if (/^(Enter| |Escape|Tab|Page(Up|Down)|Arrow\w+)$/.test(e.key)) e.preventDefault();
         return;
     }
     focusVisible = true;
-    lockPoint = null;
-    lockKey = e.key;
     const press = id => {
         const btn = buttons.find(b => b.id === id && b.enabled);
-        if (btn && !e.repeat) activate(btn);
+        if (btn && !e.repeat) activate(btn, { key: e.key });
         if (btn) e.preventDefault();
     };
     if (e.key === 'Escape') return press(modal ? 'modal-cancel' : 'escape');
@@ -7067,7 +7069,7 @@ function handleKey(e) {
     const at = targets.findIndex(t => t.id === focusId);
 
     if (e.key === 'Enter' || e.key === ' ') {
-        if (at !== -1 && !e.repeat) activate(targets[at]);
+        if (at !== -1 && !e.repeat) activate(targets[at], { key: e.key });
         e.preventDefault();
         return;
     }
@@ -7128,6 +7130,7 @@ function setupIntroVideoHandling() {
         video.pause(); // Silent before the title screen can start menu music
         window.removeEventListener('keydown', onKey, true);
 
+        const skip = skipButton.getBoundingClientRect(); // Measured while it is still there
         startButton.hidden = true;
         overlay.inert = true; // Gives up focus and input at once, while it fades
         overlay.classList.add('leaving');
@@ -7140,7 +7143,9 @@ function setupIntroVideoHandling() {
 
         fadeAlpha = 255;
         gameState = 'titleScreen';
-        lockInput();
+        // Another tap on Skip goes through to the title
+        const box = document.getElementById('game-container').getBoundingClientRect();
+        guardRepeats({ x: skip.left + skip.width / 2 - box.left, y: skip.top + skip.height / 2 - box.top, reach: skip.width / 2 + 10 }, REPEAT_LIMIT_MS);
         focusCanvas();
         showAppNotices();
         startApp();
