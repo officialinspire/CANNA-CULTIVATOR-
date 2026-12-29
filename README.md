@@ -232,7 +232,7 @@ If the game is open in two tabs, only the tab that saved last keeps saving. The 
 
 The game installs as an app and then opens without a connection. Choose **Install** on the title screen where the browser offers it. On iPhone and iPad tap **Share**, then **Add to Home Screen**; on a Mac in Safari choose **File → Add to Dock**. Apple gives an installed app storage of its own, so export your save first and import it there.
 
-The first visit downloads the whole game in the background, about 10 MB. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
+The first visit downloads the whole game in the background, about 28 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
 
 A new version downloads beside the one you are playing. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
@@ -248,7 +248,9 @@ Players with the game installed get an update only when that list changes. `node
 
 ## 🔊 Sound and Vibration
 
-Outdoors you hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
+Music follows the game: one track for the title, one for the strain screens and Genetics Lab, and others for day, night, outdoor rain and outdoor frost or snow. Tracks cross over gently and pick up where they left off. `assets/music/README.md` lists them.
+
+Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 
 ## 🏆 Achievements
 

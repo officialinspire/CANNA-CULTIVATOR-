@@ -32,7 +32,6 @@ let selectedParentPlant1 = null; // For hybridization
 let selectedParentPlant2 = null; // For hybridization
 
 // === AUDIO SYSTEM ===
-let menuMusic, gameplayMusic;
 const AUDIO_DEFAULTS = {
     musicVolume: 0.5,
     sfxVolume: 0.7,
@@ -43,7 +42,6 @@ const AUDIO_DEFAULTS = {
 };
 let audioSettings = { ...AUDIO_DEFAULTS };
 let audioLoaded = false;
-let wantGameplayMusic = false;
 
 let fadeAlpha = 255; // For the light reveal of the title screen
 
@@ -2804,19 +2802,11 @@ class Button {
 }
 
 // === AUDIO FUNCTIONS ===
-// Loads in the background: gameplay and menus never wait for music
 function loadAudio() {
     try {
-        soundFormats('mp3');
-        menuMusic = loadSound('menu.mp3', () => console.log('Menu music loaded'), () => console.log('Menu music failed'));
-        gameplayMusic = loadSound('gameplay.mp3', () => {
-            console.log('Gameplay music loaded');
-            if (wantGameplayMusic) switchToGameplayMusic(); // Asked for before it had loaded
-        }, () => console.log('Gameplay music failed'));
-        audioLoaded = true;
+        audioLoaded = !!getAudioContext();
     } catch (e) {
-        console.log('Audio loading error:', e);
-        audioLoaded = false;
+        console.log('Audio unavailable:', e);
     }
 }
 
@@ -2831,6 +2821,7 @@ function resumeAudio() {
 const CLIP_ROOT = 'assets/audio/';
 
 // gain: balance between cues, before the player's volume. duck: ambience steps back for it.
+// hush: so does music.
 // tone: a plain beep if the clip is missing, for cues that answer a press.
 const CUES = {
     click: { gain: 0.35, tone: 800 },
@@ -2840,9 +2831,9 @@ const CUES = {
     spray: { gain: 0.5 },
     snip: { gain: 0.8 },
     sale: { gain: 0.45 },
-    achievement: { gain: 0.55, duck: true },
+    achievement: { gain: 0.55, duck: true, hush: true },
     rooster: { gain: 0.3, duck: true },
-    ice: { gain: 0.65, duck: true }
+    ice: { gain: 0.65, duck: true, hush: true }
 };
 const CUE_GAP = 0.06; // Seconds before the same cue can start again
 
@@ -2861,19 +2852,23 @@ let duckUntil = 0;
 let sceneLevel = 0; // 0..1, how much of the outdoors is heard
 let ambiencePreview = 0; // Until when Settings plays the ambience, so its volume can be judged
 
+function fetchAudio(url) {
+    return fetch(url)
+        .then(response => {
+            if (!response.ok) throw new Error(response.status);
+            return response.arrayBuffer();
+        })
+        .then(data => new Promise((done, failed) => {
+            // Older browsers only call back; newer ones also return a promise that rejects
+            const decoding = getAudioContext().decodeAudioData(data, done, failed);
+            if (decoding) decoding.catch(failed);
+        }));
+}
+
 function loadClips() {
     if (!audioLoaded) return;
     for (let name of [...Object.keys(CUES), ...Object.keys(LOOPS)]) {
-        fetch(`${CLIP_ROOT}${name}.mp3`)
-            .then(response => {
-                if (!response.ok) throw new Error(response.status);
-                return response.arrayBuffer();
-            })
-            .then(data => new Promise((done, failed) => {
-                // Older browsers only call back; newer ones also return a promise that rejects
-                const decoding = getAudioContext().decodeAudioData(data, done, failed);
-                if (decoding) decoding.catch(failed);
-            }))
+        fetchAudio(`${CLIP_ROOT}${name}.mp3`)
             .then(audio => { clips[name] = audio; })
             .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
     }
@@ -2931,6 +2926,7 @@ function playCue(name) {
     source.start(at);
     if (!clips[name]) source.stop(at + 0.15);
     if (cue.duck) duckUntil = at + length;
+    if (cue.hush) duckMusic(at + length);
     cueLast[name] = {
         at: now,
         stop: () => {
@@ -3079,8 +3075,6 @@ function storedAudioSettings() {
 
 function restoreAudioSettings(save) {
     audioSettings = cleanAudioSettings(storedAudioSettings() || (save && save.audioSettings));
-    updateMusicVolume();
-    if (!audioSettings.musicEnabled) stopAllMusic();
 }
 
 function storeAudioSettings() {
@@ -3089,41 +3083,216 @@ function storeAudioSettings() {
     } catch (e) { /* Storage blocked: the change lasts until reload */ }
 }
 
-function switchToMenuMusic() {
-    wantGameplayMusic = false;
-    if (!audioSettings.musicEnabled || !audioLoaded) return;
+// === MUSIC ===
+// The screen, sky and weather decide the track, looked at afresh every frame, so nothing else has
+// to start or stop music. Tracks are fetched when first wanted. The one playing carries on until
+// the next is ready, then they cross over, and a track that comes back goes on from where it was.
+//
+// loop: seconds [from, to]. Every file ends in a fade or silence, so these are bar lines where the
+// music on both sides matches. Anything before the first is an intro, heard once.
+// gain: evens out loudness. spare: what plays if the file cannot be had.
+const MUSIC = {
+    title: { file: 'assets/music/main-menu.mp3', loop: [6.6, 71.4642], gain: 1, spare: 'oldTitle' },
+    menus: { file: 'assets/music/in-game-menus.mp3', loop: [39.96, 231.96], gain: 1, spare: 'oldTitle' },
+    day: { file: 'assets/music/daytime.mp3', loop: [8.2, 206.8208], gain: 1, spare: 'night' },
+    rain: { file: 'assets/music/rain.mp3', loop: [14.72, 142.72], gain: 1, spare: 'night' },
+    frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1, spare: 'night' }, // Snow too: it falls only in a frost
+    night: { file: 'gameplay.mp3', loop: [6.24, 102.24], gain: 0.86 }, // Until night has a track of its own
+    oldTitle: { file: 'menu.mp3', loop: [6.58, 150.5799], gain: 0.74 }
+};
+const MUSIC_SETTLE_MS = 400; // A change must last this long, so passing through a screen changes nothing
+const MUSIC_FADE = 0.5; // Time constant in seconds: about 2 seconds to cross over
+const MUSIC_KEEP_SECS = 360; // Decoded music held in memory, about 23 MB a minute
+const MUSIC_RETRY_MS = 60000; // Before asking again for a file that failed
 
-    if (gameplayMusic && gameplayMusic.isPlaying()) {
-        gameplayMusic.stop();
+const musicFiles = {}; // name -> { audio, used, loading, failedAt }
+const musicVoices = {}; // name -> { source, gain, from, at, endAt } while audible. Never two of one track.
+const musicSpot = {}; // name -> seconds, where it left off
+let musicWant = null; // What the game calls for now
+let musicWantAt = 0;
+let musicNow = null; // What is playing, which may be a spare
+let musicBus = null; // Volume and ducking, for all tracks together
+let musicLevel = -1; // Last sent to musicBus
+let musicDuckUntil = 0;
+
+function fieldMusic() {
+    if (growLocation === 'outdoor') {
+        if (weather.current === 'frost') return 'frost';
+        if (weather.current === 'rainy') return 'rain';
     }
-    if (menuMusic && menuMusic.isLoaded() && !menuMusic.isPlaying()) {
-        menuMusic.setVolume(audioSettings.musicVolume);
-        menuMusic.loop();
+    return sin(dayNightCycle) <= -TWILIGHT ? 'night' : 'day'; // As in skyState
+}
+
+function musicForScreen() {
+    if (gameState === 'openingCredits') return null; // The intro has its own sound
+    if (gameState === 'titleScreen') return 'title';
+    if (['strainSelect', 'strainList', 'hybridization'].includes(gameState)) return 'menus';
+    // Time holds while paused, and so does the track
+    if (['growing', 'shop', 'seedSelect', 'paused'].includes(gameState)) return fieldMusic();
+    return musicWant; // Settings and the like keep what they were opened over
+}
+
+// The track to play for name: itself, its spare if it failed, or null while there is nothing yet
+function readyMusic(name) {
+    const file = musicFiles[name];
+    if (file && file.audio) return name;
+    loadMusic(name);
+    return musicFiles[name].failedAt && MUSIC[name].spare ? readyMusic(MUSIC[name].spare) : null;
+}
+
+function loadMusic(name) {
+    const file = musicFiles[name] = musicFiles[name] || {};
+    if (file.audio || file.loading || (file.failedAt && performance.now() - file.failedAt < MUSIC_RETRY_MS)) return;
+    file.loading = true;
+    fetchAudio(MUSIC[name].file).then(audio => {
+        blendLoop(audio, MUSIC[name].loop);
+        Object.assign(file, { audio, used: performance.now(), failedAt: 0 });
+    }).catch(error => {
+        file.failedAt = performance.now();
+        console.log(`Music ${name} unavailable:`, error && error.message);
+    }).then(() => { file.loading = false; });
+}
+
+// Ease the last moment before the loop's end into what comes just before its start, so that the
+// jump back joins up exactly
+function blendLoop(audio, [from, to]) {
+    if (audio.duration < to) return;
+    const a = floor(from * audio.sampleRate), b = floor(to * audio.sampleRate);
+    const length = floor(0.08 * audio.sampleRate);
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+        const data = audio.getChannelData(c);
+        for (let i = 0; i < length; i++) {
+            const t = i / length;
+            data[b - length + i] = data[b - length + i] * (1 - t) + data[a - length + i] * t;
+        }
     }
 }
 
-function switchToGameplayMusic() {
-    wantGameplayMusic = true;
-    if (!audioSettings.musicEnabled || !audioLoaded) return;
-
-    if (menuMusic && menuMusic.isPlaying()) {
-        menuMusic.stop();
+// Let go of the tracks heard longest ago. Fetching one again costs little: it is in the pack.
+function trimMusic() {
+    const inUse = name => name in musicVoices || name === musicWant;
+    const held = Object.keys(musicFiles).filter(name => musicFiles[name].audio)
+        .sort((a, b) => inUse(b) - inUse(a) || musicFiles[b].used - musicFiles[a].used);
+    let secs = 0;
+    for (let name of held) {
+        secs += musicFiles[name].audio.duration;
+        if (secs > MUSIC_KEEP_SECS && !inUse(name)) musicFiles[name].audio = null;
     }
-    if (gameplayMusic && gameplayMusic.isLoaded() && !gameplayMusic.isPlaying()) {
-        gameplayMusic.setVolume(audioSettings.musicVolume);
-        gameplayMusic.loop();
+}
+
+function startMusic(name, ctx) {
+    const now = ctx.currentTime;
+    // The outgoing track fades. Any that were still fading before it go at once, so no more than
+    // two are ever heard however fast things change.
+    for (let other in musicVoices) {
+        if (other === musicNow) fadeMusic(other, ctx, MUSIC_FADE);
+        else if (other !== name) dropMusic(other, ctx);
     }
+    let voice = musicVoices[name];
+    if (!voice) {
+        const { audio } = musicFiles[name];
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        source.buffer = audio;
+        source.loop = true;
+        if (audio.duration >= MUSIC[name].loop[1]) [source.loopStart, source.loopEnd] = MUSIC[name].loop;
+        source.connect(gain);
+        gain.connect(musicBus);
+        source.onended = () => gain.disconnect();
+        const from = musicSpot[name] || 0;
+        source.start(0, from);
+        voice = musicVoices[name] = { source, gain: gain.gain, from, at: now };
+    }
+    voice.endAt = 0;
+    voice.gain.cancelScheduledValues(now);
+    voice.gain.setTargetAtTime(MUSIC[name].gain, now, MUSIC_FADE);
+    musicNow = name;
 }
 
-function stopAllMusic() {
-    if (menuMusic && menuMusic.isPlaying()) menuMusic.stop();
-    if (gameplayMusic && gameplayMusic.isPlaying()) gameplayMusic.stop();
+function fadeMusic(name, ctx, ease) {
+    const voice = musicVoices[name], now = ctx.currentTime;
+    const endAt = now + ease * 5;
+    if (voice.endAt && voice.endAt <= endAt) return; // Already on its way
+    voice.gain.cancelScheduledValues(now);
+    voice.gain.setTargetAtTime(0, now, ease);
+    voice.endAt = endAt;
 }
 
-function updateMusicVolume() {
-    if (menuMusic) menuMusic.setVolume(audioSettings.musicVolume);
-    if (gameplayMusic) gameplayMusic.setVolume(audioSettings.musicVolume);
+function endMusic(name, ctx, at = ctx.currentTime) {
+    const { source, from, at: began } = musicVoices[name];
+    const [start, end] = source.loopEnd ? [source.loopStart, source.loopEnd] : [0, source.buffer.duration];
+    const spot = from + ctx.currentTime - began;
+    musicSpot[name] = spot < end ? spot : start + (spot - start) % (end - start);
+    source.stop(at);
+    delete musicVoices[name];
+    if (musicFiles[name]) musicFiles[name].used = performance.now();
 }
+
+function dropMusic(name, ctx) {
+    fadeMusic(name, ctx, 0.04); // Just enough not to click
+    endMusic(name, ctx, ctx.currentTime + 0.2);
+}
+
+// Everything quiet at once, each track keeping its place
+function stopMusic(ctx) {
+    for (let name in musicVoices) dropMusic(name, ctx);
+    musicNow = null;
+}
+
+// Called every frame
+function updateMusic() {
+    const want = musicForScreen();
+    if (want !== musicWant) {
+        musicWant = want;
+        musicWantAt = performance.now();
+    }
+    if (!audioLoaded || document.hidden) return;
+    if (!audioSettings.musicEnabled || want === null) {
+        if (musicNow) stopMusic(getAudioContext());
+        if (audioSettings.musicEnabled) loadMusic('title'); // Ready for when the intro ends
+        return;
+    }
+    const ctx = liveAudio();
+    if (!ctx) {
+        readyMusic(want);
+        return;
+    }
+
+    if (!musicBus) {
+        musicBus = ctx.createGain();
+        musicBus.gain.value = 0;
+        musicBus.connect(audioOut(ctx));
+    }
+    const ducked = ctx.currentTime < musicDuckUntil;
+    const level = audioSettings.musicVolume * (ducked ? 0.4 : 1);
+    if (level !== musicLevel) {
+        musicBus.gain.setTargetAtTime(level, ctx.currentTime, ducked ? 0.08 : 0.25);
+        musicLevel = level;
+    }
+
+    for (let name in musicVoices) {
+        const { endAt } = musicVoices[name];
+        if (endAt && ctx.currentTime >= endAt) endMusic(name, ctx);
+    }
+    if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
+    const name = readyMusic(want);
+    if (name) musicFiles[name].used = performance.now();
+    if (name && name !== musicNow) startMusic(name, ctx);
+    trimMusic();
+}
+
+// Music steps back for a moment, for something that must be heard
+function duckMusic(until) {
+    musicDuckUntil = max(musicDuckUntil, until);
+}
+
+// Out of sight, out of hearing. Each track keeps its place, and the next frame brings it back.
+document.addEventListener('visibilitychange', () => {
+    if (!audioLoaded) return;
+    if (document.hidden) stopMusic(getAudioContext());
+    else if (introDone) resumeAudio(); // The system may have suspended sound meanwhile
+});
 
 // === WEATHER SYSTEM ===
 // Runs once per clock step. gameTime moves by a fraction of a tick, so the day's roll is
@@ -3523,7 +3692,6 @@ function requestQuit() {
         runId = slotText = null;
         gameState = 'titleScreen';
         gamePaused = false;
-        switchToMenuMusic();
     };
     flushRun();
     if (progressSaved) {
@@ -3589,7 +3757,6 @@ function applySave(save, raw, message) {
     progressSaved = raw !== null;
     gamePaused = false;
     gameState = 'growing';
-    switchToGameplayMusic();
     addNotification(message, 'success');
     if (credited.length) announceAchievements(credited, ' credited from your save');
     if (raw !== null && (credited.length || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
@@ -4825,7 +4992,11 @@ function addNotification(message, type = 'info', strain = null, achievement = nu
     } else if (type === 'achievement') {
         playCue('achievement');
         buzz('achievement');
-    } else playCue('notice');
+    } else {
+        playCue('notice');
+        const ctx = type === 'warning' && audioSettings.sfxEnabled && audioSettings.sfxVolume > 0 && liveAudio();
+        if (ctx) duckMusic(ctx.currentTime + 1.2);
+    }
 }
 
 function displayNotifications() {
@@ -4931,6 +5102,7 @@ function draw() {
 
     updateDawn();
     updateAmbience();
+    updateMusic();
 
     // Route to different screens
     if (gameState === 'titleScreen') {
@@ -5329,9 +5501,6 @@ function drawWordmark(box, sits) {
 }
 
 function drawTitleScreen() {
-    // Play menu music when on title screen
-    switchToMenuMusic();
-
     push();
     const m = metrics();
     drawTitleBackdrop(m);
@@ -5424,9 +5593,6 @@ function drawTitleFade() {
 
 // === STRAIN SELECTION ===
 function drawStrainSelect() {
-    // Play menu music
-    switchToMenuMusic();
-
     push();
     drawMenuBackdrop();
     buttons = [];
@@ -5468,9 +5634,6 @@ function selectStrain(strain) {
 
 // === LOCATION SELECTION ===
 function drawLocationSelect() {
-    // Play menu music
-    switchToMenuMusic();
-
     push();
     drawMenuBackdrop();
     buttons = [];
@@ -5562,7 +5725,6 @@ function startGrowing(location) {
     plants.push(new Plant(selectedStrain, location, width / 2, height / 2));
 
     gameState = 'growing';
-    switchToGameplayMusic(); // Switch to gameplay music
     addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
     recordAchievement({ planted: 1 });
     if (hasSavedGame() && !ownsSlot()) addNotification('Your other save is safe. Use Save game to keep this one instead.', 'info');
@@ -6672,14 +6834,10 @@ function drawSettingsMenu() {
         buttons.push(btn);
     };
 
-    volume(0, 'Music volume', 'musicVolume', updateMusicVolume);
+    volume(0, 'Music volume', 'musicVolume', () => {});
     volume(1, 'Sound volume', 'sfxVolume', () => {});
     volume(2, 'Ambience', 'ambienceVolume', () => { ambiencePreview = millis() + 2500; });
-    toggle(3, 'Music', 'musicEnabled', () => {
-        if (!audioSettings.musicEnabled) stopAllMusic();
-        else if (previousGameState === 'paused') switchToGameplayMusic();
-        else switchToMenuMusic();
-    });
+    toggle(3, 'Music', 'musicEnabled', () => {});
     toggle(4, shareRow ? 'Sounds' : 'Sound effects', 'sfxEnabled', () => {});
     toggle(5, 'Vibration', 'hapticsEnabled', () => buzz('success'), hapticsSupported());
 

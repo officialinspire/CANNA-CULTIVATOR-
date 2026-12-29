@@ -1,0 +1,19 @@
+# Music
+
+Tracks supplied by the producer. The files are kept exactly as delivered. `MUSIC` in `index.js` holds their loop points and levels.
+
+| File | Title | Heard in | Loops between |
+| --- | --- | --- | --- |
+| `main-menu.mp3` | Golden Sunrise | Title screen | 6.60 s and 71.46 s |
+| `daytime.mp3` | Sunlit Drift | Dawn, day and dusk, indoors or out | 8.20 s and 206.82 s |
+| `rain.mp3` | Rainy Dub | Outdoor rain | 14.72 s and 142.72 s |
+| `frost.mp3` | Frosty Dub | Outdoor frost, and the snow that falls with it | 34.06 s and 140.73 s |
+| `in-game-menus.mp3` | Genome Sequence | Strain selection, strain collection, Genetics Lab | 39.96 s and 231.96 s |
+
+In the game's main folder, `gameplay.mp3` plays at night and stands in if a gameplay track fails to load. `menu.mp3` is heard only if the title or strain track fails to load.
+
+## Adding or replacing a track
+
+1. Put the MP3 here and set its `file`, `loop` and `gain` in `MUSIC`.
+2. Pick loop points on matching bar lines, at least 0.08 seconds from the start, before any closing fade. The game blends the join.
+3. Run `node tools/build-pack.mjs`, so that it is kept offline.

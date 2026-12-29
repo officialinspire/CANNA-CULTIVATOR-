@@ -13,7 +13,8 @@ const FOLDERS = { // Folder: what the game loads from it
     'assets/audio': /\.mp3$/,
     'assets/fonts': /\.woff2$/,
     'assets/icons': /\.png$/,
-    'assets/lib': /\.js$/
+    'assets/lib': /\.js$/,
+    'assets/music': /\.mp3$/
 };
 const walk = dir => readdirSync(dir, { withFileTypes: true })
     .flatMap(entry => entry.isDirectory() ? walk(`${dir}/${entry.name}`) : [`${dir}/${entry.name}`]);
