@@ -3101,6 +3101,8 @@ const MUSIC = {
     oldTitle: { file: 'menu.mp3', loop: [6.58, 150.5799], gain: 0.74 }
 };
 const MUSIC_SETTLE_MS = 400; // A change must last this long, so passing through a screen changes nothing
+const MUSIC_HOLD_MS = 45000; // Days and weather pass in seconds, so a field track plays at least this long before another
+const FIELD_MUSIC = ['day', 'night', 'rain', 'frost'];
 const MUSIC_FADE = 0.5; // Time constant in seconds: about 2 seconds to cross over
 const MUSIC_KEEP_SECS = 360; // Decoded music held in memory, about 23 MB a minute
 const MUSIC_RETRY_MS = 60000; // Before asking again for a file that failed
@@ -3111,6 +3113,7 @@ const musicSpot = {}; // name -> seconds, where it left off
 let musicWant = null; // What the game calls for now
 let musicWantAt = 0;
 let musicNow = null; // What is playing, which may be a spare
+let musicSince = 0; // When it started
 let musicBus = null; // Volume and ducking, for all tracks together
 let musicLevel = -1; // Last sent to musicBus
 let musicDuckUntil = 0;
@@ -3208,6 +3211,7 @@ function startMusic(name, ctx) {
     voice.gain.cancelScheduledValues(now);
     voice.gain.setTargetAtTime(MUSIC[name].gain, now, MUSIC_FADE);
     musicNow = name;
+    musicSince = performance.now();
 }
 
 function fadeMusic(name, ctx, ease) {
@@ -3276,6 +3280,9 @@ function updateMusic() {
         if (endAt && ctx.currentTime >= endAt) endMusic(name, ctx);
     }
     if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
+    // After the hold, whatever suits the field at that moment comes next
+    const held = performance.now() - musicSince < MUSIC_HOLD_MS;
+    if (held && FIELD_MUSIC.includes(musicNow) && FIELD_MUSIC.includes(want)) return;
     const name = readyMusic(want);
     if (name) musicFiles[name].used = performance.now();
     if (name && name !== musicNow) startMusic(name, ctx);
