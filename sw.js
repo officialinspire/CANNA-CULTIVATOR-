@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = '32c910c026';
+const VERSION = '58805b64be';
 const PACK = {
     'assets/audio/achievement.mp3': 'ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65',
     'assets/audio/blizzard.mp3': 'cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64',
@@ -109,9 +109,14 @@ const PACK = {
     'assets/icons/icon-maskable-512.png': '6b8a4601b7789bc38d85dcc3062845b751b22302bd0cdb224badf9dd62f5d609',
     'assets/lib/p5.min.js': 'bb7f8f14b9ce2e2344ff5cd6c06f2e105eb99541ecbfec77139e2886d9c0b9ba',
     'assets/lib/p5.sound.min.js': 'f067ef7cf80b3561327e7b14661ec980fbd34b2baf1e0a9d529a120132ba0107',
+    'assets/music/daytime.mp3': '9cc1221e83e3d943fad0ba26ef60e27d13faa3451b10a98b4ef66f1e52b6fb9e',
+    'assets/music/frost.mp3': 'f9c03a55b7ae3a5f1cd8dad459d4fe4bc224bad1888ad4bbc8a8c01592b265bf',
+    'assets/music/in-game-menus.mp3': '077ca72a0c58012d05a968c38c25ba127e1d737c0a5763f3906e12a60f08b458',
+    'assets/music/main-menu.mp3': '5c6b74b6e94ce9156e40348e9e6da7b47a9ede2fae5e59fd9f3eeb0a5ecf9e5f',
+    'assets/music/rain.mp3': '2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda',
     'gameplay.mp3': 'b0af88f2c5d43129e921df91e608cdaad26b7a3df12594dbc46d9d3df9693e74',
     'index.html': '1c38709a50c51084ef4dbf0ccc3d995da93ba137b7b29d479a11c56cf845c70e',
-    'index.js': '2b8c32ddb8feac75665bd3870724992be8831cab811723bf02af4544a9afdffb',
+    'index.js': '5359c0e139d5a84d7dbcb009dc5c650596126cb19357ba68b660a3c26510ee4d',
     'inspiresoftwareintro.mp4': '8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88',
     'manifest.webmanifest': '53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781',
     'menu.mp3': 'a8f648d500b78a08fb2c710fff66fedd7ab0c8c015f0ba492287909404e5908d',
