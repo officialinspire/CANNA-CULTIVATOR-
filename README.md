@@ -135,7 +135,7 @@ On very narrow screens, **More** pages through the care buttons.
 ### Farm Store:
 - **Supplies**: what you have, the pack size and the price
 - **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
-- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%. The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed
+- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed
 - **Sell**: sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
 
 ### Genetics Lab (pause menu):
@@ -168,7 +168,7 @@ On very narrow screens, **More** pages through the care buttons.
 ### Economic Balance:
 - Spray bottle watering: **50% cheaper** (5 vs 10 water)
 - Frost-resistant weed: **Extra $5/gram**
-- Light upgrade: **$200** for 150% power
+- Light upgrade: **$200** for 150% power and 25% faster growth indoors
 - Frost cover: **$150**, halves frost damage outdoors
 - Balanced resource costs
 

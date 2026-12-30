@@ -1885,6 +1885,10 @@ function frostResistance(strain) {
     return { easy: 0.8, medium: 0.5 }[strainDatabase[strain].difficulty] || 0.3;
 }
 
+// How much faster indoor plants gain height under the better lights. Taller plants yield more; the
+// time they take to ripen does not change.
+const LIGHT_BOOST = 1.25;
+
 // === PLANT CLASS ===
 function stageAt(strain, age) {
     if (age < 1000) return 'seedling';
@@ -2062,6 +2066,7 @@ class Plant {
         if (this.health > 50 && this.stage !== 'harvest') {
             let growthRate = strainDatabase[this.strain].growthRate;
             if (this.stage === 'vegetative') growthRate *= 1.5;
+            if (this.location === 'indoor' && player.inventory.lights.power >= 150) growthRate *= LIGHT_BOOST;
             this.height += growthRate * 0.05 * timeSpeed;
             this.width = this.height * 0.4;
         }
@@ -6585,7 +6590,7 @@ const SUPPLIES = [
 const UPGRADES = [
     {
         id: 'lights', name: 'Better lights', icon: '💡', cost: 200, place: 'indoor',
-        effect: 'Raises grow light power from 100% to 150%.',
+        effect: `Raises grow light power to 150%. Indoor plants grow ${Math.round((LIGHT_BOOST - 1) * 100)}% faster, for bigger harvests.`,
         owned: inv => inv.lights.power >= 150,
         give: inv => { inv.lights = { type: 'advanced', power: 150 }; }
     },
