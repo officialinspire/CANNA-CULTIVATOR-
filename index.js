@@ -1200,19 +1200,19 @@ const SEASON_DAYS = 10;
 
 // Colours are [r, g, b]. sky tints the sky. tree is null when branches are bare.
 const SEASONS = [
-    { name: 'Spring', icon: '🌷', note: 'Fresh growth and blossom', sky: [255, 246, 252], farHill: [96, 150, 112], nearHill: [118, 176, 104],
+    { name: 'Spring', icon: 'blossom', note: 'Fresh growth and blossom', sky: [255, 246, 252], farHill: [96, 150, 112], nearHill: [118, 176, 104],
       grass: [104, 190, 62], soil: [104, 70, 38], tree: [240, 170, 200], litter: [[255, 255, 255], [255, 150, 200], [255, 225, 90]], snow: 0 },
-    { name: 'Summer', icon: '🌻', note: 'Deep green fields', sky: [226, 246, 255], farHill: [66, 124, 84], nearHill: [82, 146, 72],
+    { name: 'Summer', icon: 'sun', note: 'Deep green fields', sky: [226, 246, 255], farHill: [66, 124, 84], nearHill: [82, 146, 72],
       grass: [74, 158, 34], soil: [112, 74, 36], tree: [52, 120, 44], litter: [[255, 210, 40], [255, 235, 120], [230, 110, 60]], snow: 0 },
-    { name: 'Autumn', icon: '🍂', note: 'Gold and russet hills', sky: [255, 230, 196], farHill: [150, 112, 72], nearHill: [190, 128, 56],
+    { name: 'Autumn', icon: 'leaf', note: 'Gold and russet hills', sky: [255, 230, 196], farHill: [150, 112, 72], nearHill: [190, 128, 56],
       grass: [168, 146, 52], soil: [92, 58, 34], tree: [214, 106, 34], litter: [[214, 96, 30], [236, 160, 44], [160, 62, 30]], snow: 0 },
-    { name: 'Winter', icon: '⛄', note: 'Snow on the fields', sky: [236, 240, 250], farHill: [176, 194, 212], nearHill: [214, 226, 238],
+    { name: 'Winter', icon: 'frost', note: 'Snow on the fields', sky: [236, 240, 250], farHill: [176, 194, 212], nearHill: [214, 226, 238],
       grass: [226, 236, 244], soil: [86, 72, 68], tree: null, litter: [[255, 255, 255], [236, 244, 252], [205, 220, 236]], snow: 1 }
 ];
 
 const PHASES = {
-    dawn: { name: 'Dawn', icon: '🌅' }, day: { name: 'Daytime', icon: '☀️' },
-    dusk: { name: 'Dusk', icon: '🌇' }, night: { name: 'Night', icon: '🌙' }
+    dawn: { name: 'Dawn', icon: 'dawn' }, day: { name: 'Daytime', icon: 'sun' },
+    dusk: { name: 'Dusk', icon: 'dusk' }, night: { name: 'Night', icon: 'moon' }
 };
 const TWILIGHT = 0.45; // Dawn and dusk are while the sun's height is within this of the horizon
 
@@ -1335,7 +1335,7 @@ function drawSeasonCard(r) {
     textAlign(CENTER, CENTER);
     textStyle(BOLD);
     fill(...UI.ink);
-    fitText(`${season.icon} ${season.name.toUpperCase()}`, r.x + r.w / 2, r.y + r.h * 0.32, r.w - 16, min(17 * m.k, r.h * 0.42));
+    fitText(`[${season.icon}] ${season.name.toUpperCase()}`, r.x + r.w / 2, r.y + r.h * 0.32, r.w - 16, min(17 * m.k, r.h * 0.42));
     textStyle(NORMAL);
     fill(...UI.soft);
     fitText(`Day ${floor(gameTime / DAY_TICKS)} • ${season.note}`, r.x + r.w / 2, r.y + r.h * 0.74, r.w - 16, min(12 * m.k, r.h * 0.32));
@@ -1346,7 +1346,7 @@ function drawSeasonCard(r) {
 function drawSkyIndicator(r) {
     const phase = PHASES[skyState().phase];
     const season = SEASONS[seasonIndex()];
-    drawHudTile(r, `Day ${floor(gameTime / DAY_TICKS)} • ${season.name}`, `${phase.icon} ${phase.name}`, UI.ink,
+    drawHudTile(r, `Day ${floor(gameTime / DAY_TICKS)} • ${season.name}`, `[${phase.icon}] ${phase.name}`, UI.ink,
         phaseCueTime > 0 || seasonCardTime > 0 ? UI.amber : null);
 }
 
@@ -2098,7 +2098,7 @@ class Plant {
         // Pest increase - much slower
         if (random() < 0.0005) {
             this.pests = min(100, this.pests + random(3, 8));
-            addNotification(`🐛 Pests detected on ${this.strain}!`, 'warning');
+            addNotification(`[spray] Pests detected on ${this.strain}!`, 'warning');
         }
 
         this.updateFrost();
@@ -2126,10 +2126,10 @@ class Plant {
             (player.inventory.frostCover ? FROST.coverDamage : 1));
 
         if (!wasReady && this.earnedFrostPlus()) {
-            addNotification(`❄️ ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
+            addNotification(`[frost] ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
         }
         if (before < FROST.warnDamage && this.frostDamage >= FROST.warnDamage) {
-            addNotification(`🔥 Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
+            addNotification(`[warm] Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
         }
     }
 
@@ -2634,46 +2634,170 @@ const BUTTON_LOOKS = {
     selected: { fill: UI.mint, edge: [214, 255, 234], ink: [8, 38, 24] },
     danger: { fill: [146, 54, 40], edge: UI.warn, ink: UI.ink }, // Confirms a loss
     dimmed: { fill: [27, 44, 35], edge: [60, 84, 70], ink: [186, 194, 176] }, // Pressable, but not useful yet
-    disabled: { fill: [30, 34, 32], edge: [50, 57, 53], ink: [142, 149, 141] }
+    done: { fill: [22, 46, 36], edge: UI.mint, ink: UI.mint }, // Nothing left to do
+    disabled: { fill: [30, 34, 32], edge: [84, 94, 87], ink: [158, 166, 156] }
 };
 
-// Line icons for the title's small buttons, on a 24 x 24 grid
+// === ICONS ===
+// One symbol for each action and state, used wherever it comes up, as line art on a 24 x 24 grid.
+// Words can carry them: '[water] Water' draws the drop in front of the word, in fitText,
+// fitParagraph, drawStat, drawCardName and Button labels. A named strain gets its own badge instead.
+const FEED_BAG = 'M8 2.5H16M9 2.5L6.5 6.5H17.5L15 2.5M6.5 6.5C4 8 3.5 11 3.5 14C3.5 17.5 4 19.5 5 21.5H19C20 19.5 20.5 17.5 20.5 14C20.5 11 20 8 17.5 6.5';
+const SUN_DISC = 'M12 7.5A4.5 4.5 0 1 1 12 16.5A4.5 4.5 0 1 1 12 7.5';
+const CLOUD = 'M7 15.5A4 4 0 0 1 7 7.5A5.5 5.5 0 0 1 17.4 8.2A3.7 3.7 0 0 1 17.5 15.5Z';
 const MENU_ICONS = {
-    strains: 'M12 21V10M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13M12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5M7 21H17',
+    // Places and menus
     achievements: 'M7 4H17V9.5A5 5 0 0 1 7 9.5ZM7 5.5H3.5V7A3.5 3.5 0 0 0 7 10.5M17 5.5H20.5V7A3.5 3.5 0 0 1 17 10.5M12 14.5V18M8 20.5H16M9.5 20.5C9.5 19 10.5 18 12 18C13.5 18 14.5 19 14.5 20.5',
+    journal: 'M12 6.5C10 5 7 4.5 3 4.5V18.5C7 18.5 10 19 12 20.5C14 19 17 18.5 21 18.5V4.5C17 4.5 14 5 12 6.5V20.5',
+    settings: 'M3 7H12M18 7H21M3 17H6M12 17H21M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2M9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2',
+    store: 'M4 4H20L21.5 9.5H2.5ZM4.5 12.5V20.5H19.5V12.5M10 20.5V15H14V20.5M2.5 9.5A3.2 3.2 0 0 0 8.8 9.5A3.2 3.2 0 0 0 15.2 9.5A3.2 3.2 0 0 0 21.5 9.5',
+    indoor: 'M3 11.5L12 3.5L21 11.5M5.5 10V20.5H18.5V10M9.5 20.5V14.5H14.5V20.5',
+    outdoor: 'M2.5 20.5H21.5M12 20.5V13M12 16L9 13.5M12 3A5 5 0 0 1 16.5 6.5A4 4 0 0 1 15.5 14H8.5A4 4 0 0 1 7.5 6.5A5 5 0 0 1 12 3',
+    menu: 'M13 4H4.5V20H13M10 12H21M17 7.5L21.5 12L17 16.5',
+    // Moving about
+    pause: 'M8 5V19M16 5V19',
+    play: 'M7 4L19.5 12L7 20Z',
+    back: 'M20.5 12H4M10.5 5.5L4 12L10.5 18.5',
+    prev: 'M15.5 4.5L8 12L15.5 19.5',
+    next: 'M8.5 4.5L16 12L8.5 19.5',
+    more: 'M4.5 12H5M11.75 12H12.25M19 12H19.5',
+    details: 'M9 6H20.5M9 12H20.5M9 18H20.5M3.8 6H4.2M3.8 12H4.2M3.8 18H4.2',
+    status: 'M2.5 12H7L10 5L14 19L17 12H21.5',
+    select: 'M5 3L19.5 10.5L13 13L10 20Z',
+    // Saves and the app
+    save: 'M4 4H16.5L20 7.5V20H4ZM8 4V9H15V4M7.5 20V14H16.5V20',
     install: 'M12 3V14.5M7 9.5L12 14.5L17 9.5M4 16V20.5H20V16',
+    export: 'M12 15V3.5M7 8.5L12 3.5L17 8.5M4 16V20.5H20V16',
+    restore: 'M4 12A8 8 0 1 0 7 5.8M7.5 2.5L6.5 6.5L10.5 7.5M12 8V12.5L15 14.5',
     update: 'M20 11A8.2 8.2 0 0 0 5.5 7.5M4.5 3V8H9.5M4 13A8.2 8.2 0 0 0 18.5 16.5M19.5 21V16H14.5',
-    settings: 'M3 7H12M18 7H21M3 17H6M12 17H21M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2M9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2'
+    music: 'M9 17.5V5L20 3V15.5M6.2 14.7A2.8 2.8 0 1 1 6.2 20.3A2.8 2.8 0 1 1 6.2 14.7M17.2 12.7A2.8 2.8 0 1 1 17.2 18.3A2.8 2.8 0 1 1 17.2 12.7',
+    sound: 'M3 9V15H7L12 19.5V4.5L7 9ZM15.5 9A4 4 0 0 1 15.5 15M18 5.5A9 9 0 0 1 18 18.5',
+    ambience: 'M3 9H14A3 3 0 1 0 11 6M3 13.5H18.5A3 3 0 1 1 15.5 16.5M3 18H9.5',
+    vibration: 'M8 4H16V20H8ZM4.5 8V16M19.5 8V16M1.5 10V14M22.5 10V14',
+    // Growing
+    water: 'M12 2.5C8 8 5.5 11 5.5 14.5A6.5 6.5 0 0 0 18.5 14.5C18.5 11 16 8 12 2.5M9 14.5A3 3 0 0 0 12 17.5',
+    nitrogen: FEED_BAG + 'M8.8 18.5V10L15.2 18.5V10',
+    phosphorus: FEED_BAG + 'M9.5 18.5V10H12.8A2.5 2.5 0 0 1 12.8 15H9.5',
+    potassium: FEED_BAG + 'M9 10V18.5M15.2 10L9 15M11.2 13.4L15.5 18.5',
+    spray: 'M8 11H15V21H8ZM9.5 11V7H13.5V11M13.5 4H8L6.5 7H13.5ZM17 4H17.5M18 7H18.5M20.5 3H21M20.8 5.8H21.2',
+    warm: 'M12 2.5C13 7 18.5 9 18.5 14.5A6.5 6.5 0 0 1 5.5 14.5C5.5 11.5 7 10 8 8C9 9.5 9.5 10 10.5 10.5C11 7.5 10.5 5 12 2.5M12 21C10 20 9.5 17.5 12 15C14.5 17.5 14 20 12 21',
+    harvest: 'M8.5 8.2L20 19M8.5 15.8L20 5M6 3.5A2.9 2.9 0 1 1 6 9.3A2.9 2.9 0 1 1 6 3.5M6 14.7A2.9 2.9 0 1 1 6 20.5A2.9 2.9 0 1 1 6 14.7',
+    plant: 'M12 21V10M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13M12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5M7 21H17',
+    light: 'M9 17.5C9 15 6 13.5 6 9.5A6 6 0 0 1 18 9.5C18 13.5 15 15 15 17.5ZM10 21H14',
+    cover: 'M2.5 20H21.5L12 4ZM12 4V2.5M12 11L8 20M12 11L16 20',
+    tray: 'M4 11H20V14H4ZM5.5 14L7.5 21H16.5L18.5 14M12 11V7M12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7',
+    // Trade
+    supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5ZM3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
+    seeds: 'M5 2.5H19V21.5H5ZM5 6.5H19M12 18V12.5M12 14.5C12 12 10.5 10.5 8 10.5C8 13 9.5 14.5 12 14.5M12 13.5C12 11 13.5 9.5 16 9.5C16 12 14.5 13.5 12 13.5',
+    upgrade: 'M4.5 12L12 4.5L19.5 12M4.5 19.5L12 12L19.5 19.5',
+    sell: 'M3 3H11.5L21 12.5L12.5 21L3 11.5ZM7.3 7.3H7.7',
+    part: 'M12 3V20.5M7 20.5H17M4 6.5H20M4 6.5L1.5 13.5H6.5ZM20 6.5L17.5 13.5H22.5Z',
+    buy: 'M2 3.5H5L7.5 15.5H18.5L21 7H6M9 19.5H9.2M17 19.5H17.2',
+    cash: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M15 9C14.5 8 13.4 7.6 12 7.6C10.2 7.6 9 8.4 9 9.8C9 12.8 15 11.2 15 14.2C15 15.6 13.8 16.4 12 16.4C10.5 16.4 9.4 16 8.9 15M12 5.8V18.2',
+    buyer: 'M12 3A4.2 4.2 0 1 1 12 11.4A4.2 4.2 0 1 1 12 3M3.5 21C3.5 17 7 14.5 12 14.5C17 14.5 20.5 17 20.5 21Z',
+    order: 'M8.5 4.5H5V21.5H19V4.5H15.5M8.5 2.5H15.5V6.5H8.5ZM8.5 11.5H15.5M8.5 16H13',
+    quality: 'M12 2.5A6.2 6.2 0 1 1 12 14.9A6.2 6.2 0 1 1 12 2.5M8 13.8L6.5 21.5L12 18.5L17.5 21.5L16 13.8',
+    // Strains and goals
+    breed: 'M7 2.5C7 9 17 9 17 15C17 18 16 20 15.5 21.5M17 2.5C17 9 7 9 7 15C7 18 8 20 8.5 21.5M7.8 5.5H16.2M7.8 18.5H16.2',
+    goal: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 7A5 5 0 1 1 12 17A5 5 0 1 1 12 7M12 11.8V12.2',
+    recent: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 6.5V12L16 14.5',
+    // States
+    check: 'M4 12.5L9.5 18L20 6.5',
+    cross: 'M5.5 5.5L18.5 18.5M18.5 5.5L5.5 18.5',
+    done: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M7.5 12.5L10.8 15.8L16.5 9',
+    ready: 'M12 2.5L14.7 9.3L21.5 12L14.7 14.7L12 21.5L9.3 14.7L2.5 12L9.3 9.3Z',
+    lock: 'M5 10.5H19V21H5ZM8 10.5V7A4 4 0 0 1 16 7V10.5M12 14.5V17',
+    alert: 'M12 4V13.5M12 19.5V19.7',
+    warning: 'M12 3L22 20.5H2ZM12 9.5V14.5M12 17.5V17.6',
+    info: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 11V16.5M12 7.5V7.6',
+    // Sky and seasons
+    sun: SUN_DISC + 'M12 1.5V4M12 20V22.5M1.5 12H4M20 12H22.5M4.6 4.6L6.4 6.4M17.6 17.6L19.4 19.4M19.4 4.6L17.6 6.4M6.4 17.6L4.6 19.4',
+    dawn: 'M2 18.5H22M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5M12 9.5V3M9 5.5L12 2.5L15 5.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
+    dusk: 'M2 18.5H22M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5M12 2.5V9M9 6.5L12 9.5L15 6.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
+    moon: 'M20 14.5A8.8 8.8 0 1 1 9.5 4A7 7 0 0 0 20 14.5',
+    cloud: 'M7 18.5A4.5 4.5 0 0 1 7 9.5A6 6 0 0 1 18 10.2A4.2 4.2 0 0 1 18 18.5Z',
+    rain: CLOUD + 'M8 18.5L7 21.5M12.5 18.5L11.5 21.5M17 18.5L16 21.5',
+    frost: 'M12 2V22M3.3 7L20.7 17M20.7 7L3.3 17M9.5 3.5L12 6L14.5 3.5M9.5 20.5L12 18L14.5 20.5',
+    blossom: 'M12 9.5A2.5 2.5 0 1 1 12 14.5A2.5 2.5 0 1 1 12 9.5M12 9.5C8.5 6 9.5 2.5 12 2.5C14.5 2.5 15.5 6 12 9.5M14.3 11.3C15.5 6.5 19.3 6.6 20.5 9C21.5 11.5 18.5 13.5 14.3 11.3M13.4 14C18 15.5 18 19 16 20.5C13.5 22 11.5 18.5 13.4 14M10.6 14C12.5 18.5 10.5 22 8 20.5C6 19 6 15.5 10.6 14M9.7 11.3C5.5 13.5 2.5 11.5 3.5 9C4.7 6.6 8.5 6.5 9.7 11.3',
+    leaf: 'M4 20.5L9 15.5M9 15.5C5 9 10 3.5 20.5 3.5C20.5 14 15.5 19.5 9 15.5M9 15.5L15 9'
 };
+const iconPaths = {};
 
-function drawMenuIcon(name, cx, cy, size) {
+// In the colour text is being drawn in, unless given another
+function drawMenuIcon(name, cx, cy, size, color = null) {
     const ctx = drawingContext;
     ctx.save();
     ctx.translate(cx - size / 2, cy - size / 2);
     ctx.scale(size / 24, size / 24);
-    ctx.lineWidth = 2;
+    ctx.setLineDash([]);
+    ctx.lineWidth = constrain(38 / size, 2, 2.9); // Small ones need the weight to be seen
     ctx.lineCap = ctx.lineJoin = 'round';
-    ctx.strokeStyle = rgbCss(UI.amber);
-    ctx.stroke(new Path2D(MENU_ICONS[name]));
+    ctx.strokeStyle = color ? rgbCss(color) : ctx.fillStyle;
+    ctx.stroke(iconPaths[name] = iconPaths[name] || new Path2D(MENU_ICONS[name]));
     ctx.restore();
+}
+
+// The picture for a care action or a need
+const careIcon = id => ({ pesticide: 'spray' }[id] || id || 'check');
+
+// Words with icons in them, as [word, icon name or ''] pairs
+const ICON_MARK = /(\[[a-z]+\])/;
+function iconRuns(str) {
+    return String(str).split(ICON_MARK).filter(Boolean).map(part => {
+        const name = ICON_MARK.test(part) && part.slice(1, -1);
+        return [part, name && MENU_ICONS[name] ? name : ''];
+    });
+}
+
+const ICON_EM = 1.2; // Width an icon takes, for the size of the words around it
+
+function wordsWidth(str) {
+    if (!String(str).includes('[')) return textWidth(str);
+    return iconRuns(str).reduce((sum, [part, icon]) => sum + (icon ? textSize() * ICON_EM : textWidth(part)), 0);
+}
+
+function drawWords(str, x, y) {
+    if (!String(str).includes('[')) {
+        text(str, x, y);
+        return;
+    }
+    const { horizontal, vertical } = textAlign();
+    const size = textSize();
+    if (horizontal !== LEFT) x -= wordsWidth(str) / (horizontal === CENTER ? 2 : 1);
+    textAlign(LEFT, vertical);
+    for (let [part, icon] of iconRuns(str)) {
+        if (icon) {
+            drawMenuIcon(icon, x + size * ICON_EM / 2, y, size * 1.12);
+            x += size * ICON_EM;
+        } else {
+            text(part, x, y);
+            x += textWidth(part);
+        }
+    }
+    textAlign(horizontal, vertical);
 }
 
 // === BUTTON CLASS ===
 class Button {
-    // look: a BUTTON_LOOKS name. A label may start with an icon and a space ('🛒 Shop').
+    // look: a BUTTON_LOOKS name. A label may start or end with an icon: '[store] Store', 'Next [next]'.
     constructor(x, y, w, h, label, action, look = 'secondary', id = label) {
         this.x = x;
         this.y = y;
         this.w = w;
         this.h = h;
-        this.label = label;
+        const [, lead, words, tail] = /^(?:\[([a-z]+)\] )?(.*?)(?: \[([a-z]+)\])?$/.exec(label);
+        this.label = words;
+        this.icon = lead || tail || ''; // A MENU_ICONS name
+        this.iconLast = !lead && !!tail;
         this.action = action;
         this.look = look;
         this.id = id; // Stable across frames, for keyboard focus
         this.selected = false; // Active tab or switch
         this.ghost = false;
-        this.stacked = false; // Icon above the words, whatever the width
-        this.icon = ''; // A MENU_ICONS name, drawn in place of an emoji
+        this.strain = ''; // The strain it acts on, whose badge sits on its corner
+        this.locked = false; // Something has to be done first: marked with a padlock
+        this.done = false; // Nothing left to do here: outlined in mint
+        this.layout = ''; // 'side', 'row' or 'stack', shared by a group, or found for this button alone
         this.titled = false; // Set in the title font
         this.note = ''; // Second line: a cost, a count, or why it cannot be used
         this.textSize = 0; // Label size shared by a group, or 0 to fit this button alone
@@ -2703,7 +2827,7 @@ class Button {
             return;
         }
 
-        const look = !this.enabled ? BUTTON_LOOKS.disabled : this.selected ? BUTTON_LOOKS.selected
+        const look = this.done ? BUTTON_LOOKS.done : !this.enabled ? BUTTON_LOOKS.disabled : this.selected ? BUTTON_LOOKS.selected
             : this.dimmed ? BUTTON_LOOKS.dimmed : BUTTON_LOOKS[this.look];
         const lit = this.enabled && this.hovered && !down;
         const shift = c => down ? c.map(v => v * 0.72) : lit ? c.map(v => min(255, v * 1.12 + 10)) : c;
@@ -2718,7 +2842,9 @@ class Button {
         fill(...shift(look.fill));
         stroke(...(lit && !this.selected ? UI.ink : look.edge));
         strokeWeight(lit ? 2 : 1.5);
+        if (!this.enabled && !this.done) drawingContext.setLineDash([5, 4]); // Off: a broken edge, whatever its colour
         rect(this.x + 1, y + 1, this.w - 2, h - 2, 8);
+        drawingContext.setLineDash([]);
         if (this.suggested) {
             noFill();
             stroke(...UI.amber);
@@ -2732,16 +2858,63 @@ class Button {
         textStyle(BOLD);
         textAlign(CENTER, CENTER);
         this.drawLabel(y, h);
+        this.drawMarks(y);
         pop();
     }
 
-    // Icon and words on one line, or the icon above the words when the button is narrow
+    // Its state as a symbol on the top right corner, and the strain it acts on at the top left
+    drawMarks(y) {
+        const m = metrics();
+        const state = this.selected ? 'check' : this.locked ? 'lock' : this.suggested ? 'alert' : '';
+        if (state) drawStateMark(this.x + this.w, y, state);
+        if (this.strain) drawStrainBadge(this.strain, this.x + 7 * m.k, y + 6 * m.k, 20 * m.k);
+    }
+
+    // Label size with nothing in its way
+    wordSize(h) {
+        const m = metrics();
+        return this.note ? min(15 * m.k, h * 0.36) : min(h * 0.4, (h > m.btn + 6 ? 19 : 16) * m.k);
+    }
+
+    noteSize(h) {
+        return min(12 * metrics().k, h * 0.28);
+    }
+
+    // The icon and the words are measured apart, so that neither has to make way for the other.
+    // side: a large icon beside the label and its note. row: a small one on the label's line, with
+    // the words down to no less than 3/4 of their size. stack: above the words, which get the width.
+    findLayout(h = this.h - 2) {
+        const m = metrics();
+        push();
+        textFont(UI_FONT);
+        textStyle(BOLD);
+        const size = this.wordSize(h);
+        textSize(size);
+        const words = textWidth(this.label);
+        textSize(this.noteSize(h));
+        const note = this.note ? textWidth(this.note) : 0;
+        pop();
+        const room = this.wordRoom() - 12;
+        if (this.iconSize('side', h) + 6 * m.k + max(words, note) <= room) return 'side';
+        const least = max(11, size * 0.75);
+        return h < 38 || least * (1.45 + words / size) <= room ? 'row' : 'stack';
+    }
+
+    // Width for the icon and words, clear of a strain's badge
+    wordRoom() {
+        return this.w - (this.strain ? 11 * metrics().k : 0);
+    }
+
+    iconSize(layout, h) {
+        const m = metrics();
+        return layout === 'side' ? min(24 * m.k, h * 0.52) : min(this.note ? 16 * m.k : 22 * m.k, h * (this.note ? 0.37 : 0.46));
+    }
+
     drawLabel(y, h) {
         const m = metrics();
-        const size = min(h * 0.4, (h > m.btn + 6 ? 19 : 16) * m.k);
-        const cx = this.x + this.w / 2;
-        const room = this.w - 10;
-        const parts = /^(\P{L}+) (.*\p{L}.*)$/u.exec(this.label);
+        const width = this.wordRoom();
+        const cx = this.x + this.w - width / 2;
+        const room = width - 10;
         if (this.titled) {
             textFont(TITLE_FONT);
             textStyle(NORMAL);
@@ -2751,22 +2924,46 @@ class Button {
             fitText(this.note, cx, y + h * 0.76, room, min(13 * m.k, h * 0.26));
             return;
         }
-        if (this.icon) {
-            drawMenuIcon(this.icon, cx, y + h * 0.34, min(22 * m.k, h * 0.46));
-            fitText(this.label, cx, y + h * 0.77, this.w - 6, min(12.5 * m.k, h * 0.28));
-            return;
+        const size = this.textSize || this.wordSize(h);
+        const noteStyle = this.look === 'primary' && !this.dimmed ? BOLD : NORMAL;
+        const layout = this.icon ? this.layout || this.findLayout(h) : 'plain';
+        const tint = !this.enabled || this.dimmed || this.selected || this.look === 'primary' ? null : UI.amber;
+        if (layout === 'side') {
+            const icon = this.iconSize('side', h), gap = 6 * m.k;
+            const most = width - 12 - icon - gap;
+            textSize(this.noteSize(h));
+            const noteW = this.note ? textWidth(this.note) : 0;
+            textSize(size);
+            const wordsW = min(most, max(textWidth(this.label), noteW));
+            const left = cx - (icon + gap + wordsW) / 2;
+            drawMenuIcon(this.icon, this.iconLast ? left + wordsW + gap + icon / 2 : left + icon / 2, y + h / 2, icon, tint);
+            const mid = left + wordsW / 2 + (this.iconLast ? 0 : icon + gap);
+            fitText(this.label, mid, y + h * (this.note ? 0.33 : 0.5) + (this.note ? 0 : 1), wordsW + 1, size);
+            if (!this.note) return;
+            textStyle(noteStyle);
+            fitText(this.note, mid, y + h * 0.73, wordsW + 1, this.noteSize(h));
+        } else if (layout === 'stack') {
+            const icon = this.iconSize('stack', h);
+            drawMenuIcon(this.icon, cx, y + h * (this.note ? 0.23 : 0.33), icon, tint);
+            fitText(this.label, cx, y + h * (this.note ? 0.55 : 0.77), width - 5, this.note ? min(12 * m.k, h * 0.27) : min(12.5 * m.k, h * 0.28));
+            if (!this.note) return;
+            textStyle(noteStyle);
+            fitText(this.note, cx, y + h * 0.82, width - 5, min(11 * m.k, h * 0.24));
+        } else {
+            const line = y + (this.note ? h * 0.33 : h / 2 + 1);
+            const words = layout !== 'row' ? this.label : this.iconLast ? `${this.label} [${this.icon}]` : `[${this.icon}] ${this.label}`;
+            if (layout === 'row' && tint) { // Only the icon takes the colour
+                textSize(size);
+                const s = min(size, max(9, size * (width - 8) / wordsWidth(words) * 0.97));
+                textSize(s);
+                const w = wordsWidth(words), end = this.iconLast ? 1 : -1;
+                drawMenuIcon(this.icon, cx + end * (w - s * ICON_EM) / 2, line, s * 1.12, tint);
+                fitText(this.label, cx - end * (s * ICON_EM + textWidth(' ')) / 2, line, width - 8 - s * ICON_EM - textWidth(' '), s);
+            } else fitText(words, cx, line, width - 8, size);
+            if (!this.note) return;
+            textStyle(noteStyle);
+            fitText(this.note, cx, y + h * 0.73, width - 5, this.noteSize(h));
         }
-        if (this.note) {
-            fitText(this.label, cx, y + h * 0.33, this.w - 6, this.textSize || min(15 * m.k, h * 0.36));
-            textStyle(this.look === 'primary' && !this.dimmed ? BOLD : NORMAL);
-            fitText(this.note, cx, y + h * 0.73, this.w - 5, min(12 * m.k, h * 0.28));
-            return;
-        }
-        textSize(size);
-        if (parts && h > 38 && (this.stacked || textWidth(this.label) > room)) {
-            fitText(parts[1], cx, y + h * 0.34, room, size);
-            fitText(parts[2], cx, y + h * 0.74, this.w - 6, min(12 * m.k, h * 0.28));
-        } else fitText(this.label, cx, y + h / 2 + 1, room, size);
     }
 
     isClicked(mx, my) {
@@ -2778,6 +2975,37 @@ class Button {
         this.hovered = mx > this.x && mx < this.x + this.w && 
                       my > this.y && my < this.y + this.h;
     }
+}
+
+// A small disc on the top right corner of a button or card: 'check' for selected, 'lock' or 'alert'
+function drawStateMark(right, top, state) {
+    const size = 15 * metrics().k;
+    const tint = state === 'lock' ? UI.soft : state === 'alert' ? UI.amber : UI.mint;
+    const x = right - size * 0.4, y = top + size * 0.36;
+    push();
+    fill(...UI.bg);
+    stroke(...tint);
+    strokeWeight(1.5);
+    ellipse(x, y, size, size);
+    drawMenuIcon(state, x, y, size * 0.62, tint);
+    pop();
+}
+
+// Buttons side by side get one layout: the roomiest that all of them have the space for
+function matchButtons(group) {
+    const found = group.filter(btn => btn.icon).map(btn => btn.findLayout());
+    const layout = ['stack', 'row', 'side'].find(name => found.includes(name)) || '';
+    push();
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textSize(10);
+    const size = min(...group.map(btn => min(btn.wordSize(btn.h - 2), (btn.wordRoom() - (btn.selected ? 16 : 8)) / (textWidth(btn.label) / 10 + (btn.icon ? 1.45 : 0)) * 0.97)));
+    pop();
+    for (let btn of group) {
+        btn.layout = layout;
+        if (layout === 'row') btn.textSize = max(9, size); // One size for them all, set by the longest
+    }
+    return group;
 }
 
 // === AUDIO FUNCTIONS ===
@@ -3314,7 +3542,7 @@ function updateWeather() {
             weather.frostWarning = true;
             weather.rainIntensity = 0;
             if (!frosty) playCue('ice');
-            addNotification(player.inventory.frostCover ? '⚠️ FROST WARNING! Your frost cover is on.' : '⚠️ FROST WARNING! Protect your plants!', 'warning');
+            addNotification(player.inventory.frostCover ? '[warning] FROST WARNING! Your frost cover is on.' : '[warning] FROST WARNING! Protect your plants!', 'warning');
         }
     }
 
@@ -3617,7 +3845,7 @@ function storeRun() {
 function saveGame() {
     if (storeRun()) {
         requestPersistence();
-        addNotification('💾 Game saved successfully!', 'success');
+        addNotification('[save] Game saved successfully!', 'success');
         return true;
     }
     addNotification(saveTrouble(), 'error');
@@ -3625,8 +3853,8 @@ function saveGame() {
 }
 
 function saveTrouble() {
-    return saveSlot().status === 'blocked' ? '❌ This browser blocks saving. Export from Settings.'
-        : '❌ Not saved: storage is full or failing. Export from Settings.';
+    return saveSlot().status === 'blocked' ? '[warning] This browser blocks saving. Export from Settings.'
+        : '[warning] Not saved: storage is full or failing. Export from Settings.';
 }
 
 // Quiet autosave, for moments worth keeping. Never per frame, and never over anything but this
@@ -3648,7 +3876,7 @@ function noticeLostSlot() {
     if (status === 'blocked' || raw === null || raw === slotText) return false;
     if (saveWarning !== 'lost') {
         saveWarning = 'lost';
-        addNotification('⚠️ Another tab changed the save. Autosave is off here.', 'warning');
+        addNotification('[warning] Another tab changed the save. Autosave is off here.', 'warning');
     }
     return true;
 }
@@ -3681,7 +3909,7 @@ function requestSave() {
             : slot.status === 'ok' ? 'There is one save slot, and it holds a different game. Replacing it cannot be undone.'
             : 'The save slot holds something this game cannot read. You can export it from Settings first.',
         rows: [['Saved game', slot.summary], ['This game', liveSummary()]],
-        confirm: 'Replace save', danger: true, run: () => ifSlotIs(slot.raw, saveGame, requestSave)
+        confirm: '[save] Replace save', danger: true, run: () => ifSlotIs(slot.raw, saveGame, requestSave)
     });
 }
 
@@ -3711,7 +3939,7 @@ function requestQuit() {
         title: 'Leave this game?',
         text: slotText !== null ? 'Anything since your last save will be lost.' : 'This game has not been saved, so all of it will be lost.',
         rows: [['This game', liveSummary()]],
-        confirm: 'Leave game', danger: true, run: leave
+        confirm: '[menu] Leave game', danger: true, run: leave
     });
 }
 
@@ -3720,11 +3948,11 @@ function loadGame() {
     const raw = readStored(SAVE_KEY);
     const { status, save } = raw ? parseSave(raw) : { status: 'empty', save: null };
     if (!save) {
-        addNotification(raw === undefined ? '❌ This browser blocks saved games.' : status === 'empty' ? '❌ No saved game found!'
-            : '❌ The saved game cannot be read. See Save data in Settings.', 'error');
+        addNotification(raw === undefined ? '[warning] This browser blocks saved games.' : status === 'empty' ? '[warning] No saved game found!'
+            : '[warning] The saved game cannot be read. See Save data in Settings.', 'error');
         return false;
     }
-    return applySave(save, raw, '📂 Game loaded successfully!');
+    return applySave(save, raw, '[save] Game loaded successfully!');
 }
 
 // Make a save from parseSave() the live game. raw: the slot text it came from, or null if it is
@@ -3741,7 +3969,7 @@ function applySave(save, raw, message) {
         });
     } catch (e) {
         console.error('Load failed:', e);
-        addNotification('❌ Failed to load game!', 'error');
+        addNotification('[warning] Failed to load game!', 'error');
         return false;
     }
 
@@ -3796,7 +4024,7 @@ function exportSave() {
     link.download = `canna-cultivator-save-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    addNotification('💾 Save file exported', 'success');
+    addNotification('[export] Save file exported', 'success');
 }
 
 let importInput = null; // Held so the browser cannot drop it while the file picker is open
@@ -3820,7 +4048,7 @@ function chooseImport() {
 function offerImport(text) {
     const { status, save } = text === null ? { status: 'damaged' } : parseSave(text);
     if (!save) {
-        addNotification(status === 'newer' ? '❌ That save needs a newer version. Update the game first.' : '❌ That file is not a usable save. Nothing changed.', 'error');
+        addNotification(status === 'newer' ? '[warning] That save needs a newer version. Update the game first.' : '[warning] That file is not a usable save. Nothing changed.', 'error');
         return;
     }
     const slot = saveSlot();
@@ -3831,11 +4059,11 @@ function offerImport(text) {
     openModal({
         title: 'Import this save?',
         text: `${replaces ? 'It replaces the game in the save slot.' : 'It becomes your saved game.'}${unsaved ? ' The game you are playing is not saved and will be lost.' : ''}`,
-        rows, confirm: replaces ? 'Replace save' : 'Import', danger: replaces || unsaved,
+        rows, confirm: replaces ? '[save] Replace save' : '[install] Import', danger: replaces || unsaved,
         run: () => ifSlotIs(slot.raw, () => {
             // If it cannot be stored it can still be played, as a run that does not own the slot
             const stored = writeSlot(text);
-            if (applySave(save, stored ? text : null, '📂 Save imported') && !stored) addNotification(saveTrouble(), 'error');
+            if (applySave(save, stored ? text : null, '[save] Save imported') && !stored) addNotification(saveTrouble(), 'error');
         }, () => offerImport(text))
     });
     pressed.held = false;
@@ -3851,8 +4079,8 @@ function offerRestore() {
         title: 'Restore the backup?',
         text: 'This puts back the last good save. Export the unreadable one first if you want to keep it.',
         rows: [['Backup', gameSummary(save.player.money, save.gameTime, save.plants.length)], ['Saved game', slot.summary]],
-        confirm: 'Restore', run: () => ifSlotIs(slot.raw, () => {
-            if (writeSlot(raw)) addNotification('✅ Backup restored. Continue from the title.', 'success');
+        confirm: '[restore] Restore', run: () => ifSlotIs(slot.raw, () => {
+            if (writeSlot(raw)) addNotification('[done] Backup restored. Continue from the title.', 'success');
             else addNotification(saveTrouble(), 'error');
         }, offerRestore), focusAfter: 'escape'
     });
@@ -3889,10 +4117,10 @@ function drawSaveDataScreen() {
         { x: area.x, y: noteY, w: area.w, h: btnY - m.gap - noteY }, 13 * m.k, 9);
 
     const entries = [
-        ['export', playing ? 'Export this game' : 'Export save', 'secondary', exportSave, playing || !!slot.raw],
-        ['import', 'Import a file', 'secondary', chooseImport, true],
-        ...(backup && parseBackup(backup) ? [['restore', 'Restore backup', 'primary', offerRestore, true]] : []),
-        ['escape', '← Back', 'quiet', () => {
+        ['export', playing ? '[export] Export this game' : '[export] Export save', 'secondary', exportSave, playing || !!slot.raw],
+        ['import', '[install] Import a file', 'secondary', chooseImport, true],
+        ...(backup && parseBackup(backup) ? [['restore', '[restore] Restore backup', 'primary', offerRestore, true]] : []),
+        ['escape', '[back] Back', 'quiet', () => {
             playButtonSFX();
             gameState = saveDataFrom;
         }, true]
@@ -4023,7 +4251,7 @@ function checkPack(worker, isNews) {
     port1.onmessage = ({ data }) => {
         app.version = data.version;
         app.offline = data.failed ? 'failed' : data.missing ? 'downloading' : 'ready';
-        if (app.offline === 'ready' && isNews) tellPlayer('✅ Offline ready. The whole game is on this device.', 'success');
+        if (app.offline === 'ready' && isNews) tellPlayer('[done] Offline ready. The whole game is on this device.', 'success');
         isNews = true; // Anything after the first answer is a repair finishing
     };
     worker.postMessage('status', [port2]);
@@ -4062,7 +4290,7 @@ window.addEventListener('online', () => {
 
 // --- Updating ---
 function offerUpdateSoon(state) {
-    if (!app.update) tellPlayer('⬆️ Update ready. Get it from the title or pause menu.', 'info');
+    if (!app.update) tellPlayer('[update] Update ready. Get it from the title or pause menu.', 'info');
     app.update = state;
 }
 
@@ -4076,7 +4304,7 @@ function requestUpdate(cannotKeep = false) {
             : unsaved ? `The game reopens on the new version and offers this game again.${kept && kept.runId !== runId ? ' It takes the place of the one kept from the last update.' : ''}`
             : 'The game reopens on the new version. Your saved game stays as it is.',
         rows: runId === null ? [] : [['This game', `${liveSummary()} • ${!unsaved ? 'Saved' : cannotKeep ? 'Not saved' : 'Will be kept'}`]],
-        confirm: cannotKeep ? 'Lose it and update' : 'Update now', danger: cannotKeep,
+        confirm: cannotKeep ? '[update] Lose it and update' : '[update] Update now', danger: cannotKeep,
         run: () => {
             if (unsaved && !cannotKeep && !keepRun()) requestUpdate(true);
             else applyUpdate();
@@ -4093,7 +4321,7 @@ function applyUpdate() {
     registration.waiting.postMessage('apply'); // Its taking over reloads the page
     setTimeout(() => {
         app.applying = false;
-        addNotification('❌ The update did not start. Close every tab of the game and reopen it.', 'error');
+        addNotification('[warning] The update did not start. Close every tab of the game and reopen it.', 'error');
     }, 10000);
 }
 
@@ -4120,7 +4348,7 @@ function resumeKeptRun() {
     const slot = saveSlot();
     // It may still own the slot, if all that went wrong before the update was a failed write
     const owns = slot.runId === save.runId && slot.revision < save.revision;
-    if (!applySave(save, owns ? slot.raw : null, '📂 Welcome back. This game is not saved yet.')) return;
+    if (!applySave(save, owns ? slot.raw : null, '[save] Welcome back. This game is not saved yet.')) return;
     progressSaved = false;
     localStorage.removeItem(RESUME_KEY);
 }
@@ -4132,7 +4360,7 @@ window.addEventListener('beforeinstallprompt', event => {
 });
 window.addEventListener('appinstalled', () => {
     app.installPrompt = null;
-    tellPlayer('✅ Installed. Open it from your home screen or apps.', 'success');
+    tellPlayer('[done] Installed. Open it from your home screen or apps.', 'success');
 });
 
 // How this browser installs the game: 'prompt', the steps to follow by hand, or null
@@ -4165,7 +4393,7 @@ function requestInstall() {
     openModal({
         title: 'Install the game',
         text: way + (separate ? ' The installed app starts without your saved game: export it here, then import it there from Settings.' : ''),
-        confirm: separate ? 'Export save' : 'Got it', run: separate ? exportSave : () => {}
+        confirm: separate ? '[export] Export save' : '[check] Got it', run: separate ? exportSave : () => {}
     });
 }
 
@@ -4217,16 +4445,16 @@ function metrics() {
 function fitText(str, x, y, maxW, size, minSize = 9) {
     str = String(str);
     textSize(size);
-    const natural = textWidth(str);
+    const natural = wordsWidth(str);
     if (natural > maxW) {
         textSize(max(minSize, size * maxW / natural * 0.97)); // Margin for glyph rounding
-        if (textWidth(str) > maxW) {
-            let chars = Array.from(str);
-            while (chars.length > 1 && textWidth(chars.join('') + '…') > maxW) chars.pop();
+        if (wordsWidth(str) > maxW) {
+            let chars = iconRuns(str).flatMap(([part, icon]) => icon ? [part] : Array.from(part));
+            while (chars.length > 1 && wordsWidth(chars.join('') + '…') > maxW) chars.pop();
             str = chars.join('') + '…';
         }
     }
-    text(str, x, y);
+    drawWords(str, x, y);
 }
 
 // Word-wrap centred text inside a box, shrinking until it fits.
@@ -4235,10 +4463,10 @@ function fitParagraph(str, box, size, minSize = 8, align = CENTER) {
     for (; ; size -= 0.5) {
         textSize(size);
         lines = [''];
-        for (let word of str.split(' ')) {
+        for (let word of str.match(/(\[[a-z]+\] )?\S+/g) || []) { // An icon stays with its word
             let last = lines[lines.length - 1];
             let next = last ? last + ' ' + word : word;
-            if (last && textWidth(next) > box.w) lines.push(word);
+            if (last && wordsWidth(next) > box.w) lines.push(word);
             else lines[lines.length - 1] = next;
         }
         if (lines.length * size * 1.25 <= box.h || size <= minSize) break;
@@ -4246,7 +4474,7 @@ function fitParagraph(str, box, size, minSize = 8, align = CENTER) {
     textAlign(align, CENTER);
     let y = box.y + box.h / 2 - (lines.length - 1) * size * 0.625;
     for (let line of lines) {
-        text(line, align === LEFT ? box.x : box.x + box.w / 2, y);
+        drawWords(line, align === LEFT ? box.x : box.x + box.w / 2, y);
         y += size * 1.25;
     }
 }
@@ -4335,7 +4563,8 @@ function drawFooter(grid, page, key, back, main) {
     const add = c => button(c.share, (x, w) => {
         const btn = new Button(x, f.y, w, f.h, c.label, c.action, c.look, c.id);
         if (c.enabled === false) btn.enabled = false;
-        btn.dimmed = !!c.dimmed;
+        btn.dimmed = btn.locked = !!c.dimmed;
+        btn.strain = c.strain || '';
         buttons.push(btn);
     });
 
@@ -4349,7 +4578,7 @@ function drawFooter(grid, page, key, back, main) {
                 pageAnchors[key] = target * grid.perPage;
             }
         });
-        turn('prev', '◀ Prev', page - 1);
+        turn('prev', '[prev] Prev', page - 1);
         button(1, (x, w) => { // Page count, between the buttons that change it
             push();
             noStroke();
@@ -4365,7 +4594,7 @@ function drawFooter(grid, page, key, back, main) {
             fitText(`${page + 1} / ${grid.pages}`, x + w / 2, f.y + f.h * 0.65, w - 8, 16 * m.k);
             pop();
         });
-        turn('next', '▶ Next', page + 1);
+        turn('next', 'Next [next]', page + 1);
     }
 
     const shares = items.reduce((sum, [share]) => sum + share, 0);
@@ -4595,7 +4824,7 @@ function drawCardName(name, box) {
     textStyle(BOLD);
     textAlign(CENTER, CENTER);
     textSize(11 * m.k);
-    if (textWidth(name) > box.w) fitParagraph(name, box, 11 * m.k, 9);
+    if (wordsWidth(name) > box.w) fitParagraph(name, box, 11 * m.k, 9);
     else fitText(name, box.x + box.w / 2, box.y + box.h / 2, box.w, 15 * m.k);
     pop();
 }
@@ -4605,14 +4834,14 @@ function drawStat(label, value, x, y, w, size) {
     push();
     textSize(size);
     textStyle(BOLD);
-    const valueW = textWidth(value);
+    const valueW = wordsWidth(value);
     textStyle(NORMAL);
-    size = max(9, min(size, size * (w - 5) / (textWidth(label) + valueW) * 0.97));
+    size = max(9, min(size, size * (w - 5) / (wordsWidth(label) + valueW) * 0.97));
     fill(...UI.soft);
     textAlign(LEFT, CENTER);
     textSize(size);
-    text(label, x, y);
-    const left = w - textWidth(label) - 5;
+    drawWords(label, x, y);
+    const left = w - wordsWidth(label) - 5;
     textStyle(BOLD);
     fill(...UI.ink);
     textAlign(RIGHT, CENTER);
@@ -4653,16 +4882,22 @@ function drawStrainCard(r, o) {
         fill(...UI.ink);
         textAlign(CENTER, CENTER);
         textStyle(BOLD);
-        drawCardName(`${o.pinned ? '📌' : '🔒'} ${o.title || 'Locked'}`, { x: body.x, y: r.y + 2, w: body.w, h: nameH });
+        drawCardName(`[${o.pinned ? 'goal' : 'lock'}] ${o.title || 'Locked'}`, { x: body.x, y: r.y + 2, w: body.w, h: nameH });
         textStyle(NORMAL);
         fill(...UI.soft);
         if (o.art) {
-            const badge = min(body.h * 0.42, body.w * 0.6);
+            const beside = body.h < 88 * m.k; // Too short for the badge and the hint one above the other
+            const badge = beside ? min(body.h, body.w * 0.34) : min(body.h * 0.46, body.w * 0.6);
             drawingContext.globalAlpha = 0.6;
-            drawStrainBadge(o.name, r.x + r.w / 2, body.y + badge / 2, badge);
+            drawStrainBadge(o.name, beside ? body.x + badge / 2 : r.x + r.w / 2, body.y + (beside ? body.h : badge) / 2, badge);
             drawingContext.globalAlpha = 1;
-            body.y += badge + 3;
-            body.h -= badge + 3;
+            if (beside) {
+                body.x += badge + 5;
+                body.w -= badge + 5;
+            } else {
+                body.y += badge + 3;
+                body.h -= badge + 3;
+            }
         }
         fitParagraph(o.hint || recipeHint(o.name), body, 13 * m.k);
         pop();
@@ -4678,11 +4913,11 @@ function drawStrainCard(r, o) {
     fill(...data.color); // The strain's own colour, as a rule under its name
     rect(body.x, r.y + nameH - 2, body.w, 2, 1);
     fill(...(picked ? UI.mint : UI.ink));
-    drawCardName((picked ? '✓ ' : '') + o.name, { x: body.x, y: r.y + 1, w: body.w, h: nameH - 4 });
+    drawCardName((picked ? '[check] ' : '') + o.name, { x: body.x, y: r.y + 1, w: body.w, h: nameH - 4 });
 
     // Art on the left: the portrait, or the badge when the card is too short for one
     const tall = body.h >= 60 * m.k;
-    const artW = tall ? min(body.h * 0.53, body.w * 0.37) : min(body.h, body.w * 0.36);
+    const artW = tall ? min(body.h * 0.53, body.w * (body.w >= 190 * m.k ? 0.44 : 0.38)) : min(body.h, body.w * 0.36);
     if (tall) drawStrainPortrait(o.name, { x: body.x, y: body.y, w: artW, h: body.h });
     else drawStrainBadge(o.name, body.x + artW / 2, body.y + body.h / 2, artW);
 
@@ -4718,7 +4953,7 @@ function drawStrainCard(r, o) {
     let size = min(14 * m.k, lineH * 0.88);
     textStyle(BOLD);
     textSize(size);
-    const longest = max(...lines.map(line => textWidth(line)));
+    const longest = max(...lines.map(line => wordsWidth(line)));
     textStyle(NORMAL);
     size = constrain(size * textW / longest, min(size, 9.5), size);
     for (let line of lines) {
@@ -4743,7 +4978,7 @@ function drawStrainCard(r, o) {
     if (o.action) {
         const btn = new Button(r.x + inset, r.y + r.h - m.btn - 6, r.w - inset * 2, m.btn, o.action.label, o.action.run, 'primary', o.action.id);
         btn.note = o.action.note || '';
-        btn.dimmed = !!o.action.dimmed;
+        btn.dimmed = btn.locked = !!o.action.dimmed;
         buttons.push(btn);
     }
     pop();
@@ -4754,16 +4989,17 @@ function drawTabs(y, tabs, active, choose) {
     const m = metrics();
     const f = footerArea();
     const w = (f.w - m.gap * (tabs.length - 1)) / tabs.length;
-    tabs.forEach((tab, i) => {
+    const row = tabs.map((tab, i) => {
         const on = tab.id === active;
-        const btn = new Button(f.x + i * (w + m.gap), y, w, m.btn, (on ? '✓ ' : '') + tab.label, () => {
+        const btn = new Button(f.x + i * (w + m.gap), y, w, m.btn, tab.label, () => {
             playButtonSFX();
             choose(tab.id);
         }, 'quiet', 'tab-' + tab.id);
         btn.selected = on;
         btn.note = tab.note || '';
-        buttons.push(btn);
+        return btn;
     });
+    buttons.push(...matchButtons(row));
     return m.btn + m.gap;
 }
 
@@ -4779,18 +5015,18 @@ function frostPlusStrains(owner) {
 // Ids and stat names are saved, so never rename them. frame is the art's id in the manifest.
 const YEAR_DAYS = SEASON_DAYS * SEASONS.length;
 const ACHIEVEMENTS = [
-    { id: 'first-grow', name: 'First Roots', text: 'Plant your first seed', frame: 'first-grow', icon: '🌱', target: 1, progress: s => s.planted },
-    { id: 'first-harvest', name: 'First Harvest', text: 'Harvest a mature plant', frame: 'first-harvest', icon: '✂️', target: 1, progress: s => s.harvests },
-    { id: 'first-sale', name: 'Open for Business', text: 'Sell a harvest at the store', frame: 'first-sale', icon: '💰', target: 1, progress: s => s.sales },
-    { id: 'indoor-harvest', name: 'Lamp Light', text: 'Harvest a plant grown indoors', frame: 'indoor', icon: '🏠', target: 1, progress: s => s.indoorHarvests },
-    { id: 'outdoor-harvest', name: 'Field Day', text: 'Harvest a plant grown outdoors', frame: 'outdoor', icon: '🌞', target: 1, progress: s => s.outdoorHarvests },
-    { id: 'frost-plus', name: 'Cold Snap', text: 'Harvest a FROST+ plant', frame: 'frost-plus', icon: '❄️', target: 1, progress: s => s.frostHarvests },
-    { id: 'first-hybrid', name: 'Crossbreeder', text: 'Breed a hybrid in the lab', frame: 'breeding', icon: '🧬', target: 1, progress: s => s.hybrids },
-    { id: 'strain-collector', name: 'Strain Collector', text: 'Unlock 10 strains', frame: 'collection', icon: '📗', target: 10, unit: 'strains', progress: (s, owner) => owner.unlockedStrains.length },
-    { id: 'lifetime-sales', name: 'Cash Crop', text: 'Earn $25,000 from sales', frame: 'lifetime-sales', icon: '🏦', target: 25000, unit: '$', progress: s => s.salesTotal },
-    { id: 'lifetime-yield', name: 'Bumper Crop', text: 'Harvest 2,500g in total', frame: 'lifetime-yield', icon: '🌾', target: 2500, unit: 'g', progress: s => s.yieldTotal },
-    { id: 'max-lights', name: 'Full Power', text: 'Upgrade lights to 150%', frame: 'max-lights', icon: '💡', target: 1, progress: (s, owner) => owner.inventory.lights.power >= 150 ? 1 : 0 },
-    { id: 'season-cycle', name: 'Four Seasons', text: `Play through ${YEAR_DAYS} days, a full year`, frame: 'seasons', icon: '📅', target: YEAR_DAYS, unit: 'days', progress: s => s.days }
+    { id: 'first-grow', name: 'First Roots', text: 'Plant your first seed', frame: 'first-grow', icon: 'plant', target: 1, progress: s => s.planted },
+    { id: 'first-harvest', name: 'First Harvest', text: 'Harvest a mature plant', frame: 'first-harvest', icon: 'harvest', target: 1, progress: s => s.harvests },
+    { id: 'first-sale', name: 'Open for Business', text: 'Sell a harvest at the store', frame: 'first-sale', icon: 'sell', target: 1, progress: s => s.sales },
+    { id: 'indoor-harvest', name: 'Lamp Light', text: 'Harvest a plant grown indoors', frame: 'indoor', icon: 'indoor', target: 1, progress: s => s.indoorHarvests },
+    { id: 'outdoor-harvest', name: 'Field Day', text: 'Harvest a plant grown outdoors', frame: 'outdoor', icon: 'outdoor', target: 1, progress: s => s.outdoorHarvests },
+    { id: 'frost-plus', name: 'Cold Snap', text: 'Harvest a FROST+ plant', frame: 'frost-plus', icon: 'frost', target: 1, progress: s => s.frostHarvests },
+    { id: 'first-hybrid', name: 'Crossbreeder', text: 'Breed a hybrid in the lab', frame: 'breeding', icon: 'breed', target: 1, progress: s => s.hybrids },
+    { id: 'strain-collector', name: 'Strain Collector', text: 'Unlock 10 strains', frame: 'collection', icon: 'journal', target: 10, unit: 'strains', progress: (s, owner) => owner.unlockedStrains.length },
+    { id: 'lifetime-sales', name: 'Cash Crop', text: 'Earn $25,000 from sales', frame: 'lifetime-sales', icon: 'cash', target: 25000, unit: '$', progress: s => s.salesTotal },
+    { id: 'lifetime-yield', name: 'Bumper Crop', text: 'Harvest 2,500g in total', frame: 'lifetime-yield', icon: 'supplies', target: 2500, unit: 'g', progress: s => s.yieldTotal },
+    { id: 'max-lights', name: 'Full Power', text: 'Upgrade lights to 150%', frame: 'max-lights', icon: 'light', target: 1, progress: (s, owner) => owner.inventory.lights.power >= 150 ? 1 : 0 },
+    { id: 'season-cycle', name: 'Four Seasons', text: `Play through ${YEAR_DAYS} days, a full year`, frame: 'seasons', icon: 'recent', target: YEAR_DAYS, unit: 'days', progress: s => s.days }
 ];
 const ACHIEVEMENT_STATS = ['planted', 'harvests', 'indoorHarvests', 'outdoorHarvests', 'frostHarvests', 'yieldTotal', 'sales', 'salesTotal', 'hybrids', 'days'];
 
@@ -4861,7 +5097,7 @@ function helpIfStuck() {
     const worth = player.money + player.harvestedWeed.reduce((sum, batch) => sum + batch.amount * batch.price, 0);
     if (plants.length || player.inventory.seeds.length || worth >= STARTER_SEED_PRICE) return false;
     player.inventory.seeds.push({ strain: STARTER_STRAINS[0], gender: null, quality: 1 });
-    addNotification(`🌱 Out of seeds and cash? A neighbour gives you a ${STARTER_STRAINS[0]} seed.`, 'success', STARTER_STRAINS[0]);
+    addNotification(`[seeds] Out of seeds and cash? A neighbour gives you a ${STARTER_STRAINS[0]} seed.`, 'success', STARTER_STRAINS[0]);
     return true;
 }
 
@@ -4923,11 +5159,7 @@ function drawAchievementIcon(a, x, y, size, locked = false) {
         strokeWeight(max(1.5, size * 0.055));
         ellipse(x, y, size * 0.94, size * 0.94);
         noStroke();
-        fill(255);
-        textFont('Arial');
-        textAlign(CENTER, CENTER);
-        textSize(size * 0.46);
-        text(a.icon, x, y + size * 0.03);
+        drawMenuIcon(a.icon, x, y, size * 0.54, UI.amber);
     }
     pop();
 }
@@ -4975,7 +5207,7 @@ function drawAchievementsScreen() {
     }
 
     const from = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
-    drawFooter(grid, page, 'achievements', { label: '← Back', action: () => {
+    drawFooter(grid, page, 'achievements', { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = from;
     } });
@@ -5020,7 +5252,7 @@ function drawAchievementCard(r, a, earned, day, progress) {
         rect(bar.x, bar.y, max(bar.h, bar.w * full / a.target), bar.h, bar.h / 2);
     }
     fill(...UI.ink);
-    const status = earned ? (Number.isFinite(day) ? `✓ EARNED • Day ${day}` : '✓ EARNED') : '🔒 LOCKED';
+    const status = earned ? (Number.isFinite(day) ? `[done] EARNED • Day ${day}` : '[done] EARNED') : '[lock] LOCKED';
     fitText(status, x, row(0.87), w * 0.52, 12 * m.k);
     textAlign(RIGHT, CENTER);
     const units = a.unit && a.unit.length > 1 ? ` ${a.unit}` : '';
@@ -5085,19 +5317,23 @@ function displayNotifications() {
         fill(...UI.ink, notif.alpha);
         textAlign(RIGHT, CENTER);
         textSize(14 * m.k);
-        text('✕', box.x + box.w - 10, box.y + box.h / 2);
+        drawWords('[cross]', box.x + box.w - 6, box.y + box.h / 2);
         textFont(UI_FONT);
         textAlign(LEFT, CENTER);
         const medal = ACHIEVEMENTS.find(a => a.id === notif.achievement);
-        const badge = notif.strain || medal ? box.h - 4 : 0;
-        if (badge) {
+        // Without a strain or a medal, what it is about: its own icon, or one for its kind
+        const [, icon, words] = /^(?:\[([a-z]+)\] )?(.*)$/s.exec(notif.message);
+        const shownIcon = icon || { success: 'done', error: 'warning', warning: 'warning' }[notif.type] || 'info';
+        const badge = notif.strain || medal ? box.h - 4 : min(box.h - 10, 20 * m.k);
+        {
             drawingContext.globalAlpha = notif.alpha / 255;
             if (medal) drawAchievementIcon(medal, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
-            else drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
+            else if (notif.strain) drawStrainBadge(notif.strain, box.x + 5 + badge / 2, box.y + box.h / 2, badge);
+            else drawMenuIcon(shownIcon, box.x + 7 + badge / 2, box.y + box.h / 2, badge, edge);
             drawingContext.globalAlpha = 1;
             fill(...UI.ink, notif.alpha);
         }
-        fitParagraph(notif.message, { x: box.x + 10 + badge, y: box.y + 3, w: box.w - 24 - 14 * m.k - badge, h: box.h - 6 }, 13 * m.k, 9, LEFT);
+        fitParagraph(notif.strain || medal ? notif.message : words, { x: box.x + 10 + badge, y: box.y + 3, w: box.w - 24 - 14 * m.k - badge, h: box.h - 6 }, 13 * m.k, 9, LEFT);
         pop();
 
         notificationBounds.push({ ...box, notif });
@@ -5348,7 +5584,9 @@ function drawModal() {
     textFont(TITLE_FONT);
     fill(...UI.ink);
     textAlign(CENTER, CENTER);
-    fitText(modal.title, area.x + area.w / 2, area.y + titleH / 2, area.w, 27 * m.k, 12);
+    const badge = modal.strain ? titleH : 0;
+    fitText(modal.title, area.x + (area.w + badge) / 2, area.y + titleH / 2, area.w - badge * 1.2, 27 * m.k, 12);
+    if (badge) drawStrainBadge(modal.strain, area.x + badge / 2, area.y + titleH / 2, badge);
 
     const btnY = area.y + area.h - btnH;
     const top = area.y + titleH + m.gap;
@@ -5367,7 +5605,7 @@ function drawModal() {
     const w = (area.w - m.gap) / 2;
     const { opener, run, focusAfter } = modal;
     buttons = [
-        new Button(area.x, btnY, w, btnH, 'Cancel', () => closeModal(opener), 'quiet', 'modal-cancel'),
+        new Button(area.x, btnY, w, btnH, '[cross] Cancel', () => closeModal(opener), 'quiet', 'modal-cancel'),
         new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
             closeModal(focusAfter || opener);
             run();
@@ -5629,19 +5867,19 @@ function drawTitleScreen() {
     if (['damaged', 'newer'].includes(saveSlot().status)) {
         rows.push([{ id: 'recover', label: 'Check saved game', note: saveSlot().summary, look: 'secondary', action: () => openSaveData('titleScreen') }]);
     }
-    rows.push([{ id: 'strains', icon: 'strains', label: 'Journal', look: 'quiet', action: () => {
+    rows.push([{ id: 'strains', label: '[journal] Journal', look: 'quiet', action: () => {
         playButtonSFX();
         const save = readSave();
         titleSavedPlayer = save && save.player;
         previousGameState = 'titleScreen';
         gameState = 'strainList';
-    } }, { id: 'achievements', icon: 'achievements', label: 'Achievements', look: 'quiet', action: () => openAchievements('titleScreen') },
-    { id: 'settings', icon: 'settings', label: 'Settings', look: 'quiet', action: () => {
+    } }, { id: 'achievements', label: '[achievements] Achievements', look: 'quiet', action: () => openAchievements('titleScreen') },
+    { id: 'settings', label: '[settings] Settings', look: 'quiet', action: () => {
         playButtonSFX();
         previousGameState = 'titleScreen';
         gameState = 'settings';
-    } }, ...(app.update ? [{ id: 'update', icon: 'update', label: 'Update', look: 'secondary', action: () => requestUpdate() }]
-        : installWay() ? [{ id: 'install', icon: 'install', label: 'Install', look: 'quiet', action: requestInstall }] : [])]);
+    } }, ...(app.update ? [{ id: 'update', label: '[update] Update', look: 'secondary', action: () => requestUpdate() }]
+        : installWay() ? [{ id: 'install', label: '[install] Install', look: 'quiet', action: requestInstall }] : [])]);
 
     // Text and buttons share one column: on the left in landscape, centred in portrait
     const edge = m.portrait ? m.pad * 2 : max(m.pad * 2, width * 0.045);
@@ -5654,7 +5892,7 @@ function drawTitleScreen() {
     const top = bottom - mainH - (rows.length - 1) * (btnH + m.gap);
     buttons = rows.flatMap((row, r) => {
         // Four small buttons are tight on a phone, so the longest word gets more of the row
-        const share = e => row.length > 3 && e.label.length > 9 ? 1.45 : 1;
+        const share = e => row.length > 3 && e.id === 'achievements' ? 1.45 : 1;
         const unit = (colW - m.gap * (row.length - 1)) / row.reduce((sum, e) => sum + share(e), 0);
         let x = colX;
         const y = r === 0 ? top : top + mainH + m.gap + (r - 1) * (btnH + m.gap);
@@ -5662,8 +5900,8 @@ function drawTitleScreen() {
             const w = unit * share(e);
             const btn = new Button(x, y, w, r === 0 ? mainH : btnH, e.label, e.action, e.look, e.id);
             x += w + m.gap;
-            btn.icon = e.icon || '';
-            btn.titled = !e.icon;
+            btn.titled = !btn.icon;
+            btn.layout = 'stack';
             if (e.note) btn.note = e.note;
             return btn;
         });
@@ -5713,11 +5951,11 @@ function drawStrainSelect() {
         const name = strains[index];
         drawStrainCard(cell, {
             screen: 'starter', name,
-            action: { label: 'Select', id: 'select-' + name, run: () => selectStrain(name) }
+            action: { label: '[check] Select', id: 'select-' + name, run: () => selectStrain(name) }
         });
     }
 
-    drawFooter(grid, page, 'starter', { label: '← Back', action: () => {
+    drawFooter(grid, page, 'starter', { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = 'titleScreen';
     } });
@@ -5746,16 +5984,16 @@ function drawLocationSelect() {
     area.h -= m.btn + m.gap;
     const options = [
         {
-            title: '🏠 Indoor',
+            title: '[indoor] Indoor',
             pros: ['Controlled environment', 'No weather effects', 'Consistent lighting', 'Year-round growing'],
             cons: ['Light upgrades needed', 'Higher electricity cost'],
-            button: 'Grow indoor', location: 'indoor'
+            button: '[plant] Grow indoor', location: 'indoor'
         },
         {
-            title: '🌞 Outdoor',
+            title: '[outdoor] Outdoor',
             pros: ['Natural sunlight (free)', 'Larger plants possible', 'No electricity needed', 'Authentic experience'],
             cons: ['Weather dependent', 'More pest problems'],
-            button: 'Grow outdoor', location: 'outdoor'
+            button: '[plant] Grow outdoor', location: 'outdoor'
         }
     ];
 
@@ -5782,7 +6020,7 @@ function drawLocationSelect() {
 
         // One point per line, or two columns when the card is too short for six lines
         textStyle(NORMAL);
-        const lines = [...o.pros.map(t => '✓ ' + t), ...o.cons.map(t => '✗ ' + t)];
+        const lines = [...o.pros.map(t => '[check] ' + t), ...o.cons.map(t => '[cross] ' + t)];
         const top = r.y + titleH + 4;
         const free = btnY - top - 6;
         const split = free / lines.length < 13 * m.k ? 2 : 1;
@@ -5801,7 +6039,7 @@ function drawLocationSelect() {
             () => startGrowing(o.location), 'primary', 'grow-' + o.location));
     });
 
-    drawFooter(null, 0, 'location', { label: '← Back', action: () => {
+    drawFooter(null, 0, 'location', { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = 'strainSelect';
     } });
@@ -5828,7 +6066,7 @@ function startGrowing(location) {
     plants.push(new Plant(selectedStrain, location, width / 2, height / 2));
 
     gameState = 'growing';
-    addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
+    addNotification(`[plant] Started growing ${selectedStrain} ${location}!`, 'success');
     refreshMarket();
     recordAchievement({ planted: 1 });
     if (hasSavedGame() && !ownsSlot()) addNotification('Your other save is safe. Use Save game to keep this one instead.', 'info');
@@ -5847,7 +6085,7 @@ function requestMove() {
         title: `Move ${to}s?`,
         text: `Your cash, supplies, seeds, harvest and strains come with you. ${to === 'indoor' ? 'Weather cannot reach plants indoors.' : 'Outdoors, plants face the weather.'}`,
         rows: [['Cash', `$${player.money.toLocaleString('en-US')}`], ['Seeds', `${seeds.length}`], ['Harvest in stock', `${player.harvestedWeed.length}`]],
-        confirm: `Move ${to}s`, run: () => moveTo(to), focusAfter: 'escape'
+        confirm: `[${to}] Move ${to}s`, run: () => moveTo(to), focusAfter: 'escape'
     });
 }
 
@@ -5874,7 +6112,7 @@ let carePage = 0;
 let plantChange = null; // { plant, id, before, after, until }: what the last care action did
 let shownMoney = null;
 let moneyChange = { amount: 0, until: 0 };
-const WEATHER_LABELS = { clear: '🌤️ Clear', cloudy: '☁️ Cloudy', rainy: '🌧️ Rain', frost: '❄️ Frost' };
+const WEATHER_LABELS = { clear: '[sun] Clear', cloudy: '[cloud] Cloudy', rainy: '[rain] Rain', frost: '[frost] Frost' };
 const CARE_NAMES = { water: 'Water', nitrogen: 'Nitrogen', phosphorus: 'Phosphorus', potassium: 'Potassium', pesticide: 'Pests', warm: 'Frost damage' };
 
 function showChange(plant, id, before, after) {
@@ -6000,7 +6238,7 @@ function drawPlantNeed(plant, r) {
     const m = metrics();
     const change = recentChange(plant);
     const need = plantNeed(plant);
-    const title = change ? `✓ ${CARE_NAMES[change.id]}` : (need.level === 'fine' ? '✓ ' : '') + need.title;
+    const title = change ? `[check] ${CARE_NAMES[change.id]}` : `[${careIcon(need.action)}] ${need.title}`;
     const detail = change ? `${floor(change.before)}% → ${floor(change.after)}%` : need.detail;
     const tint = change || need.level === 'fine' ? UI.mint : need.level === 'urgent' ? UI.warn : UI.amber;
     push();
@@ -6044,7 +6282,7 @@ function drawPlantStats(plant, r) {
     const w = (r.w - between * (cols - 1)) / cols;
     textStyle(BOLD);
     textSize(10); // One size for them all, set by the longest
-    const size = min(13 * m.k, lineH * 0.85, ...stats.map(([label, value]) => (w - 6) / textWidth(label + value) * 10));
+    const size = min(13 * m.k, lineH * 0.85, ...stats.map(([label, value]) => (w - 6) / wordsWidth(label + value) * 10));
     stats.forEach(([label, value, id], i) => {
         const x = r.x + (i % cols) * (w + between);
         const y = r.y + lineH * (floor(i / cols) + 0.5);
@@ -6287,7 +6525,7 @@ function drawTopUI(g) {
     }
     const recent = millis() < moneyChange.until;
     const sign = moneyChange.amount < 0 ? '−' : '+';
-    drawHudTile(g.tiles[0], recent ? `${sign}$${abs(moneyChange.amount)}` : 'Cash', `$${player.money}`, UI.amber,
+    drawHudTile(g.tiles[0], recent ? `${sign}$${abs(moneyChange.amount)}` : 'Cash', `[cash] $${player.money}`, UI.amber,
         recent ? UI.mint : null);
 
     drawSkyIndicator(g.tiles[1]);
@@ -6296,7 +6534,7 @@ function drawTopUI(g) {
         const frost = weather.current === 'frost';
         drawHudTile(g.tiles[2], frost ? 'Frost warning' : 'Weather', WEATHER_LABELS[weather.current] || WEATHER_LABELS.clear,
             UI.ink, frost ? UI.warn : null);
-    } else drawHudTile(g.tiles[2], 'Grow light', `💡 ${player.inventory.lights.power}%`, UI.ink);
+    } else drawHudTile(g.tiles[2], 'Grow light', `[light] ${player.inventory.lights.power}%`, UI.ink);
 
     // The message area says what to do next when there is no message
     if (!gamePaused && !notifications.length && seasonCardTime <= 0 && !selectedPlant) {
@@ -6305,8 +6543,8 @@ function drawTopUI(g) {
         textFont(UI_FONT);
         textStyle(NORMAL);
         fill(...UI.soft);
-        fitParagraph(plants.length ? '👆 Select a plant to care for it' : player.inventory.seeds.length
-            ? '🌱 Press Plant to start a new crop' : '🏪 Sell your harvest and breed plants for seeds', g.alerts, 13 * m.k, 9);
+        fitParagraph(plants.length ? '[select] Select a plant to care for it' : player.inventory.seeds.length
+            ? '[plant] Press Plant to start a new crop' : '[store] Sell your harvest and breed plants for seeds', g.alerts, 13 * m.k, 9);
         pop();
     }
 }
@@ -6335,7 +6573,7 @@ function setupGrowingButtons(g) {
     const growing = plants.length;
     buttons = [];
 
-    buttons.push(new Button(g.pause.x, g.pause.y, g.pause.w, g.pause.h, '⏸ Pause', () => {
+    buttons.push(new Button(g.pause.x, g.pause.y, g.pause.w, g.pause.h, '[pause] Pause', () => {
         playButtonSFX();
         savedGameplayState = 'growing'; // Save the actual gameplay state
         previousGameState = 'growing';
@@ -6346,7 +6584,7 @@ function setupGrowingButtons(g) {
 
     const { toggle } = plantPanel(g.details);
     if (plant && toggle) {
-        buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '🌿 Status' : '📋 Details', () => {
+        buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '[status] Status' : '[details] Details', () => {
             playButtonSFX();
             plantTab = plantTab === 'stats' ? 'status' : 'stats';
         }, 'quiet', 'plant-tab'));
@@ -6382,16 +6620,16 @@ function setupGrowingButtons(g) {
             inv.nutrients[name] -= 5;
         });
     const tools = [
-        care('water', '💧 Water', 'water', 10, inv.water, () => plant.water,
+        care('water', '[water] Water', 'water', 10, inv.water, () => plant.water,
             plant && plant.water >= 99.5 && ['Full', 'water is already full'], () => {
                 plant.addWater(30);
                 actionDone('water');
                 inv.water -= 10;
             }),
-        feed('🌱 Feed N', 'nitrogen'),
-        feed('🌸 Feed P', 'phosphorus'),
-        feed('🍌 Feed K', 'potassium'),
-        care('pesticide', '🔫 Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
+        feed('[nitrogen] Feed N', 'nitrogen'),
+        feed('[phosphorus] Feed P', 'phosphorus'),
+        feed('[potassium] Feed K', 'potassium'),
+        care('pesticide', '[spray] Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
             plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
                 plant.treatPests();
                 actionDone('spray');
@@ -6400,7 +6638,7 @@ function setupGrowingButtons(g) {
     ];
     if (growLocation === 'outdoor') {
         const frosted = plant && (plant.frostExposure > 0 || plant.frostDamage > 0);
-        const warm = action('warm', '🔥 Warm', !plant || frosted ? 'Free' : 'No frost',
+        const warm = action('warm', '[warm] Warm', !plant || frosted ? 'Free' : 'No frost',
             !plant ? 'Select a plant first' : !frosted ? `${plant.strain}: no frost to treat` : null, () => {
                 const before = plant.frostDamage;
                 plant.warm();
@@ -6415,46 +6653,39 @@ function setupGrowingButtons(g) {
     const waiting = plants.filter(p => p.stage === 'harvest').length;
     const full = growing >= trayCount();
     const manage = [
-        action('harvest', '✂️ Harvest',
+        action('harvest', '[harvest] Harvest',
             ready ? (plant.gender === 'female' ? `${plant.yield}g ready` : 'Seeds ready')
                 : plant ? `${plantProgress(plant)}% grown` : waiting ? `${waiting} ready` : 'None ready',
             ready ? null : plant ? `${plant.strain} is not ready: ${plantProgress(plant)}% grown`
                 : waiting ? 'Select the ready plant first' : 'No plant is ready to harvest',
             () => harvestPlant(plant), ready ? 'primary' : 'secondary'),
-        action('plant', '🌱 Plant', full ? `Full ${growing}/${trayCount()}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
+        action('plant', '[plant] Plant', full ? `Full ${growing}/${trayCount()}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
             full ? `All ${trayCount()} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
             plantNewSeed, growing ? 'secondary' : 'primary'),
-        action('shop', '🏪 Store', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, openStore)
+        action('shop', '[store] Store', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, openStore)
     ];
+    if (ready) manage[0].strain = plant.strain;
     // Out of what the plant needs: the way forward is the store
     manage[2].suggested = tools.some(t => need && need.action === t.id && t.note.startsWith('Have '));
 
     const groups = controlGroups(g);
     const place = (area, items, shares) => {
         const unit = (area.w - groups.gap * (items.length - 1)) / shares.reduce((a, b) => a + b, 0);
-        // One label size for the group. Icons go first when the words need the room.
-        push();
-        textFont(UI_FONT);
-        textStyle(BOLD);
-        textSize(10);
-        const most = min(15 * m.k, m.btn * 0.34);
-        const sizeOf = labels => min(most, ...labels.map((label, i) => (unit * shares[i] - 7) / textWidth(label) * 10));
-        let labels = items.map(item => item.label);
-        if (sizeOf(labels) < 11) labels = labels.map(label => label.replace(/^\P{L}+ /u, ''));
-        const size = sizeOf(labels);
-        textStyle(NORMAL);
-        const notes = items.map((item, i) => textWidth(item.note) > unit * shares[i] - 6 ? item.note.replace(' of ', '/') : item.note);
-        pop();
         let x = area.x;
-        items.forEach((item, i) => {
-            const btn = new Button(x, area.y, unit * shares[i], area.h, labels[i], item.action, item.look, item.id);
-            btn.note = notes[i];
-            btn.textSize = size;
+        const row = items.map((item, i) => {
+            const btn = new Button(x, area.y, unit * shares[i], area.h, item.label, item.action, item.look, item.id);
+            push();
+            textFont(UI_FONT);
+            textSize(10);
+            btn.note = textWidth(item.note) > btn.w - 6 ? item.note.replace(' of ', '/') : item.note;
+            pop();
             btn.dimmed = item.dimmed;
             btn.suggested = item.suggested;
-            buttons.push(btn);
-            x += unit * shares[i] + groups.gap;
+            btn.strain = item.strain || '';
+            x += btn.w + groups.gap;
+            return btn;
         });
+        buttons.push(...matchButtons(row));
     };
 
     // Care actions that cannot all be 44px wide share pages, with More as the last button
@@ -6466,7 +6697,7 @@ function setupGrowingButtons(g) {
         const page = min(carePage, pages - 1);
         shown = tools.slice(page * perPage, (page + 1) * perPage);
         shown.push({
-            id: 'more', label: 'More', note: `${page + 1} / ${pages}`, look: 'quiet',
+            id: 'more', label: '[more] More', note: `${page + 1} / ${pages}`, look: 'quiet',
             suggested: tools.some(t => t.suggested && !shown.includes(t)),
             action: () => {
                 playButtonSFX();
@@ -6490,11 +6721,9 @@ function drawPlantDetails(plant, r) {
 
     // Strain and stage
     let x = head.x;
-    if (!compact) {
-        const badge = min(head.h, 44 * m.k);
-        drawStrainBadge(plant.strain, x + badge / 2, head.y + head.h / 2, badge, plant.isFrostPlus());
-        x += badge + 7 * m.k;
-    }
+    const badge = min(head.h, 48 * m.k, head.w * (head.w < 160 * m.k ? 0.2 : 0.34));
+    drawStrainBadge(plant.strain, x + badge / 2, head.y + head.h / 2, badge, plant.isFrostPlus());
+    x += badge + 7 * m.k;
     const textW = head.x + head.w - x;
     textStyle(BOLD);
     fill(...UI.ink);
@@ -6503,7 +6732,7 @@ function drawPlantDetails(plant, r) {
     textStyle(NORMAL);
     fill(...UI.soft);
     textAlign(LEFT, CENTER);
-    const stage = plant.stage === 'harvest' ? 'Ready to harvest' : `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
+    const stage = plant.stage === 'harvest' ? `[ready] Ready${head.w < 160 * m.k ? '' : ' to harvest'}` : `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
     fitText(stage + (plant.stage === 'harvest' ? '' : ` • ${plantProgress(plant)}%`), x, head.y + head.h * 0.82, textW, 13 * m.k);
 
     // Health, then the most urgent need. Details take the place of health when space is tight.
@@ -6552,9 +6781,9 @@ function harvestPlant(plant) {
             ...mark
         });
 
-        if (harvestedAmount > 0) addNotification(`✂️ Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
-        else addNotification(`✂️ This ${label} was too weak to give a harvest`, 'warning', plant.strain);
-        if (frostPlus && harvestedAmount > 0) addNotification(`❄️ FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
+        if (harvestedAmount > 0) addNotification(`[harvest] Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
+        else addNotification(`[harvest] This ${label} was too weak to give a harvest`, 'warning', plant.strain);
+        if (frostPlus && harvestedAmount > 0) addNotification(`[frost] FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
 
         // Collect 1-2 seeds from healthy female plants (70%+ health)
         if (plant.health >= 70) {
@@ -6567,12 +6796,12 @@ function harvestPlant(plant) {
                     ...mark
                 });
             }
-            addNotification(`🌰 Also collected ${seedCount} ${label} seed(s)!`, 'success', plant.strain);
+            addNotification(`[seeds] Also collected ${seedCount} ${label} seed(s)!`, 'success', plant.strain);
         }
 
         if (!player.completedFirstHarvest) {
             player.completedFirstHarvest = true;
-            addNotification('🎉 First harvest complete! Try cross-breeding to unlock new strains!', 'success');
+            addNotification('[ready] First harvest complete! Try cross-breeding to unlock new strains!', 'success');
         }
     } else {
         // Male plant - harvest many seeds
@@ -6585,7 +6814,7 @@ function harvestPlant(plant) {
                 ...mark
             });
         }
-        addNotification(`🌰 Collected ${seedCount} ${label} seeds from male plant!`, 'success', plant.strain);
+        addNotification(`[seeds] Collected ${seedCount} ${label} seeds from male plant!`, 'success', plant.strain);
     }
 
     // Remove plant
@@ -6602,7 +6831,7 @@ function harvestPlant(plant) {
 
 function plantNewSeed() {
     if (player.inventory.seeds.length === 0) {
-        addNotification('❌ No seeds available!', 'error');
+        addNotification('[warning] No seeds available!', 'error');
         return;
     }
 
@@ -6621,7 +6850,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         plant.frostPlus = frostPlus;
         plants.push(plant);
         actionDone();
-        addNotification(`🌱 Planted ${seed.strain} seed!`, 'success', seed.strain);
+        addNotification(`[plant] Planted ${seed.strain} seed!`, 'success', seed.strain);
         gameState = 'growing';
         recordAchievement({ planted: 1 });
     }
@@ -6653,7 +6882,7 @@ function drawSeedSelectScreen() {
     const area = drawHeader('', ' ');
     area.h -= m.btn + m.gap;
     if (tabbed) {
-        const used = drawTabs(area.y, [{ id: 'all', label: `All (${total(all)})` }, { id: 'frost', label: `❄️ FROST+ (${total(frosty)})` }],
+        const used = drawTabs(area.y, [{ id: 'all', label: `All (${total(all)})` }, { id: 'frost', label: `[frost] FROST+ (${total(frosty)})` }],
             tab, id => { seedTab = id; });
         area.y += used;
         area.h -= used;
@@ -6668,11 +6897,11 @@ function drawSeedSelectScreen() {
         const g = shown[index];
         drawStrainCard(cell, {
             screen: 'seeds', ...g,
-            action: { label: '🌱 Plant', id: `plant-${g.name}${g.frostPlus ? '+' : ''}`, run: () => plantSeedOfStrain(g.name, g.frostPlus) }
+            action: { label: '[plant] Plant', id: `plant-${g.name}${g.frostPlus ? '+' : ''}`, run: () => plantSeedOfStrain(g.name, g.frostPlus) }
         });
     }
 
-    drawFooter(grid, page, key, { label: '← Back', action: () => {
+    drawFooter(grid, page, key, { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = 'growing';
     } });
@@ -6683,29 +6912,29 @@ function drawSeedSelectScreen() {
 const money = value => '$' + value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 const SUPPLIES = [
-    { name: 'Water', icon: '💧', pack: 50, unit: 'units', cost: 20, stock: inv => [inv, 'water'] },
-    { name: 'Nitrogen', icon: '🌱', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'nitrogen'] },
-    { name: 'Phosphorus', icon: '🌸', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'phosphorus'] },
-    { name: 'Potassium', icon: '🍌', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'potassium'] },
-    { name: 'Pest spray', icon: '🔫', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
+    { name: 'Water', icon: 'water', pack: 50, unit: 'units', cost: 20, stock: inv => [inv, 'water'] },
+    { name: 'Nitrogen', icon: 'nitrogen', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'nitrogen'] },
+    { name: 'Phosphorus', icon: 'phosphorus', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'phosphorus'] },
+    { name: 'Potassium', icon: 'potassium', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'potassium'] },
+    { name: 'Pest spray', icon: 'spray', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
 ];
 
 // Each is bought once and lasts the whole game. place: where it does its work, or null for both places
 const UPGRADES = [
     {
-        id: 'lights', name: 'Better lights', icon: '💡', cost: 200, place: 'indoor',
+        id: 'lights', name: 'Better lights', icon: 'light', cost: 200, place: 'indoor',
         effect: `Raises grow light power to 150%. Indoor plants grow ${Math.round((LIGHT_BOOST - 1) * 100)}% faster, for bigger harvests.`,
         owned: inv => inv.lights.power >= 150,
         give: inv => { inv.lights = { type: 'advanced', power: 150 }; }
     },
     {
-        id: 'cover', name: 'Frost cover', icon: '⛺', cost: 150, place: 'outdoor',
+        id: 'cover', name: 'Frost cover', icon: 'cover', cost: 150, place: 'outdoor',
         effect: `Cuts frost damage by ${100 - FROST.coverDamage * 100}%. Plants still gather FROST+ exposure at full speed.`,
         owned: inv => inv.frostCover,
         give: inv => { inv.frostCover = true; }
     },
     { // Three or four good starter harvests ($3,900 to $4,900 each), or two of a strain bred from them
-        id: 'tray', name: 'Fifth tray', icon: '🪴', cost: 15000, place: null,
+        id: 'tray', name: 'Fifth tray', icon: 'tray', cost: 15000, place: null,
         effect: `Adds a tray, so you can grow ${BASE_TRAYS + 1} plants at once instead of ${BASE_TRAYS}.`,
         owned: inv => inv.extraTray,
         give: inv => { inv.extraTray = true; }
@@ -6724,9 +6953,9 @@ const seedPrice = name => STARTER_STRAINS.includes(name) ? STARTER_SEED_PRICE : 
 const ORDER_EVERY = 3;
 const ORDER_DAYS = 6;
 const BUYERS = [ // In turn, so the two that are open always differ
-    { kind: 'grade', name: 'Top Shelf Co.', icon: '🏅', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
-    { kind: 'strain', name: 'Strain Hunter', icon: '🔎', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
-    { kind: 'frost', name: 'Frost Cellar', icon: '❄️', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus }
+    { kind: 'grade', name: 'Top Shelf Co.', icon: 'quality', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
+    { kind: 'strain', name: 'Strain Hunter', icon: 'plant', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
+    { kind: 'frost', name: 'Frost Cellar', icon: 'frost', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus }
 ];
 
 const today = () => floor(gameTime / DAY_TICKS);
@@ -6884,7 +7113,7 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     }
     player.money += payout;
     actionDone('sale');
-    addNotification(`💰 Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
+    addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
     recordAchievement({ sales: 1, salesTotal: payout }); // Saves the cash, stock and order together
     return true;
 }
@@ -6898,9 +7127,9 @@ function drawShop() {
 
     const m = metrics();
     const selling = storeTab === 'sell';
-    const area = drawHeader(selling ? 'Harvest Market' : 'Farm Store', `${selling ? `Day ${today()} • ` : ''}💰 Cash: ${money(player.money)}`);
+    const area = drawHeader(selling ? 'Harvest Market' : 'Farm Store', `${selling ? `Day ${today()} • ` : ''}[cash] Cash: ${money(player.money)}`);
     const used = drawTabs(area.y, [
-        { id: 'supplies', label: 'Supplies' }, { id: 'seeds', label: 'Seeds' }, { id: 'upgrades', label: 'Upgrades' }, { id: 'sell', label: 'Market' }
+        { id: 'supplies', label: '[supplies] Supplies' }, { id: 'seeds', label: '[seeds] Seeds' }, { id: 'upgrades', label: '[upgrade] Upgrades' }, { id: 'sell', label: '[sell] Market' }
     ], storeTab, id => {
         storeTab = id;
         saleDraft = marketBuyer = null;
@@ -6914,7 +7143,7 @@ function drawShop() {
 }
 
 function drawStoreFooter(grid, page) {
-    drawFooter(grid, page, 'store-' + storeTab, { label: '← Back', action: () => {
+    drawFooter(grid, page, 'store-' + storeTab, { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = 'growing';
     } });
@@ -6923,9 +7152,9 @@ function drawStoreFooter(grid, page) {
 // Buy button for something at this cost: says how much is missing when there is not enough cash
 function buyButton(x, y, w, id, cost, label, run) {
     const short = cost - player.money;
-    const btn = new Button(x, y, w, metrics().btn, short > 0 ? `Need ${money(short)} more` : label,
+    const btn = new Button(x, y, w, metrics().btn, short > 0 ? `[cash] Need ${money(short)} more` : label,
         short > 0 ? () => addNotification(`You need ${money(short)} more`, 'error') : run, 'primary', id);
-    btn.dimmed = short > 0;
+    btn.dimmed = btn.locked = short > 0;
     buttons.push(btn);
 }
 
@@ -6939,20 +7168,19 @@ function drawSupplies(area) {
         const [shelf, key] = item.stock(player.inventory);
         const btnY = r.y + r.h - m.btn - 6;
         const infoH = btnY - r.y - 4;
-        const iconW = min(infoH * 0.6, 28 * m.k);
+        const iconW = min(infoH * 0.66, r.w * 0.24, 44 * m.k);
         drawCard(r);
+        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + 3 + infoH / 2, iconW, UI.amber);
         textAlign(LEFT, CENTER);
         fill(...UI.ink);
-        textSize(iconW * 0.85);
-        text(item.icon, r.x + inset, r.y + 3 + infoH / 2);
-        const x = r.x + inset + iconW * 1.35, w = r.x + r.w - inset - x;
+        const x = r.x + inset + iconW + 9 * m.k, w = r.x + r.w - inset - x;
         textStyle(BOLD);
         fitText(item.name, x, r.y + 3 + infoH * 0.2, w, min(15 * m.k, infoH * 0.32));
         textStyle(NORMAL);
         const size = min(13 * m.k, infoH * 0.28);
         drawStat('You have', `${floor(shelf[key])}`, x, r.y + 3 + infoH * 0.53, w, size);
         drawStat('Pack', `${item.pack} ${item.unit}`, x, r.y + 3 + infoH * 0.83, w, size);
-        buyButton(r.x + inset, btnY, r.w - inset * 2, 'buy-' + index, item.cost, `Buy ${money(item.cost)}`, () => buySupply(item));
+        buyButton(r.x + inset, btnY, r.w - inset * 2, 'buy-' + index, item.cost, `[buy] Buy ${money(item.cost)}`, () => buySupply(item));
     }
     drawStoreFooter(grid, page);
 }
@@ -6970,7 +7198,7 @@ function drawSeedStock(area) {
         const cost = seedPrice(name), short = cost - player.money, have = seedsOf(name);
         drawStrainCard(cell, inStock(name) ? {
             screen: 'store', name, action: {
-                label: short > 0 ? `Need ${money(short)} more` : `Buy ${money(cost)}`, note: `1 seed • You have ${have}`,
+                label: short > 0 ? `[cash] Need ${money(short)} more` : `[buy] Buy ${money(cost)}`, note: `1 seed • You have ${have}`,
                 dimmed: short > 0, id: 'seed-' + name, run: () => buySeed(name)
             }
         } : { screen: 'store', name, locked: true, art: true, title: name, hint: `Not in stock until you breed it yourself. ${recipeHint(name)}.` });
@@ -6993,19 +7221,23 @@ function drawUpgrades(area) {
         textAlign(LEFT, CENTER);
         textStyle(BOLD);
         fill(...UI.ink);
-        fitText(`${item.icon} ${item.name}`, r.x + inset, r.y + nameH / 2 + 2, w * 0.68, 17 * m.k);
+        const iconW = 22 * m.k;
+        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + nameH / 2 + 3, iconW, UI.amber);
+        fitText(item.name, r.x + inset + iconW + 7 * m.k, r.y + nameH / 2 + 2, w * 0.68 - iconW - 7 * m.k, 17 * m.k);
         textAlign(RIGHT, CENTER);
         fill(...UI.amber);
         fitText(money(item.cost), r.x + r.w - inset, r.y + nameH / 2 + 2, w * 0.3, 17 * m.k);
         textStyle(NORMAL);
         fill(...UI.ink);
-        fitParagraph(item.effect, { x: r.x + inset, y: r.y + nameH, w, h: btnY - r.y - nameH - statH - 5 }, 14 * m.k, 9, LEFT);
+        const effectH = btnY - r.y - nameH - statH - 5; // The shortest windows leave it to the question asked before buying
+        if (effectH >= 22 * m.k) fitParagraph(item.effect, { x: r.x + inset, y: r.y + nameH, w, h: effectH }, 14 * m.k, 9, LEFT);
         drawStat('Works', upgradePlace(item), r.x + inset, btnY - 4 - statH / 2, w, 13 * m.k);
         if (owned) {
-            const btn = new Button(r.x + inset, btnY, w, m.btn, '✓ Owned', () => {}, 'primary', 'upgrade-' + item.id);
+            const btn = new Button(r.x + inset, btnY, w, m.btn, '[done] Owned', () => {}, 'primary', 'upgrade-' + item.id);
             btn.enabled = false;
+            btn.done = true;
             buttons.push(btn);
-        } else buyButton(r.x + inset, btnY, w, 'upgrade-' + item.id, item.cost, 'Buy', () => confirmUpgrade(item));
+        } else buyButton(r.x + inset, btnY, w, 'upgrade-' + item.id, item.cost, '[buy] Buy', () => confirmUpgrade(item));
     }
     drawStoreFooter(grid, page);
 }
@@ -7017,7 +7249,7 @@ function confirmUpgrade(item) {
         title: `Buy ${item.name.toLowerCase()}?`,
         text: `${item.effect} Bought once, and yours for the rest of this game.`,
         rows: [['Works', upgradePlace(item)], ['Price', money(item.cost)], ['Cash after', money(player.money - item.cost)]],
-        confirm: `Buy for ${money(item.cost)}`, run: () => buyUpgrade(item), focusAfter: 'escape'
+        confirm: `[buy] Buy for ${money(item.cost)}`, run: () => buyUpgrade(item), focusAfter: 'escape'
     });
 }
 
@@ -7025,7 +7257,7 @@ function confirmUpgrade(item) {
 // order: the market order it would be sold to, if any
 function drawBatch(batch, r, order) {
     const m = metrics();
-    const badge = min(r.h, 62 * m.k);
+    const badge = min(r.h, r.w * 0.3, 84 * m.k);
     drawStrainBadge(batch.strain, r.x + badge / 2, r.y + r.h / 2, badge);
     const x = r.x + badge + 8 * m.k, w = r.x + r.w - x;
     const lineH = min(r.h / 3, 20 * m.k), y = r.y + r.h / 2;
@@ -7078,33 +7310,48 @@ function drawBuyer(order, r) {
     const picked = marketBuyer === id;
     const full = order && order.left < 1;
     const fits = order ? player.harvestedWeed.filter(batch => orderTakes(order, batch)).length : 0;
-    const inset = 8 * m.k, x = r.x + inset, w = r.w - inset * 2;
+    const inset = 8 * m.k;
+    let x = r.x + inset, w = r.w - inset * 2;
     push();
     drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 3 : 1.5);
-    const tight = m.short; // What fits shares a line with what is wanted
-    const rows = !order ? 1 : tight ? 3 : 4;
+    const tight = m.short && !m.portrait; // What fits shares a line with what is wanted
+    const terse = tight && r.h < 42 * m.k; // The shortest windows: no room for how much and how long
+    const rows = !order ? 1 : terse ? 2 : tight ? 3 : 4;
     const rowH = (r.h - 6) / rows;
     const y = i => r.y + 3 + rowH * (i + 0.5);
     const size = min(13 * m.k, rowH * 0.8);
-    const mark = picked ? '✓ ' : '';
-    drawStat(mark + (order ? `${buyerOf(order).icon} ${buyerOf(order).name}` : '🏪 Base buyer'),
-        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x, y(0), w, min(15 * m.k, rowH * 0.85));
+    // The strain it asks for: beside every line, or only the first when the card is narrow
+    const named = order && order.kind === 'strain';
+    const wide = r.w >= 220 * m.k;
+    const badge = named ? wide ? min(r.h - 10, 44 * m.k) : rowH : 0;
+    if (named) drawStrainBadge(order.strain, x + badge / 2, wide ? r.y + r.h / 2 : y(0), badge);
+    const lead = badge && badge + 6;
+    if (wide) {
+        x += lead;
+        w -= lead;
+    }
+    const nameX = wide ? 0 : lead;
+    drawStat(!order ? '[buyer] Base buyer' : named ? buyerOf(order).name : `[${buyerOf(order).icon}] ${buyerOf(order).name}`,
+        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x + nameX, y(0), w - nameX - (picked ? 6 * m.k : 0), min(15 * m.k, rowH * 0.85));
     if (order) {
-        const wants = buyerOf(order).wants(order);
         textStyle(NORMAL);
+        textSize(9);
+        const wish = buyerOf(order).wants(order);
+        const wants = named && textWidth(wish) > w ? order.strain : wish; // The name matters more than 'only'
         textAlign(LEFT, CENTER);
         fill(...UI.ink);
-        if (tight) drawStat(wants, fits ? `✓ ${fits} fit${fits === 1 ? 's' : ''}` : '✕ none fit', x, y(1), w, size);
+        if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', x, y(1), w, size);
         else fitText(wants, x, y(1), w, size);
-        drawStat(full ? 'Order full' : `Room for ${floor(order.left)}g`, daysLeft(order), x, y(2), w, size);
+        if (!terse) drawStat(full ? '[done] Order full' : `[order] Room for ${floor(order.left)}g`, daysLeft(order), x, y(2), w, size);
     }
     if (order && !tight) {
         textStyle(BOLD);
         textAlign(LEFT, CENTER);
         fill(...(fits && !full ? UI.mint : UI.soft));
-        fitText(full ? 'Nothing more wanted' : fits ? `✓ ${fits} of your batches fit${fits === 1 ? 's' : ''}` : '✕ None of your harvest fits', x, y(3), w, size);
+        fitText(full ? 'Nothing more wanted' : fits ? `[check] ${fits} of your batches fit${fits === 1 ? 's' : ''}` : '[cross] None of your harvest fits', x, y(3), w, size);
     }
     pop();
+    if (picked) drawStateMark(r.x + r.w, r.y, 'check');
     const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
         playButtonSFX();
         marketBuyer = id;
@@ -7137,22 +7384,22 @@ function drawSellList(area) {
         const sale = { id, amount, price, ...(order ? { order: order.id, premium: order.premium, room } : {}) };
         drawCard(r);
         drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 }, takes ? order : null);
-        const why = ended ? 'Order ended. Pick a buyer' : order && !takes ? 'Not what this buyer wants' : order && room <= 0 ? 'Order full' : '';
+        const why = ended ? '[recent] Order ended. Pick a buyer' : order && !takes ? '[cross] Not what this buyer wants' : order && room <= 0 ? '[order] Order full' : '';
         if (why) {
             const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, why, () => {}, 'secondary', 'sell-' + id);
             btn.enabled = false;
             buttons.push(btn);
             continue;
         }
-        const part = new Button(r.x + inset, btnY, w, m.btn, 'Sell part', () => {
+        const part = new Button(r.x + inset, btnY, w, m.btn, '[part] Sell part', () => {
             playButtonSFX();
             saleDraft = { ...sale, grams: ceil(room / 2) };
         }, 'secondary', 'part-' + id);
         part.enabled = room > 1;
         const all = new Button(r.x + inset + w + m.gap, btnY, w, m.btn,
-            `Sell ${room < amount ? `${room}g` : 'all'} ${money(room * (price + (order ? order.premium : 0)))}`,
+            `[sell] Sell ${room < amount ? `${room}g` : 'all'} ${money(room * (price + (order ? order.premium : 0)))}`,
             () => sellBatch({ ...sale, grams: room }), 'primary', 'sell-' + id);
-        buttons.push(part, all);
+        buttons.push(...matchButtons([part, all]));
     }
     drawStoreFooter(grid, page);
 }
@@ -7189,7 +7436,7 @@ function drawSaleDraft(area) {
     textAlign(CENTER, CENTER);
     textStyle(BOLD);
     fill(...UI.amber);
-    fitText(`${draft.grams}g`, pick.x + pick.w / 2, pick.y + bigH / 2, pick.w, min(38 * m.k, bigH * 0.8));
+    if (bigH >= 16 * m.k) fitText(`${draft.grams}g`, pick.x + pick.w / 2, pick.y + bigH / 2, pick.w, min(38 * m.k, bigH * 0.8));
     const set = grams => () => {
         playButtonSFX();
         saleDraft = { ...draft, grams: grams >= limit ? limit : max(1, floor(grams)) };
@@ -7204,11 +7451,11 @@ function drawSaleDraft(area) {
     row(pick.y + bigH + m.gap, [-10, -1, 1, 10].map(step => [step > 0 ? '+' + step : `${step}`, step > 0 ? `+${step}` : `−${-step}`, draft.grams + step]));
     row(pick.y + bigH + m.gap * 2 + m.btn, [25, 50, 75, 100].map(share => [`${share}%`, share < 100 ? `${share}%` : limit < draft.amount ? 'Max' : 'All', limit * share / 100]));
 
-    drawFooter(null, 0, 'store-part', { label: '← Back', action: () => {
+    drawFooter(null, 0, 'store-part', { label: '[back] Back', action: () => {
         playButtonSFX();
         saleDraft = null;
     } }, {
-        id: 'sale-commit', label: ended ? 'Order ended' : `Sell ${draft.grams}g for ${money(draft.grams * rate)}`, dimmed: ended, action: () => {
+        id: 'sale-commit', label: ended ? '[recent] Order ended' : `[sell] Sell ${draft.grams}g for ${money(draft.grams * rate)}`, dimmed: ended, action: () => {
             saleDraft = null;
             sellBatch(draft);
         }
@@ -7239,33 +7486,33 @@ function drawPauseMenu() {
 
     const m = metrics();
     const entries = [
-        ['escape', '▶ Resume', 'primary', () => {
+        ['escape', '[play] Resume', 'primary', () => {
             playButtonSFX();
             // Use savedGameplayState to return to actual gameplay
             gameState = savedGameplayState || previousGameState || 'growing';
             gamePaused = false;
         }],
-        ['save', '💾 Save game', 'secondary', requestSave],
-        ['strains', '📔 Field Journal', 'secondary', () => {
+        ['save', '[save] Save game', 'secondary', requestSave],
+        ['strains', '[journal] Field Journal', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'strainList';
         }],
-        ['achievements', '🏆 Achievements', 'secondary', () => openAchievements('paused')],
-        ['hybridize', '🔬 Genetics Lab', 'secondary', () => {
+        ['achievements', '[achievements] Achievements', 'secondary', () => openAchievements('paused')],
+        ['hybridize', '[breed] Genetics Lab', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'hybridization';
             gamePaused = false; // Allow game to continue while in hybridization
         }],
-        ['move', growLocation === 'indoor' ? '🌞 Move outdoors' : '🏠 Move indoors', 'secondary', requestMove, plants.length > 0],
-        ['settings', '⚙️ Settings', 'secondary', () => {
+        ['move', growLocation === 'indoor' ? '[outdoor] Move outdoors' : '[indoor] Move indoors', 'secondary', requestMove, plants.length > 0],
+        ['settings', '[settings] Settings', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'settings';
         }],
-        ...(app.update ? [['update', '⬆️ Update game', 'secondary', () => requestUpdate()]] : []),
-        ['menu', '🏠 Main menu', 'quiet', requestQuit]
+        ...(app.update ? [['update', '[update] Update game', 'secondary', () => requestUpdate()]] : []),
+        ['menu', '[menu] Main menu', 'quiet', requestQuit]
     ];
 
     const cols = m.short ? 2 : 1;
@@ -7279,7 +7526,7 @@ function drawPauseMenu() {
         const cell = wide && i > 0 ? i + 1 : i;
         const btn = new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
             wide && i === 0 ? area.w : w, h, label, action, look, id);
-        btn.dimmed = !!dimmed;
+        btn.dimmed = btn.locked = !!dimmed;
         return btn;
     });
     pop();
@@ -7338,14 +7585,15 @@ function drawSettingsMenu() {
         stepper(ctrlX, '−', -0.1, '-down', audioSettings[key] > 0);
         stepper(ctrlX + ctrlW - m.btn, '+', 0.1, '-up', audioSettings[key] < 1);
     };
-    const toggle = (row, name, key, changed, usable = true) => {
+    const toggle = (row, icon, name, key, changed, usable = true) => {
         const on = usable && audioSettings[key];
         const y = area.y + rowH * ((shareRow ? 3 : row) + 0.5);
         const w = shareRow ? cell : min(120 * m.k, ctrlW);
         const x = shareRow ? area.x + (row - 3) * (w + m.gap) : area.x + area.w - w;
         const state = on ? 'On' : 'Off';
-        if (!shareRow) label(row, name);
-        const btn = new Button(x, y - btnH / 2, w, btnH, !usable ? shareRow ? `No ${name.toLowerCase()}` : 'Unavailable' : (on && !shareBack ? '✓ ' : '') + (shareRow ? `${name}: ${state}` : state), () => {
+        if (!shareRow) label(row, `[${icon}] ${name}`);
+        const btn = new Button(x, y - btnH / 2, w, btnH, (shareRow ? `[${icon}] ` : '')
+            + (!usable ? shareRow ? `No ${name.toLowerCase()}` : 'Unavailable' : shareRow ? `${name}: ${state}` : state), () => {
             playButtonSFX();
             audioSettings[key] = !audioSettings[key];
             storeAudioSettings();
@@ -7356,22 +7604,23 @@ function drawSettingsMenu() {
         buttons.push(btn);
     };
 
-    volume(0, 'Music volume', 'musicVolume', () => {});
-    volume(1, 'Sound volume', 'sfxVolume', () => {});
-    volume(2, 'Ambience', 'ambienceVolume', () => { ambiencePreview = millis() + 2500; });
-    toggle(3, 'Music', 'musicEnabled', () => {});
-    toggle(4, shareRow ? 'Sounds' : 'Sound effects', 'sfxEnabled', () => {});
-    toggle(5, 'Vibration', 'hapticsEnabled', () => buzz('success'), hapticsSupported());
+    volume(0, '[music] Music volume', 'musicVolume', () => {});
+    volume(1, '[sound] Sound volume', 'sfxVolume', () => {});
+    volume(2, '[ambience] Ambience', 'ambienceVolume', () => { ambiencePreview = millis() + 2500; });
+    toggle(3, 'music', 'Music', 'musicEnabled', () => {});
+    toggle(4, 'sound', shareRow ? 'Sounds' : 'Sound effects', 'sfxEnabled', () => {});
+    toggle(5, 'vibration', 'Vibration', 'hapticsEnabled', () => buzz('success'), hapticsSupported());
 
     const half = (area.w - m.gap) / 2;
     const footer = i => shareBack ? { x: area.x + (3 + i) * (cell + m.gap), y: area.y + rowH * 3.5 - btnH / 2, w: cell, h: btnH }
         : { x: area.x + i * (half + m.gap), y: area.y + area.h - m.btn, w: half, h: m.btn };
     const files = footer(0), back = footer(1);
-    buttons.push(new Button(files.x, files.y, files.w, files.h, 'Save data', () => openSaveData('settings'), 'secondary', 'saveData'));
-    buttons.push(new Button(back.x, back.y, back.w, back.h, '← Back', () => {
+    buttons.push(new Button(files.x, files.y, files.w, files.h, '[save] Save data', () => openSaveData('settings'), 'secondary', 'saveData'));
+    buttons.push(new Button(back.x, back.y, back.w, back.h, '[back] Back', () => {
         playButtonSFX();
         gameState = previousGameState || 'titleScreen';
     }, 'quiet', 'escape'));
+    if (shareRow) matchButtons(buttons.slice(6, shareBack ? 11 : 9)); // The switches, after the volume steps
     pop();
 }
 
@@ -7522,16 +7771,16 @@ function nextMove(step) {
     return { to: 'lab', pair, text: `${trouble}.${needs.health && pair.some(p => p.health < needs.health) ? ' Water, feed and spray to raise it.' : ''}` };
 }
 
-// The things a step asks for: [{ text, value, lack }], the parents first
+// The things a step asks for: [{ text, value, lack }], the parents first, with their strain
 function stepNeeds(step) {
-    const stock = (name, need, { ready, growing, seeds }) => ({
-        text: name + (need > 1 ? ` ×${need}` : ''), value: `${ready} ready, ${growing} growing, ${plural(seeds, 'seed')}`, lack: ready < need, parent: true
+    const stock = (strain, frost, need, { ready, growing, seeds }) => ({
+        strain, text: (frost ? 'FROST+ ' : '') + strain + (need > 1 ? ` ×${need}` : ''), value: `${ready} ready, ${growing} growing, ${plural(seeds, 'seed')}`, lack: ready < need, parent: true
     });
     if (step.kind === 'frost') {
         const outside = plants.filter(p => p.strain === step.strain && p.location === 'outdoor').sort((a, b) => b.frostExposure - a.frostExposure)[0];
         const inFrost = RECIPE_NEEDS.frost.lack();
         return [
-            stock(step.strain, 1, parentStock(step.strain, false)),
+            stock(step.strain, false, 1, parentStock(step.strain, false)),
             { text: RECIPE_NEEDS.frost.text(), value: inFrost || 'now', lack: !!inFrost },
             { text: 'Frost exposure', value: `${floor(outside ? outside.frostExposure : 0)} of ${FROST.minExposure}`, lack: !outside || outside.frostExposure < FROST.minExposure },
             { text: `Frost damage under ${FROST.maxDamage}%`, value: outside ? `${floor(outside.frostDamage)}%` : 'no plant yet', lack: !outside || outside.frostDamage >= FROST.maxDamage }
@@ -7540,7 +7789,7 @@ function stepNeeds(step) {
     const pair = bestParents(step.strain);
     const checks = recipeChecks(step.strain, pair).slice(strainDatabase[step.strain].parents.length); // The parents have rows of their own
     return [
-        ...parentGroups(step.strain).map(g => stock((g.frost ? 'FROST+ ' : '') + g.strain, g.need, g)),
+        ...parentGroups(step.strain).map(g => stock(g.strain, g.frost, g.need, g)),
         ...checks.map(({ text, lack }) => ({ text, value: !lack ? 'yes' : /^(not chosen|choose)/.test(lack) ? 'parents not ready' : lack, lack: !!lack })),
         (trouble => ({ text: 'Can breed now', value: trouble ? 'no' : 'yes', lack: !!trouble }))(crossTrouble(pair, step.strain))
     ];
@@ -7560,9 +7809,9 @@ function requestPin(name) {
     }
     const left = goalSteps(name).filter(step => !step.done).length;
     openModal({
-        title: 'Track this strain?', text: `${name}: ${recipeHint(name)}.`,
+        title: 'Track this strain?', strain: name, text: `${name}: ${recipeHint(name)}.`,
         rows: [['Steps to go', `${left}`], ...(pin ? [['Replaces', pin]] : [])],
-        confirm: '📌 Pin goal', focusAfter: 'tab-tracked', run: () => {
+        confirm: '[goal] Pin goal', focusAfter: 'tab-tracked', run: () => {
             setPin(name);
             journalView = 'tracked';
         }
@@ -7602,7 +7851,7 @@ function drawStrainListMenu() {
     const total = Object.keys(strainDatabase).length;
     const area = drawHeader('Field Journal', `Discovered: ${owner.unlockedStrains.length} / ${total}`);
     const used = drawTabs(area.y, [
-        { id: 'collection', label: 'Collection' }, { id: 'tracked', label: 'Tracked Strain' }, { id: 'activity', label: 'Recent Activity' }
+        { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'activity', label: '[recent] Recent Activity' }
     ], journalView, id => { journalView = id; });
     area.y += used;
     area.h -= used + m.btn + m.gap;
@@ -7611,7 +7860,7 @@ function drawStrainListMenu() {
 }
 
 function drawJournalFooter(grid, page, key, main) {
-    drawFooter(grid, page, key, { label: '← Back', action: () => {
+    drawFooter(grid, page, key, { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
     } }, main);
@@ -7625,10 +7874,10 @@ function drawCollection(area, owner, readOnly) {
     const frosty = all.filter(name => frostPlusStrains(owner).includes(name));
     const shown = { all, unlocked, locked, frost: frosty }[strainTab];
     const used = drawTabs(area.y, [
-        { id: 'all', label: 'All', note: `${all.length} strains` },
-        { id: 'unlocked', label: 'Discovered', note: `${unlocked.length}` },
-        { id: 'locked', label: 'Undiscovered', note: `${locked.length}` },
-        { id: 'frost', label: 'FROST+', note: `${frosty.length} documented` }
+        { id: 'all', label: '[details] All', note: `${all.length} strains` },
+        { id: 'unlocked', label: '[done] Discovered', note: `${unlocked.length}` },
+        { id: 'locked', label: '[lock] Undiscovered', note: `${locked.length}` },
+        { id: 'frost', label: '[frost] FROST+', note: `${frosty.length} documented` }
     ], strainTab, id => { strainTab = id; });
     area = { ...area, y: area.y + used, h: area.h - used };
 
@@ -7645,7 +7894,7 @@ function drawCollection(area, owner, readOnly) {
         const name = shown[index];
         const isLocked = locked.includes(name);
         drawStrainCard(cell, {
-            screen: 'strains', name, locked: isLocked, frostPlus: frosty.includes(name), title: name, art: cell.h >= 130 * m.k,
+            screen: 'strains', name, locked: isLocked, frostPlus: frosty.includes(name), title: name, art: true,
             pinned: owner.journal.pin === name, pick: readOnly ? null : () => requestPin(name)
         });
     }
@@ -7658,7 +7907,7 @@ function drawTracked(area, owner, readOnly) {
     if (!goal) {
         fill(...UI.ink);
         fitParagraph(readOnly ? 'No strain is tracked in the saved game.' : 'No strain is tracked yet. Choose an undiscovered strain to see every step towards it.', area, 18 * m.k);
-        drawJournalFooter(null, 0, 'tracked', readOnly ? null : { id: 'choose', label: '📌 Choose a strain', action: () => {
+        drawJournalFooter(null, 0, 'tracked', readOnly ? null : { id: 'choose', label: '[goal] Choose a strain', action: () => {
             playButtonSFX();
             journalView = 'collection';
             strainTab = 'locked';
@@ -7676,10 +7925,10 @@ function drawTracked(area, owner, readOnly) {
         : { x: area.x, y: area.y, w: min(area.w * 0.29, 290 * m.k), h: min(area.h, 420 * m.k) };
     drawCard(side, UI.raised, UI.mint, 2);
     const box = { x: side.x + inset, y: side.y + 6, w: side.w - inset * 2, h: side.h - 12 };
-    const progress = step ? `Step ${at + 1} of ${steps.length}` : '✓ Discovered';
+    const progress = step ? `Step ${at + 1} of ${steps.length}` : '[done] Discovered';
     const unpinW = m.portrait ? 96 * m.k : box.w;
     if (!readOnly) {
-        buttons.push(new Button(box.x + box.w - unpinW, box.y + (m.portrait ? (box.h - m.btn) / 2 : box.h - m.btn), unpinW, m.btn, 'Unpin', () => {
+        buttons.push(new Button(box.x + box.w - unpinW, box.y + (m.portrait ? (box.h - m.btn) / 2 : box.h - m.btn), unpinW, m.btn, '[cross] Unpin', () => {
             playButtonSFX();
             setPin(null);
         }, 'quiet', 'unpin'));
@@ -7692,7 +7941,7 @@ function drawTracked(area, owner, readOnly) {
     else drawStrainBadge(goal, art.x + art.w / 2, art.y + art.h / 2, min(art.w, art.h));
     const words = m.portrait ? { x: art.x + art.w + inset, w: box.w - art.w - inset, y: box.y + (box.h - nameH - lineH) / 2 } : { x: box.x, w: box.w, y: box.y };
     fill(...UI.ink);
-    drawCardName('📌 ' + goal, { x: words.x, y: words.y, w: words.w, h: nameH });
+    drawCardName('[goal] ' + goal, { x: words.x, y: words.y, w: words.w, h: nameH });
     textAlign(CENTER, CENTER);
     textStyle(BOLD);
     fill(...(step ? UI.amber : UI.mint));
@@ -7702,13 +7951,13 @@ function drawTracked(area, owner, readOnly) {
         : { x: side.x + side.w + m.gap, y: area.y, w: area.w - side.w - m.gap, h: side.h };
     drawCard(r);
     drawGoalStep({ x: r.x + inset, y: r.y + 5, w: r.w - inset * 2, h: r.h - 10 }, steps, at, move);
-    const go = { lab: '🔬 Open the Lab', store: '🌱 Open Seed Store' };
-    drawJournalFooter(null, 0, 'tracked', !step && !readOnly ? { id: 'choose', label: '📌 Choose another', action: () => {
+    const go = { lab: '[breed] Open the Lab', store: '[seeds] Open Seed Store' };
+    drawJournalFooter(null, 0, 'tracked', !step && !readOnly ? { id: 'choose', label: '[goal] Choose another', action: () => {
         playButtonSFX();
         setPin(null);
         journalView = 'collection';
         strainTab = 'locked';
-    } } : move && move.to ? { id: 'follow', label: go[move.to], action: followGoal } : null);
+    } } : move && move.to ? { id: 'follow', label: go[move.to], action: followGoal, strain: move.to === 'lab' ? step.strain : move.strain } : null);
 }
 
 // The next step: what to do, the way ahead, and each thing it asks for
@@ -7738,7 +7987,7 @@ function drawGoalStep(box, steps, at, move) {
             textStyle(BOLD);
             textSize(11 * m.k);
             fill(...(s.done ? UI.mint : i === at ? UI.amber : UI.soft));
-            text(s.done ? '✓' : s.kind === 'frost' ? '❄' : i + 1, cx, cy + size / 2 + 9 * m.k);
+            drawWords(s.done ? '[done]' : s.kind === 'frost' ? '[frost]' : `${i + 1}`, cx, cy + size / 2 + 9 * m.k);
         });
         y += size + 22 * m.k;
     }
@@ -7752,7 +8001,9 @@ function drawGoalStep(box, steps, at, move) {
     textAlign(LEFT, CENTER);
     textStyle(BOLD);
     fill(...UI.amber);
-    fitText(step.kind === 'frost' ? `Next: grow a ${stepName(step)}` : `Next: breed ${step.strain}`, box.x, y + titleH / 2, box.w, 17 * m.k);
+    const badge = strip ? 0 : titleH;
+    if (badge) drawStrainBadge(step.strain, box.x + badge / 2, y + titleH / 2, badge);
+    fitText(step.kind === 'frost' ? `Next: grow a ${stepName(step)}` : `Next: breed ${step.strain}`, box.x + badge * 1.25, y + titleH / 2, box.w - badge * 1.25, 17 * m.k);
     y += titleH;
     textStyle(NORMAL);
     fill(...UI.ink);
@@ -7779,10 +8030,10 @@ function drawGoalStep(box, steps, at, move) {
     const needs = stepNeeds(step);
     const cols = m.portrait ? [needs] : [needs.filter(n => n.parent), needs.filter(n => !n.parent)];
     const colW = (box.w - 14 * m.k * (cols.length - 1)) / cols.length;
-    const mark = 16 * m.k;
+    const mark = 18 * m.k;
     textStyle(BOLD);
     textSize(12 * m.k);
-    const twoLines = n => n.parent || textWidth(`${n.text}  ${n.value}`) > colW - mark;
+    const twoLines = n => n.parent || wordsWidth(`${n.text}  ${n.value}`) > colW - mark;
     const lines = max(...cols.map(col => col.reduce((sum, n) => sum + (twoLines(n) ? 2 : 1), 0)));
     const lineH = min((box.y + box.h - y - 3) / lines, 24 * m.k), size = min(14 * m.k, lineH * 0.86);
     const tall = cols.map(col => col.map(twoLines));
@@ -7794,15 +8045,18 @@ function drawGoalStep(box, steps, at, move) {
             textStyle(BOLD);
             textSize(size);
             fill(...(n.lack ? UI.warn : UI.mint));
-            text(n.lack ? '✗' : '✓', x, ny);
+            drawWords(n.lack ? '[cross]' : '[check]', x, ny);
             if (tall[c][i]) {
+                const art = n.strain ? min(lineH * 1.9, 40 * m.k) : 0;
+                if (art) drawStrainBadge(n.strain, x + mark + art / 2, ny + lineH / 2, art);
+                const left = mark + (art && art + 6), w = colW - left;
                 textStyle(n.parent ? BOLD : NORMAL);
                 fill(...UI.ink);
-                fitText(n.text, x + mark, ny, colW - mark, size);
+                fitText(n.text, x + left, ny, w, size);
                 ny += lineH;
                 textStyle(NORMAL);
                 fill(...UI.soft);
-                fitText(n.value, x + mark, ny, colW - mark, size * 0.95);
+                fitText(n.value, x + left, ny, w, size * 0.95);
             } else drawStat(n.text, n.value, x + mark, ny, colW - mark, size);
             ny += lineH;
         }
@@ -7822,9 +8076,9 @@ function drawActivity(area, owner) {
     for (let { index, cell: r } of items) {
         const e = log[index];
         const [title, detail] = {
-            cross: () => [`🧬 Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
-            frost: () => [`❄️ First FROST+ ${e.strain}`, 'Documented in the Collection'],
-            order: () => [`🤝 Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
+            cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
+            frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
+            order: () => [`[order] Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
         }[e.kind]();
         drawCard(r);
         const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
@@ -7963,7 +8217,7 @@ function drawHybridizationScreen() {
 
 function drawLab() {
     const m = metrics();
-    const area = drawHeader('Genetics Lab', growLocation === 'indoor' ? '🏠 Growing indoors' : `🌞 Outdoors • ${WEATHER_LABELS[weather.current]}`);
+    const area = drawHeader('Genetics Lab', growLocation === 'indoor' ? '[indoor] Growing indoors' : `[outdoor] Outdoors • ${WEATHER_LABELS[weather.current]}`);
     area.h -= m.btn + m.gap;
 
     // Parents on the left with recipes beside them, or above them in portrait
@@ -7993,11 +8247,11 @@ function drawLab() {
     }
 
     const trouble = crossTrouble(parents, labTarget);
-    drawFooter(grid, page, 'recipes', { label: '← Back', action: () => {
+    drawFooter(grid, page, 'recipes', { label: '[back] Back', action: () => {
         playButtonSFX();
         gameState = 'growing';
     } }, {
-        id: 'cross', label: parents.length === 2 && recipes.length && !labTarget ? 'Pick a strain' : '🧬 Cross-breed', dimmed: !!trouble, action: requestCross
+        id: 'cross', label: parents.length === 2 && recipes.length && !labTarget ? '[breed] Pick a strain' : '[breed] Cross-breed', dimmed: !!trouble, strain: labTarget, action: requestCross
     });
 }
 
@@ -8021,7 +8275,7 @@ function drawParentSlot(r, i) {
         fill(...UI.ink);
         fitText(`Parent ${i + 1}`, r.x + r.w / 2, r.y + r.h * 0.38, r.w - 16, 16 * m.k);
         fill(...UI.amber);
-        fitText('+ Choose a plant', r.x + r.w / 2, r.y + r.h * 0.62, r.w - 16, 14 * m.k);
+        fitText('[plant] Choose a plant', r.x + r.w / 2, r.y + r.h * 0.62, r.w - 16, 14 * m.k);
         pop();
     }
     const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
@@ -8044,7 +8298,7 @@ function drawParentCard(r, plant, note, picked) {
     drawCardName(plant.strain, { x: r.x + inset, y: r.y + 2, w: r.w - inset * 2, h: nameH });
     const body = { x: r.x + inset, y: r.y + nameH + 3, w: r.w - inset * 2, h: r.h - nameH - 9 };
     const tall = body.h >= 60 * m.k;
-    const artW = tall ? min(body.h * 0.53, body.w * 0.37) : min(body.h, body.w * 0.36);
+    const artW = tall ? min(body.h * 0.53, body.w * (body.w >= 160 * m.k ? 0.46 : 0.38)) : min(body.h, body.w * 0.36);
     if (tall) drawStrainPortrait(plant.strain, { ...body, w: artW });
     else drawStrainBadge(plant.strain, body.x + artW / 2, body.y + body.h / 2, artW);
 
@@ -8075,24 +8329,24 @@ function drawRecipeCard(r, name, parents) {
     fill(...strainDatabase[name].color);
     rect(r.x + inset, r.y + nameH, r.w - inset * 2, 2, 1);
     fill(...(picked ? UI.mint : UI.ink));
-    drawCardName((picked ? '✓ ' : '') + name, { x: r.x + inset, y: r.y + 1, w: r.w - inset * 2, h: nameH - 2 });
+    drawCardName((picked ? '[check] ' : '') + name, { x: r.x + inset, y: r.y + 1, w: r.w - inset * 2, h: nameH - 2 });
 
     const body = { x: r.x + inset, y: r.y + nameH + 6, w: r.w - inset * 2, h: r.h - nameH - footH - 10 };
-    const tall = body.h >= 90 * m.k && body.w >= 230 * m.k;
-    const artW = tall ? min(body.h * 0.53, body.w * 0.3) : min(body.h * 0.8, body.w * 0.22, 54 * m.k);
+    const tall = body.h >= 90 * m.k && body.w >= 165 * m.k;
+    const artW = tall ? min(body.h * 0.53, body.w * 0.36) : min(body.h * 0.8, body.w * 0.22, 54 * m.k);
     if (tall) drawStrainPortrait(name, { ...body, w: artW });
     else drawStrainBadge(name, body.x + artW / 2, body.y + body.h / 2, artW);
 
     const x = body.x + artW + inset, w = r.x + r.w - inset - x;
     const rowH = min(body.h / checks.length, 44 * m.k);
-    const mark = 15 * m.k;
+    const mark = 18 * m.k;
     let y = body.y + (body.h - rowH * checks.length) / 2;
     for (let { text: need, lack } of checks) {
         textStyle(BOLD);
         textAlign(LEFT, CENTER);
         fill(...(lack ? UI.warn : UI.mint));
         textSize(14 * m.k);
-        text(lack ? '✗' : '✓', x, y + rowH / 2);
+        drawWords(lack ? '[cross]' : '[check]', x, y + rowH / 2);
         textStyle(NORMAL);
         fill(...(lack ? UI.warn : UI.ink));
         fitParagraph(lack ? `${need}: ${lack}` : need, { x: x + mark, y, w: w - mark, h: rowH - 2 }, 13 * m.k, 9, LEFT);
@@ -8103,7 +8357,7 @@ function drawRecipeCard(r, name, parents) {
     textStyle(BOLD);
     textAlign(CENTER, CENTER);
     fill(...(ready ? UI.mint : UI.amber));
-    fitText(`${player.unlockedStrains.includes(name) ? 'In your collection' : 'New strain'} • ${ready ? 'Ready' : `${met} of ${checks.length} met`}`,
+    fitText(`${player.unlockedStrains.includes(name) ? 'In your collection' : 'New strain'} • ${ready ? '[ready] Ready' : `${met} of ${checks.length} met`}`,
         r.x + r.w / 2, r.y + r.h - footH / 2 - 2, r.w - inset * 2, 12.5 * m.k);
     pop();
 
@@ -8120,7 +8374,7 @@ function drawParentPicker() {
     const ready = plants.filter(breedable);
     const area = drawHeader(`Choose parent ${labSlot + 1}`, 'Plants ready to harvest');
     area.h -= m.btn + m.gap;
-    const done = { label: '← Back', action: () => {
+    const done = { label: '[back] Back', action: () => {
         playButtonSFX();
         labSlot = null;
     } };
@@ -8135,13 +8389,14 @@ function drawParentPicker() {
     for (let { index, cell: r } of items) {
         const plant = ready[index];
         const at = labParents.indexOf(plant);
-        drawParentCard({ ...r, h: r.h - m.btn - 6 }, plant, at === -1 ? 'Ready' : `Parent ${at + 1}`, at !== -1);
-        const btn = new Button(r.x, r.y + r.h - m.btn, r.w, m.btn, at === labSlot ? 'Remove' : at === -1 ? 'Choose' : `✓ Parent ${at + 1}`, () => {
+        drawParentCard({ ...r, h: r.h - m.btn - 6 }, plant, at === -1 ? '[ready] Ready' : `Parent ${at + 1}`, at !== -1);
+        const btn = new Button(r.x, r.y + r.h - m.btn, r.w, m.btn, at === labSlot ? '[cross] Remove' : at === -1 ? '[check] Choose' : `[done] Parent ${at + 1}`, () => {
             playButtonSFX();
             labParents[labSlot] = at === labSlot ? null : plant;
             labSlot = null;
         }, at === labSlot ? 'quiet' : 'primary', 'parent-' + plants.indexOf(plant));
         btn.enabled = at === -1 || at === labSlot;
+        btn.done = !btn.enabled;
         buttons.push(btn);
     }
     drawFooter(grid, page, 'parents', done);
@@ -8162,7 +8417,7 @@ function requestCross() {
         title: `Breed ${target}?`,
         text: 'This uses up both parent plants. They cannot be harvested afterwards.',
         rows: [['Uses up', about(parents[0])], ['Uses up', about(parents[1])], ['You get', `${HYBRID_SEEDS.join(' to ')} seeds`]],
-        confirm: 'Cross-breed', run: () => performHybridization(parents, target), focusAfter: 'escape'
+        strain: target, confirm: '[breed] Cross-breed', run: () => performHybridization(parents, target), focusAfter: 'escape'
     });
 }
 
@@ -8184,9 +8439,9 @@ function performHybridization(parents, target) {
     logJournal({ kind: 'cross', strain: target, parents: parents.map(plant => plant.strain), isNew });
     if (isNew) {
         player.unlockedStrains.push(target);
-        addNotification(`🎉 Unlocked new strain: ${target}!`, 'success', target);
+        addNotification(`[ready] Unlocked new strain: ${target}!`, 'success', target);
     }
-    addNotification(`🌰 Created ${count} ${target} seeds!`, 'success', target);
+    addNotification(`[seeds] Created ${count} ${target} seeds!`, 'success', target);
     gameState = 'growing';
     recordAchievement({ hybrids: 1 });
     return true;
