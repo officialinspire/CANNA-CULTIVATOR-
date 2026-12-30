@@ -1199,6 +1199,7 @@ function sacSprite(px, variant, open, lit, frost) {
 // seasons; dayNightCycle turns the sky, where sin() is the sun's height: 0 sunrise, PI sunset.
 // Seasons are scenery only: weather, frost, growth and prices do not look at them.
 const DAY_TICKS = 180; // gameTime in one calendar day
+const SKY_LAP_TICKS = 1500; // Clock steps from one sunrise to the next: 25 seconds. Outdoor plants get the same light on average at any length.
 const SEASON_DAYS = 10;
 
 // Colours are [r, g, b]. sky tints the sky. tree is null when branches are bare.
@@ -1255,11 +1256,17 @@ function seasonPalette() {
     return mixed;
 }
 
+// The part of the day. The sky, the top bar, the music and the dawn sounds all go by this one.
+function skyPhase() {
+    const height = sin(dayNightCycle);
+    return abs(height) < TWILIGHT ? (cos(dayNightCycle) > 0 ? 'dawn' : 'dusk') : height > 0 ? 'day' : 'night';
+}
+
 // Phase, colours and sun/moon positions for one moment. sunX and moonX run from -1 (left) to 1.
 function skyState() {
     const height = sin(dayNightCycle);
     const rising = cos(dayNightCycle) > 0;
-    const phase = abs(height) < TWILIGHT ? (rising ? 'dawn' : 'dusk') : height > 0 ? 'day' : 'night';
+    const phase = skyPhase();
 
     // Full twilight at the horizon, giving way smoothly to day above and night below
     const twilight = 1 - smooth01(abs(height) / 0.7);
@@ -1311,7 +1318,7 @@ function updateSkyCues() {
     const season = seasonIndex();
     if (shownSeason !== null && season !== shownSeason) seasonCardTime = SEASON_CARD_MS;
     shownSeason = season;
-    const phase = skyState().phase;
+    const phase = skyPhase();
     if (shownPhase !== null && phase !== shownPhase) phaseCueTime = PHASE_CUE_MS;
     shownPhase = phase;
 
@@ -3049,7 +3056,6 @@ const CUES = {
     snip: { gain: 0.8 },
     sale: { gain: 0.45 },
     achievement: { gain: 0.55, duck: true, hush: true },
-    rooster: { gain: 0.3, duck: true },
     ice: { gain: 0.65, duck: true, hush: true }
 };
 const CUE_GAP = 0.06; // Seconds before the same cue can start again
@@ -3084,7 +3090,7 @@ function fetchAudio(url) {
 
 function loadClips() {
     if (!audioLoaded) return;
-    for (let name of [...Object.keys(CUES), ...Object.keys(LOOPS)]) {
+    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(LOOPS)]) {
         fetchAudio(`${CLIP_ROOT}${name}.mp3`)
             .then(audio => { clips[name] = audio; })
             .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
@@ -3225,13 +3231,126 @@ document.addEventListener('visibilitychange', () => {
     for (let name in loopVoices) stopLoop(name, getAudioContext());
 });
 
-// One crow each time the sun comes up over the player's field
+// === DAWN SOUNDS ===
+// Now and then a sunrise over the player's field has a sound of its own, or none. They are part of
+// the ambience: its volume sets their level, and turning Sounds off silences them.
+// gain: at the usual volumes, 10 to 14 dB under the music. chance: weights, beside DAWN_SILENCE. rest: sunrises before that one may be heard again.
+const DAWN_CUES = {
+    songbirds: { gain: 0.18, chance: 30 },
+    dove: { gain: 0.19, chance: 20 },
+    grass: { gain: 0.37, chance: 20 },
+    rooster: { gain: 0.14, chance: 5, rest: 12 } // Five minutes
+};
+const DAWN_SILENCE = 25;
+const DAWN_REST = 2; // Quiet sunrises after any of them
+const HEAVY_RAIN = 0.55; // Rain intensity from here on drowns them out
+const DAWN_ALERT_SECS = 3; // An important sound this recent has the morning to itself
+
+// Counted in sunrises over the field, for this visit only. A visit starts as if one had just been
+// heard, so reloading never brings a sound back early.
+const dawnMemory = { rest: DAWN_REST, last: null, rests: { rooster: DAWN_CUES.rooster.rest } };
+let dawnRoll = Math.random; // Not random(), which the weather draws from
+let dawnVoice = null; // { name, source, gain, sent } while one is heard
 let shownDawn = null; // Sunrises so far, or null to take the next frame as it is
-function updateDawn() {
-    const dawn = floor(dayNightCycle / TWO_PI);
-    if (shownDawn !== null && dawn > shownDawn && !gamePaused && growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) playCue('rooster');
-    shownDawn = dawn;
+
+// What this sunrise sounds like: a DAWN_CUES name, or null for silence. roll is 0..1.
+function pickDawnCue(memory, { blocked, wet }, roll) {
+    if (blocked || memory.rest > 0) return null;
+    const open = Object.keys(DAWN_CUES).filter(name => name !== memory.last && !(memory.rests[name] > 0));
+    const silence = DAWN_SILENCE * (wet ? 5 : 1);
+    let at = roll * open.reduce((sum, name) => sum + DAWN_CUES[name].chance, silence) - silence;
+    if (at < 0) return null;
+    return open.find(name => (at -= DAWN_CUES[name].chance) < 0) || null;
 }
+
+function heardDawnCue(memory, name) {
+    memory.rest = DAWN_REST;
+    memory.last = name;
+    if (DAWN_CUES[name].rest) memory.rests[name] = DAWN_CUES[name].rest;
+}
+
+// One sunrise has gone by
+function restDawnCues(memory) {
+    memory.rest = max(0, memory.rest - 1);
+    for (let name in memory.rests) memory.rests[name] = max(0, memory.rests[name] - 1);
+}
+
+// Snow, heavy rain, or something the player has to notice
+function dawnConditions(now) {
+    const { current, rainIntensity } = weather;
+    const alert = notifications.some(n => ['error', 'warning', 'achievement'].includes(n.type)) ||
+        ['ice', 'achievement', 'reject'].some(name => cueLast[name] && now - cueLast[name].at < DAWN_ALERT_SECS);
+    return {
+        blocked: alert || current === 'frost' || (current === 'rainy' && rainIntensity >= HEAVY_RAIN),
+        wet: current === 'rainy'
+    };
+}
+
+const dawnLevel = name => audioSettings.sfxEnabled && audioSettings.sfxVolume > 0
+    ? DAWN_CUES[name].gain * audioSettings.ambienceVolume * sceneLevel : 0;
+
+// Called every frame. A sunrise counts only if the frame before it was in the field too, so one
+// passed over by Continue, a pause, the background or a move is never made up for.
+function updateDawn() {
+    const inField = !document.hidden && !gamePaused && growLocation === 'outdoor' && PLAY_STATES.includes(gameState);
+    if (!inField) {
+        stopDawnCue();
+        shownDawn = null;
+        return;
+    }
+    const dawn = floor(dayNightCycle / TWO_PI);
+    const risen = shownDawn !== null && dawn > shownDawn;
+    shownDawn = dawn;
+    if (dawnVoice) {
+        const level = dawnLevel(dawnVoice.name);
+        if (abs(level - dawnVoice.sent) > 0.004 || (!level && dawnVoice.sent)) {
+            dawnVoice.gain.setTargetAtTime(level, getAudioContext().currentTime, 0.05);
+            dawnVoice.sent = level;
+        }
+    }
+    if (!risen) return;
+
+    const ctx = liveAudio();
+    const name = ctx && pickDawnCue(dawnMemory, dawnConditions(ctx.currentTime), dawnRoll());
+    restDawnCues(dawnMemory);
+    if (name && startDawnCue(name, ctx)) heardDawnCue(dawnMemory, name);
+}
+
+function startDawnCue(name, ctx) {
+    const level = dawnLevel(name);
+    if (!clips[name] || level <= 0) return false;
+    stopDawnCue();
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    source.buffer = clips[name];
+    source.connect(gain);
+    gain.connect(audioOut(ctx));
+    const voice = dawnVoice = { name, source, gain: gain.gain, sent: level };
+    source.onended = () => {
+        gain.disconnect();
+        if (dawnVoice === voice) dawnVoice = null;
+    };
+    source.start();
+    return true;
+}
+
+function stopDawnCue() {
+    if (!dawnVoice) return;
+    const { source, gain } = dawnVoice;
+    const { currentTime } = getAudioContext();
+    dawnVoice = null;
+    gain.cancelScheduledValues(0);
+    gain.setTargetAtTime(0, currentTime, 0.06);
+    source.stop(currentTime + 0.4);
+}
+
+// Frames stop in a background tab, so this one is let go here
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    stopDawnCue();
+    shownDawn = null;
+});
 
 // === HAPTICS ===
 const HAPTICS = { // Milliseconds on, off, on... A higher rank may interrupt a lower one.
@@ -3340,7 +3459,7 @@ function fieldMusic() {
         if (weather.current === 'frost') return 'frost';
         if (weather.current === 'rainy') return 'rain';
     }
-    return sin(dayNightCycle) <= -TWILIGHT ? 'night' : 'day'; // As in skyState
+    return skyPhase() === 'night' ? 'night' : 'day';
 }
 
 function musicForScreen() {
@@ -5435,7 +5554,7 @@ function drawFrame() {
         if (PLAY_STATES.includes(gameState)) progressSaved = false;
         for (let i = 0; i < frameTicks; i++) {
             advanceClock();
-            dayNightCycle += 0.006; // Slower, more relaxing day/night cycle - full cycle every ~1047 ticks (about 17.5 seconds)
+            dayNightCycle += TWO_PI / SKY_LAP_TICKS;
 
             // Update weather system
             if (growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) {

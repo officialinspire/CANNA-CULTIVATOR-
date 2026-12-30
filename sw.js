@@ -6,19 +6,22 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = 'db4cbda05d';
+const VERSION = '2b56bcb9c8';
 const PACK = {
     'assets/audio/achievement.mp3': 'ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65',
     'assets/audio/blizzard.mp3': 'cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64',
     'assets/audio/click.mp3': '834549e7754c0e52259a1ba56b6f6526fb916c84bc84e0e3479e7efe55d76251',
+    'assets/audio/dove.mp3': 'a57673dd14e9291a4cd1071ed869a435dfb6da18bc56620e962b1ed8c5328adc',
     'assets/audio/field.mp3': '6f43440e95b933e9cd24499170d5ebef124809a1b9f61f02c985516e74f89a62',
+    'assets/audio/grass.mp3': '291bf0b73de0cb3707fc13c7d1c48f4e7b4d365e5e12cb257168a75002e2bff4',
     'assets/audio/ice.mp3': 'c1070c7f7c89fc49f23dfd0684362c1e12aa52caa9e648d5f4870f090db84b15',
     'assets/audio/notice.mp3': '9cb6e1ad57c5c2a0ea34a490a9d8262b92d11385a803423e8a81cfb323afa41e',
     'assets/audio/rain.mp3': '5546e16b0ee52c7527699eb50cde9d5f995a01de091de106e0b56b239cd2d27d',
     'assets/audio/reject.mp3': '2299e48d7f13d3260737b5842caed44b4a9a77a2038afde7c72306a6bd33e7fd',
-    'assets/audio/rooster.mp3': '04081f7b883a6865e9749465fc79a56d1846b3b02fb0ffa44d036733c1ddd7f3',
+    'assets/audio/rooster.mp3': '9305e4444ba18a8c8d23397e2d166602aec95f2e15e0503d45888d754fbe69ff',
     'assets/audio/sale.mp3': '93c5ee94def3e21739ba625c156a3ae91fb1974f3cc0b48c44891d009a2597bc',
     'assets/audio/snip.mp3': '3f16ca5460d8a0e28f8f218f52f67e19347ea91f8e7490c4a8959db026aafe29',
+    'assets/audio/songbirds.mp3': 'f1dae87597fa013240d0378191d6f9ae77461a99427c18be35b4865b70a77a12',
     'assets/audio/spray.mp3': '1945a59c341449b2e847fa0b34a8e6f373184d164972741647e6b8a9b917fdb6',
     'assets/audio/water.mp3': 'a487de6cb1810a7a86ceb65accb685d904548e73becaac9928ea66035a93ecc3',
     'assets/canna-art/achievements/canna-achievements-atlas.webp': '204c7cfbd014249f7641e225051bac7b7f75ea69a8880c15c814eb484ba10563',
@@ -116,7 +119,7 @@ const PACK = {
     'assets/music/rain.mp3': '2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda',
     'gameplay.mp3': 'b0af88f2c5d43129e921df91e608cdaad26b7a3df12594dbc46d9d3df9693e74',
     'index.html': 'cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5',
-    'index.js': '7bff44d51543fdb178986dccaed44a76322c8468b31fa4a179346fbb1c814618',
+    'index.js': 'df155474580ea854bee86e632e451e363e27f76cdf529ad582c68acbc11f78a9',
     'inspiresoftwareintro.mp4': '8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88',
     'manifest.webmanifest': '53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781',
     'menu.mp3': 'a8f648d500b78a08fb2c710fff66fedd7ab0c8c015f0ba492287909404e5908d',
