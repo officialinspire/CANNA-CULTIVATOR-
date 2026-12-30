@@ -3377,7 +3377,8 @@ function normalizeSave(data, raw) {
     const need = (ok, what) => {
         if (!ok) throw new Error(`Bad save: ${what}`);
     };
-    const num = (value, fallback, low = 0, high = Infinity) => Number.isFinite(value) ? min(high, max(low, value)) : fallback;
+    // The top limit is past anything play can reach, and keeps sums from growing into Infinity
+    const num = (value, fallback, low = 0, high = 1e12) => Number.isFinite(value) ? min(high, max(low, value)) : fallback;
     const known = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
     const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const gender = value => value === 'male' || value === 'female' ? value : null;
@@ -3409,7 +3410,7 @@ function normalizeSave(data, raw) {
         },
         harvestedWeed: from.harvestedWeed.map(weed => ({
             id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
-        })),
+        })).filter(weed => weed.amount > 0), // Older versions could keep an empty harvest
         completedFirstHarvest: from.completedFirstHarvest === true,
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
     };
@@ -3767,8 +3768,9 @@ function applySave(save, raw, message) {
     gameState = 'growing';
     addNotification(message, 'success');
     const newOrders = refreshMarket();
+    const helped = helpIfStuck();
     if (credited.length) announceAchievements(credited, ' credited from your save');
-    if (raw !== null && (credited.length || newOrders || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
+    if (raw !== null && (credited.length || newOrders || helped || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
     return true;
 }
 
@@ -4818,7 +4820,7 @@ function achievementRecord(owner, plantCount = 0) {
     const known = saved && typeof saved === 'object' && saved.stats && typeof saved.stats === 'object';
     const from = known ? saved.stats : legacyAchievementStats(owner, plantCount);
     const stats = {};
-    for (let key of ACHIEVEMENT_STATS) stats[key] = Number.isFinite(from[key]) ? max(0, from[key]) : 0;
+    for (let key of ACHIEVEMENT_STATS) stats[key] = Number.isFinite(from[key]) ? constrain(from[key], 0, 1e15) : 0;
     const earned = known && saved.earned && typeof saved.earned === 'object' && !Array.isArray(saved.earned)
         ? Object.fromEntries(Object.entries(saved.earned).map(([id, day]) => [id, Number.isFinite(day) ? day : null])) : {};
     return { version: 1, stats, earned };
@@ -4847,10 +4849,20 @@ function recordAchievement(stats = {}) {
     if (!player.achievements) player.achievements = achievementRecord(player);
     const record = player.achievements;
     for (let key in stats) record.stats[key] += stats[key];
+    helpIfStuck();
     const fresh = earnAchievements(record, player, floor(gameTime / DAY_TICKS));
     if (fresh.length) announceAchievements(fresh, '');
     // The whole run is saved together, so what is earned always matches its stats and money
     if (fresh.length || !('days' in stats)) checkpoint();
+}
+
+// With nothing growing, no seeds and too little to buy one, the game could not go on
+function helpIfStuck() {
+    const worth = player.money + player.harvestedWeed.reduce((sum, batch) => sum + batch.amount * batch.price, 0);
+    if (plants.length || player.inventory.seeds.length || worth >= STARTER_SEED_PRICE) return false;
+    player.inventory.seeds.push({ strain: STARTER_STRAINS[0], gender: null, quality: 1 });
+    addNotification(`🌱 Out of seeds and cash? A neighbour gives you a ${STARTER_STRAINS[0]} seed.`, 'success', STARTER_STRAINS[0]);
+    return true;
 }
 
 function announceAchievements(list, suffix) {
@@ -4862,12 +4874,14 @@ function announceAchievements(list, suffix) {
 // One step of the game clock. Finishing a calendar day in play is an event; days that pass on
 // the title and setup screens do not count.
 const PLAY_STATES = ['growing', 'shop', 'hybridization', 'seedSelect'];
+const AUTOSAVE_DAYS = 5; // A minute of play
 function advanceClock() {
     const day = today();
     gameTime += timeSpeed;
     if (today() === day || !PLAY_STATES.includes(gameState)) return;
     recordAchievement({ days: 1 });
-    if (refreshMarket()) checkpoint(); // New orders are saved as soon as they appear
+    // New orders are saved as soon as they appear, and growth now and then, in case the game is cut off
+    if (refreshMarket() || today() % AUTOSAVE_DAYS === 0) checkpoint();
 }
 
 // --- Achievement art ---
@@ -5129,18 +5143,58 @@ function loadFonts() {
     }
 }
 
+// The game moves in ticks, 60 a second, however often the screen is drawn. Phones draw 30 times a
+// second to save power, and some screens do not divide into 60.
+const TICK_MS = 1000 / 60;
+const MAX_TICKS = 6; // Below 10 frames a second the game slows down rather than jumping ahead
+let frameTicks = 1; // How many this frame stands for
+let tickDebt = 0; // Milliseconds not yet played
+
+function countTicks() {
+    tickDebt = min(tickDebt + max(0, deltaTime || 0), TICK_MS * MAX_TICKS);
+    frameTicks = floor(tickDebt / TICK_MS);
+    tickDebt -= frameTicks * TICK_MS;
+}
+
+// p5 stops for good if a frame throws, so none may. One bad frame passes unseen. If they keep
+// coming, the run is saved and a message offers a fresh start; it goes away if drawing recovers.
+const TROUBLE_FRAMES = 30;
+let badFrames = 0;
+
 function draw() {
+    const styles = window.p5.instance._styles.length;
+    try {
+        drawFrame();
+        if (badFrames >= TROUBLE_FRAMES) document.getElementById('trouble').hidden = true;
+        badFrames = 0;
+    } catch (e) {
+        while (window.p5.instance._styles.length > styles) pop(); // Whatever the frame left pushed
+        badFrames++;
+        if (badFrames === 1) console.error('Frame failed:', e);
+        if (badFrames !== TROUBLE_FRAMES) return;
+        try {
+            flushRun();
+        } catch (e) { /* The last save is still there */ }
+        document.getElementById('trouble').hidden = false;
+        document.getElementById('reload').focus();
+    }
+}
+
+function drawFrame() {
     background(20, 40, 30);
 
+    countTicks();
     // Only update game time if not paused
     if (!gamePaused && !modal) {
         if (PLAY_STATES.includes(gameState)) progressSaved = false;
-        advanceClock();
-        dayNightCycle += 0.006; // Slower, more relaxing day/night cycle - full cycle every ~1047 frames (about 17.5 seconds at 60fps)
+        for (let i = 0; i < frameTicks; i++) {
+            advanceClock();
+            dayNightCycle += 0.006; // Slower, more relaxing day/night cycle - full cycle every ~1047 ticks (about 17.5 seconds)
 
-        // Update weather system
-        if (growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) {
-            updateWeather();
+            // Update weather system
+            if (growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) {
+                updateWeather();
+            }
         }
     }
 
@@ -6065,7 +6119,9 @@ function drawGrowingScreen() {
     pop();
 
     // This is also the backdrop of the pause menu, where plants must hold still
-    if (!gamePaused) for (let plant of plants) plant.update();
+    if (!gamePaused && !modal) {
+        for (let i = 0; i < frameTicks; i++) for (let plant of plants) plant.update();
+    }
     layoutPlants(g.plantArea);
     // Near weather passes in front of every plant but the selected one
     for (let plant of plants) if (plant !== selectedPlant) plant.display(false);
@@ -6487,7 +6543,7 @@ function harvestPlant(plant) {
         let quality = floor(plant.health);
         let pricePerGram = floor(strainDatabase[plant.strain].price * (quality / 100)) + (frostPlus ? FROST.priceBonus : 0);
 
-        player.harvestedWeed.push({
+        if (harvestedAmount > 0) player.harvestedWeed.push({
             id: player.nextBatch++,
             strain: plant.strain,
             amount: harvestedAmount,
@@ -6496,8 +6552,9 @@ function harvestPlant(plant) {
             ...mark
         });
 
-        addNotification(`✂️ Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
-        if (frostPlus) addNotification(`❄️ FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
+        if (harvestedAmount > 0) addNotification(`✂️ Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
+        else addNotification(`✂️ This ${label} was too weak to give a harvest`, 'warning', plant.strain);
+        if (frostPlus && harvestedAmount > 0) addNotification(`❄️ FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
 
         // Collect 1-2 seeds from healthy female plants (70%+ health)
         if (plant.health >= 70) {
@@ -6556,6 +6613,7 @@ function plantNewSeed() {
 // === SEED SELECTION SCREEN ===
 function plantSeedOfStrain(strainName, frostPlus) {
     playButtonSFX();
+    if (plants.length >= trayCount()) return;
     let seedIndex = player.inventory.seeds.findIndex(s => s.strain === strainName && !!s.frostPlus === frostPlus);
     if (seedIndex !== -1) {
         let seed = player.inventory.seeds.splice(seedIndex, 1)[0];
