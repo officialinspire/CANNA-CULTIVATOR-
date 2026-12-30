@@ -147,6 +147,12 @@ On very narrow screens, **More** pages through the care buttons.
 - **Cross-breed** shows which two plants will be used up before you confirm. Cancelling, or a cross that is no longer possible, uses nothing
 - A cross gives 2 to 5 seeds and adds the strain to your collection. All 37 strains can be bred from the three starters
 
+### Field Journal (title or pause menu):
+- **Collection**: all 37 strains, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
+- **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
+- **Recent Activity**: your last 30 crosses, first FROST+ harvests and filled market orders
+- The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
+
 **Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
 
 **CANNA GOLD** needs Runtz and a FROST+ White Truffle, both at 95% health or more, indoors:
@@ -330,6 +336,7 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 - Basic growing mechanics
 - 3 starter strains
 - Indoor/outdoor locations
+- Field Journal with a pinned strain goal
 - Farm Store with supplies, seeds, upgrades and a Harvest Market with rotating buyers
 
 ## 🔮 Coming Soon
