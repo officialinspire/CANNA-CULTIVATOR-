@@ -54,6 +54,11 @@
     </div>
 
     <div id="game-container"><p id="bootStatus" role="status">Loading…</p></div>
+    <!-- Shown only if the game cannot draw itself -->
+    <div id="trouble" role="alertdialog" aria-labelledby="troubleText" hidden>
+        <p id="troubleText">Something went wrong on this screen. Start the game again to go on from your last save.</p>
+        <button id="reload" type="button" onclick="location.reload()">Start again</button>
+    </div>
     <script src="index.js"></script>
 </body>
 </html>
