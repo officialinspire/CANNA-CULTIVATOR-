@@ -17,6 +17,7 @@ const newPlayer = () => ({
     },
     harvestedWeed: [], // Batches: {id, strain, amount, quality, price}. An id is never used twice in a run
     nextBatch: 1,
+    market: [], // Harvest Market orders that are open now. See refreshMarket()
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -3405,6 +3406,7 @@ function normalizeSave(data, raw) {
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
     };
     numberBatches(owner, from.nextBatch);
+    owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
     if (Array.isArray(from.frostPlusStrains)) owner.frostPlusStrains = [...new Set(from.frostPlusStrains.filter(known))];
 
     const growLocation = [data.growLocation, data.plants.length && data.plants[0].location].find(place => place === 'indoor' || place === 'outdoor') || 'indoor';
@@ -3751,8 +3753,9 @@ function applySave(save, raw, message) {
     gamePaused = false;
     gameState = 'growing';
     addNotification(message, 'success');
+    const newOrders = refreshMarket();
     if (credited.length) announceAchievements(credited, ' credited from your save');
-    if (raw !== null && (credited.length || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
+    if (raw !== null && (credited.length || newOrders || save.version < SAVE_VERSION)) checkpoint(); // Keep the upgrade
     return true;
 }
 
@@ -4825,9 +4828,11 @@ function announceAchievements(list, suffix) {
 // the title and setup screens do not count.
 const PLAY_STATES = ['growing', 'shop', 'hybridization', 'seedSelect'];
 function advanceClock() {
-    const day = floor(gameTime / DAY_TICKS);
+    const day = today();
     gameTime += timeSpeed;
-    if (floor(gameTime / DAY_TICKS) > day && PLAY_STATES.includes(gameState)) recordAchievement({ days: 1 });
+    if (today() === day || !PLAY_STATES.includes(gameState)) return;
+    recordAchievement({ days: 1 });
+    if (refreshMarket()) checkpoint(); // New orders are saved as soon as they appear
 }
 
 // --- Achievement art ---
@@ -5735,6 +5740,7 @@ function startGrowing(location) {
 
     gameState = 'growing';
     addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
+    refreshMarket();
     recordAchievement({ planted: 1 });
     if (hasSavedGame() && !ownsSlot()) addNotification('Your other save is safe. Use Save game to keep this one instead.', 'info');
 }
@@ -6610,13 +6616,105 @@ const STARTER_SEED_PRICE = 15;
 // Bred strains cost more to restock the more their harvest is worth
 const seedPrice = name => STARTER_STRAINS.includes(name) ? STARTER_SEED_PRICE : strainDatabase[name].price * 2;
 
+// --- Harvest Market orders ---
+// Beside the base buyer, two buyers at a time each want one kind of harvest and pay a little more
+// for it. A new order opens every ORDER_EVERY days and stays for ORDER_DAYS. Everything about it
+// follows from the run's id, its number and the strains unlocked when it opened, so a reload cannot
+// change it. Open orders are kept in player.market: { id, kind, strain, quality, premium, size, left }.
+const ORDER_EVERY = 3;
+const ORDER_DAYS = 6;
+const BUYERS = [ // In turn, so the two that are open always differ
+    { kind: 'grade', name: 'Top Shelf Co.', icon: '🏅', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
+    { kind: 'strain', name: 'Strain Hunter', icon: '🔎', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
+    { kind: 'frost', name: 'Frost Cellar', icon: '❄️', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus }
+];
+
+const today = () => floor(gameTime / DAY_TICKS);
+const buyerOf = order => BUYERS.find(buyer => buyer.kind === order.kind);
+const orderEnds = order => order.id * ORDER_EVERY + ORDER_DAYS; // The first day it is gone
+const orderOpen = (order, day = today()) => day >= order.id * ORDER_EVERY && day < orderEnds(order);
+const orderTakes = (order, batch) => buyerOf(order).takes(order, batch);
+// Most grams of a batch an order can take: the whole batch, or whole grams of it
+const orderRoom = (order, batch) => batch.amount <= order.left ? batch.amount : floor(order.left);
+
+// Repeatable 0..1 numbers from text
+function textDice(text) {
+    let state = 2166136261;
+    for (let i = 0; i < text.length; i++) state = Math.imul(state ^ text.charCodeAt(i), 16777619);
+    return () => {
+        state = (state + 0x6D2B79F5) | 0;
+        let v = Math.imul(state ^ (state >>> 15), 1 | state);
+        v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v;
+        return ((v ^ (v >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function makeOrder(id, run, strains) {
+    const first = floor(textDice(`${run}:buyers`)() * BUYERS.length);
+    const { kind } = BUYERS[(id + 1 + first) % BUYERS.length]; // The first order of a run is number -1
+    const roll = textDice(`${run}:order:${id}`);
+    const pick = list => list[floor(roll() * list.length)];
+    const size = 40 + 10 * floor(roll() * 9); // 40g to 120g, less than a good harvest
+    const order = { id, kind, premium: 0, size, left: size };
+    if (kind === 'grade') {
+        order.quality = pick([85, 90, 95]);
+        order.premium = { 85: 2, 90: 3, 95: 4 }[order.quality];
+    } else if (kind === 'strain') {
+        order.strain = pick(strains);
+        order.premium = max(2, round(strainDatabase[order.strain].price * (0.1 + roll() * 0.05)));
+    } else {
+        order.premium = pick([3, 4, 5]);
+    }
+    return order;
+}
+
+// Close orders that have run out and open those that are due. Returns whether anything changed.
+function refreshMarket() {
+    if (runId === null) return false;
+    const newest = floor(today() / ORDER_EVERY);
+    const before = player.market || [];
+    let changed = !player.market;
+    // An order keeps its place on the screen while the other one is replaced
+    const orders = [newest - 1, newest].sort((a, b) => (a & 1) - (b & 1)).map(id => {
+        const open = before.find(order => order.id === id);
+        if (!open) changed = true;
+        return open || makeOrder(id, runId, player.unlockedStrains);
+    });
+    player.market = orders;
+    return changed;
+}
+
+// The orders in a save that are whole. Any other is made again.
+function savedMarket(list) {
+    const good = o => o !== null && typeof o === 'object' && Number.isSafeInteger(o.id) && BUYERS.some(({ kind }) => kind === o.kind) &&
+        Number.isInteger(o.premium) && o.premium > 0 && o.premium <= 100 && Number.isInteger(o.size) && o.size > 0 && o.size <= 120 &&
+        Number.isFinite(o.left) && o.left >= 0 && o.left <= o.size &&
+        (o.kind !== 'grade' || Number.isFinite(o.quality)) &&
+        (o.kind !== 'strain' || (typeof o.strain === 'string' && Object.hasOwn(strainDatabase, o.strain)));
+    return (Array.isArray(list) ? list : []).filter(good).map(({ id, kind, strain, quality, premium, size, left }) =>
+        ({ id, kind, premium, size, left, ...(kind === 'grade' ? { quality } : kind === 'strain' ? { strain } : {}) }));
+}
+
+const findOrder = id => (player.market || []).find(order => order.id === id && orderOpen(order));
+const daysLeft = order => {
+    const days = orderEnds(order) - today();
+    return days <= 1 ? 'last day' : `${days} days left`;
+};
+
+// The buyer picked on the market tab: an order's id, or null for the base buyer. It stays on an
+// order that has ended until the player picks again, so that no button changes its price by itself.
+let marketBuyer = null;
+
 let storeTab = 'supplies'; // 'supplies', 'seeds', 'upgrades' or 'sell'
 // The part of a batch being weighed out: { id, grams, amount, price }, or null. amount and price are
-// the batch as the player saw it, and must still be true when the sale is made.
+// the batch as the player saw it, and must still be true when the sale is made. A sale to a market
+// order adds { order, premium, room }: its id, what it pays on top, and the most it can take.
 let saleDraft = null;
 
 function openStore() {
     saleDraft = null;
+    marketBuyer = null;
+    refreshMarket();
     gameState = 'shop';
 }
 
@@ -6659,25 +6757,32 @@ function buyUpgrade(item) {
 const seedsOf = name => player.inventory.seeds.filter(seed => seed.strain === name).length;
 const batchOf = id => player.harvestedWeed.find(batch => batch.id === id);
 
-// sale: { id, grams, amount, price }, with the last two as shown when the player agreed to it.
-// Whole grams, or everything in the batch.
-function sellBatch({ id, grams, amount, price }) {
+// sale: { id, grams, amount, price }, with the last two as shown when the player agreed to it, and
+// { order, premium } for a sale to a market order. Whole grams, or everything in the batch.
+function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const batch = batchOf(id);
     const all = batch && grams === batch.amount;
+    const buyer = order === null ? null : findOrder(order);
     const trouble = !batch ? 'That harvest has already been sold'
         : batch.amount !== amount || batch.price !== price ? 'That harvest has changed. Check it and try again'
-        : !all && !(Number.isInteger(grams) && grams > 0 && grams < batch.amount) ? 'Choose an amount you have in stock' : null;
+        : !all && !(Number.isInteger(grams) && grams > 0 && grams < batch.amount) ? 'Choose an amount you have in stock'
+        : order === null ? (premium ? 'Choose a buyer' : null)
+        : !buyer ? `That order has ended. The base buyer pays ${money(price)}/g`
+        : buyer.premium !== premium ? 'That offer has changed. Check it and try again'
+        : !orderTakes(buyer, batch) ? `${buyerOf(buyer).name} wants: ${buyerOf(buyer).wants(buyer)}`
+        : grams > buyer.left ? (buyer.left >= 1 ? `That order only has room for ${floor(buyer.left)}g` : 'That order is already full') : null;
     if (trouble) {
         addNotification(trouble, 'error');
         return false;
     }
-    const payout = grams * batch.price;
+    const payout = grams * (batch.price + premium);
     if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
     else batch.amount -= grams;
+    if (buyer) buyer.left -= grams;
     player.money += payout;
     actionDone('sale');
     addNotification(`💰 Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
-    recordAchievement({ sales: 1, salesTotal: payout });
+    recordAchievement({ sales: 1, salesTotal: payout }); // Saves the cash, stock and order together
     return true;
 }
 
@@ -6689,18 +6794,19 @@ function drawShop() {
     textFont(UI_FONT);
 
     const m = metrics();
-    const area = drawHeader('Farm Store', `💰 Cash: ${money(player.money)}`);
+    const selling = storeTab === 'sell';
+    const area = drawHeader(selling ? 'Harvest Market' : 'Farm Store', `${selling ? `Day ${today()} • ` : ''}💰 Cash: ${money(player.money)}`);
     const used = drawTabs(area.y, [
-        { id: 'supplies', label: 'Supplies' }, { id: 'seeds', label: 'Seeds' }, { id: 'upgrades', label: 'Upgrades' }, { id: 'sell', label: 'Sell' }
+        { id: 'supplies', label: 'Supplies' }, { id: 'seeds', label: 'Seeds' }, { id: 'upgrades', label: 'Upgrades' }, { id: 'sell', label: 'Market' }
     ], storeTab, id => {
         storeTab = id;
-        saleDraft = null;
+        saleDraft = marketBuyer = null;
     });
     area.y += used;
     area.h -= used + m.btn + m.gap;
     if (saleDraft && !batchOf(saleDraft.id)) saleDraft = null;
     if (saleDraft) drawSaleDraft(area);
-    else ({ supplies: drawSupplies, seeds: drawSeedStock, upgrades: drawUpgrades, sell: drawSellList })[storeTab](area);
+    else ({ supplies: drawSupplies, seeds: drawSeedStock, upgrades: drawUpgrades, sell: drawMarket })[storeTab](area);
     pop();
 }
 
@@ -6813,7 +6919,8 @@ function confirmUpgrade(item) {
 }
 
 // Badge and facts of a batch
-function drawBatch(batch, r) {
+// order: the market order it would be sold to, if any
+function drawBatch(batch, r, order) {
     const m = metrics();
     const badge = min(r.h, 62 * m.k);
     drawStrainBadge(batch.strain, r.x + badge / 2, r.y + r.h / 2, badge);
@@ -6833,12 +6940,83 @@ function drawBatch(batch, r) {
     }
     fill(...UI.soft);
     fitText(`Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
-    fitText(`${batch.amount}g at ${money(batch.price)}/g`, x, y + lineH, w, size);
+    fitText(`${batch.amount}g at ${money(batch.price)}${order ? ` + ${money(order.premium)}` : ''}/g`, x, y + lineH, w, size);
+}
+
+// The buyers, then the harvest at what the picked buyer pays for it: side by side in landscape
+function drawMarket(area) {
+    const m = metrics();
+    const lines = 4; // Of text on an order
+    const cards = [null, ...player.market.filter(order => orderOpen(order))];
+    const gap = m.gap;
+    if (m.portrait) {
+        const baseH = m.btn, orderH = min(area.h * 0.28, 24 * m.k * lines);
+        const w = (area.w - gap) / 2;
+        cards.forEach((order, i) => drawBuyer(order, order
+            ? { x: area.x + (i - 1) * (w + gap), y: area.y + baseH + gap, w, h: orderH }
+            : { x: area.x, y: area.y, w: area.w, h: baseH }));
+        const used = baseH + orderH + gap * 2;
+        drawSellList({ ...area, y: area.y + used, h: area.h - used });
+        return;
+    }
+    const w = min(area.w * 0.42, 330 * m.k);
+    const baseH = m.btn, orderH = min((area.h - baseH - gap * 2) / 2, 26 * m.k * lines);
+    const top = area.y + (area.h - baseH - (orderH + gap) * 2) / 2;
+    cards.forEach((order, i) => drawBuyer(order, order
+        ? { x: area.x, y: top + baseH + gap + (i - 1) * (orderH + gap), w, h: orderH }
+        : { x: area.x, y: top, w, h: baseH }));
+    drawSellList({ ...area, x: area.x + w + gap, w: area.w - w - gap });
+}
+
+// One buyer to pick. order: a market order, or null for the base buyer
+function drawBuyer(order, r) {
+    const m = metrics();
+    const id = order ? order.id : null;
+    const picked = marketBuyer === id;
+    const full = order && order.left < 1;
+    const fits = order ? player.harvestedWeed.filter(batch => orderTakes(order, batch)).length : 0;
+    const inset = 8 * m.k, x = r.x + inset, w = r.w - inset * 2;
+    push();
+    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 3 : 1.5);
+    const tight = m.short; // What fits shares a line with what is wanted
+    const rows = !order ? 1 : tight ? 3 : 4;
+    const rowH = (r.h - 6) / rows;
+    const y = i => r.y + 3 + rowH * (i + 0.5);
+    const size = min(13 * m.k, rowH * 0.8);
+    const mark = picked ? '✓ ' : '';
+    drawStat(mark + (order ? `${buyerOf(order).icon} ${buyerOf(order).name}` : '🏪 Base buyer'),
+        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x, y(0), w, min(15 * m.k, rowH * 0.85));
+    if (order) {
+        const wants = buyerOf(order).wants(order);
+        textStyle(NORMAL);
+        textAlign(LEFT, CENTER);
+        fill(...UI.ink);
+        if (tight) drawStat(wants, fits ? `✓ ${fits} fit${fits === 1 ? 's' : ''}` : '✕ none fit', x, y(1), w, size);
+        else fitText(wants, x, y(1), w, size);
+        drawStat(full ? 'Order full' : `Room for ${floor(order.left)}g`, daysLeft(order), x, y(2), w, size);
+    }
+    if (order && !tight) {
+        textStyle(BOLD);
+        textAlign(LEFT, CENTER);
+        fill(...(fits && !full ? UI.mint : UI.soft));
+        fitText(full ? 'Nothing more wanted' : fits ? `✓ ${fits} of your batches fit${fits === 1 ? 's' : ''}` : '✕ None of your harvest fits', x, y(3), w, size);
+    }
+    pop();
+    const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
+        playButtonSFX();
+        marketBuyer = id;
+        pageAnchors['store-sell'] = 0;
+    }, 'quiet', 'buyer-' + (order ? id : 'base'));
+    btn.ghost = true;
+    buttons.push(btn);
 }
 
 function drawSellList(area) {
     const m = metrics();
-    const stock = player.harvestedWeed;
+    const order = marketBuyer === null ? null : findOrder(marketBuyer);
+    const stock = [...player.harvestedWeed];
+    if (order) stock.sort((a, b) => orderTakes(order, b) - orderTakes(order, a)); // What fits comes first
+    const ended = marketBuyer !== null && !order;
     const grid = gridLayout(area, stock.length, min(265 * m.k, area.w), 103 * m.k, 460 * m.k, 130 * m.k);
     const { page, items } = pageOf('store-sell', stock.length, grid);
     if (!stock.length) {
@@ -6851,24 +7029,40 @@ function drawSellList(area) {
         const { id, amount, price } = batch;
         const btnY = r.y + r.h - m.btn - 5;
         const w = (r.w - inset * 2 - m.gap) / 2;
+        const takes = order && orderTakes(order, batch);
+        const room = !order ? amount : takes ? orderRoom(order, batch) : 0;
+        const sale = { id, amount, price, ...(order ? { order: order.id, premium: order.premium, room } : {}) };
         drawCard(r);
-        drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 });
+        drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 }, takes ? order : null);
+        const why = ended ? 'Order ended. Pick a buyer' : order && !takes ? 'Not what this buyer wants' : order && room <= 0 ? 'Order full' : '';
+        if (why) {
+            const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, why, () => {}, 'secondary', 'sell-' + id);
+            btn.enabled = false;
+            buttons.push(btn);
+            continue;
+        }
         const part = new Button(r.x + inset, btnY, w, m.btn, 'Sell part', () => {
             playButtonSFX();
-            saleDraft = { id, amount, price, grams: ceil(amount / 2) };
+            saleDraft = { ...sale, grams: ceil(room / 2) };
         }, 'secondary', 'part-' + id);
-        part.enabled = amount > 1;
-        const all = new Button(r.x + inset + w + m.gap, btnY, w, m.btn, `Sell all ${money(amount * price)}`,
-            () => sellBatch({ id, amount, price, grams: amount }), 'primary', 'sell-' + id);
+        part.enabled = room > 1;
+        const all = new Button(r.x + inset + w + m.gap, btnY, w, m.btn,
+            `Sell ${room < amount ? `${room}g` : 'all'} ${money(room * (price + (order ? order.premium : 0)))}`,
+            () => sellBatch({ ...sale, grams: room }), 'primary', 'sell-' + id);
         buttons.push(part, all);
     }
     drawStoreFooter(grid, page);
 }
 
-// Weigh out part of a batch, with what it pays and what stays shown before it is sold
+// Weigh out part of a batch, with what it pays and what stays shown before it is sold. The clock
+// runs on here, so a market order can end or fill before the player agrees.
 function drawSaleDraft(area) {
     const m = metrics();
     const draft = saleDraft;
+    const limit = draft.room ?? draft.amount;
+    const rate = draft.price + (draft.premium || 0);
+    const order = draft.order === undefined ? null : findOrder(draft.order);
+    const ended = draft.order !== undefined && !order;
     const w = min(area.w, 660 * m.k), h = min(area.h, (m.portrait ? 400 : 240) * m.k);
     const r = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
     const inset = 10 * m.k;
@@ -6879,8 +7073,12 @@ function drawSaleDraft(area) {
     const pick = m.portrait ? { ...info, y: info.y + halfH + inset } : { ...info, x: info.x + halfW + inset };
 
     const batchH = min(66 * m.k, info.h * 0.42);
-    drawBatch(batchOf(draft.id), { ...info, h: batchH });
-    const rows = [['Selling', `${draft.grams}g`], ['You get', money(draft.grams * draft.price)], ['Left in stock', `${draft.amount - draft.grams}g`]];
+    drawBatch(batchOf(draft.id), { ...info, h: batchH }, order);
+    const rows = [['Selling', `${draft.grams}g`],
+        ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * draft.premium)} extra)` : '')],
+        ['Left in stock', `${draft.amount - draft.grams}g`]];
+    if (order) rows.push([buyerOf(order).name, `room for ${floor(order.left)}g, ${daysLeft(order)}`]);
+    if (ended) rows.push(['Order', 'has ended']);
     const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
     rows.forEach(([label, value], i) => drawStat(label, value, info.x, info.y + batchH + 4 + rowH * (i + 0.5), info.w, min(16 * m.k, rowH * 0.75)));
 
@@ -6891,23 +7089,23 @@ function drawSaleDraft(area) {
     fitText(`${draft.grams}g`, pick.x + pick.w / 2, pick.y + bigH / 2, pick.w, min(38 * m.k, bigH * 0.8));
     const set = grams => () => {
         playButtonSFX();
-        saleDraft = { ...draft, grams: grams >= draft.amount ? draft.amount : max(1, floor(grams)) };
+        saleDraft = { ...draft, grams: grams >= limit ? limit : max(1, floor(grams)) };
     };
     const row = (y, list) => list.forEach(([id, label, grams], i) => {
         const bw = (pick.w - m.gap * (list.length - 1)) / list.length;
         const btn = new Button(pick.x + i * (bw + m.gap), y, bw, m.btn, label, set(grams), 'secondary', 'grams' + id);
-        btn.enabled = grams > draft.grams ? draft.grams < draft.amount : draft.grams > 1 || grams === draft.grams;
-        btn.selected = !/^[+-]/.test(id) && draft.grams === (grams >= draft.amount ? draft.amount : max(1, floor(grams)));
+        btn.enabled = grams > draft.grams ? draft.grams < limit : draft.grams > 1 || grams === draft.grams;
+        btn.selected = !/^[+-]/.test(id) && draft.grams === (grams >= limit ? limit : max(1, floor(grams)));
         buttons.push(btn);
     });
     row(pick.y + bigH + m.gap, [-10, -1, 1, 10].map(step => [step > 0 ? '+' + step : `${step}`, step > 0 ? `+${step}` : `−${-step}`, draft.grams + step]));
-    row(pick.y + bigH + m.gap * 2 + m.btn, [25, 50, 75, 100].map(share => [`${share}%`, share === 100 ? 'All' : `${share}%`, draft.amount * share / 100]));
+    row(pick.y + bigH + m.gap * 2 + m.btn, [25, 50, 75, 100].map(share => [`${share}%`, share < 100 ? `${share}%` : limit < draft.amount ? 'Max' : 'All', limit * share / 100]));
 
     drawFooter(null, 0, 'store-part', { label: '← Back', action: () => {
         playButtonSFX();
         saleDraft = null;
     } }, {
-        id: 'sale-commit', label: `Sell ${draft.grams}g for ${money(draft.grams * draft.price)}`, action: () => {
+        id: 'sale-commit', label: ended ? 'Order ended' : `Sell ${draft.grams}g for ${money(draft.grams * rate)}`, dimmed: ended, action: () => {
             saleDraft = null;
             sellBatch(draft);
         }
