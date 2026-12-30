@@ -3948,22 +3948,38 @@ async function startApp() {
     setInterval(checkForUpdate, RETRY_MS);
 }
 
-// Also starts a first download over: the browser forgets a worker that never finished installing
+// Also starts a first download over: the browser forgets a worker that never finished installing.
+// A worker from an earlier visit is asked at once, as register() can hang for a long time offline.
 async function registerWorker() {
     lastUpdateCheck = Date.now();
+    const workers = navigator.serviceWorker;
     try {
-        registration = await navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' });
-        if (!registration) throw new Error('Blocked by the browser');
+        const known = await workers.getRegistration();
+        // Not one for a wider scope, which would belong to another site on this host
+        if (known && known.active && known.scope === new URL('./', location.href).href) useRegistration(known);
+    } catch (e) { /* register() reports the trouble */ }
+    try {
+        const made = await workers.register('sw.js', { scope: './', updateViaCache: 'none' });
+        if (!made) throw new Error('Blocked by the browser');
+        useRegistration(made);
     } catch (e) {
+        if (registration && registration.active) { // What is installed goes on working
+            console.log('Update check skipped:', e);
+            return;
+        }
         console.log('Offline play unavailable:', e);
         app.offline = 'failed';
         failedDownloads++;
-        return;
     }
-    if (registration.waiting && registration.active) offerUpdateSoon('waiting');
-    if (registration.installing) watchDownload(registration.installing);
-    registration.addEventListener('updatefound', () => watchDownload(registration.installing));
-    if (registration.active) checkPack(registration.active, false);
+}
+
+function useRegistration(found) {
+    if (registration === found) return;
+    registration = found;
+    if (found.waiting && found.active) offerUpdateSoon('waiting');
+    if (found.installing) watchDownload(found.installing);
+    found.addEventListener('updatefound', () => watchDownload(found.installing));
+    if (found.active) checkPack(found.active, false);
 }
 
 function watchDownload(worker) {
