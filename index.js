@@ -12,9 +12,11 @@ const newPlayer = () => ({
         nutrients: { nitrogen: 10, phosphorus: 10, potassium: 10 },
         pesticide: 5,
         water: 100,
-        lights: { type: 'basic', power: 100 }
+        lights: { type: 'basic', power: 100 },
+        frostCover: false
     },
-    harvestedWeed: [],
+    harvestedWeed: [], // Batches: {id, strain, amount, quality, price}. An id is never used twice in a run
+    nextBatch: 1,
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -1871,6 +1873,7 @@ const FROST = {
     minExposure: 50, // FROST+ needs at least this much exposure...
     maxDamage: 20, // ...and less than this much damage
     warnDamage: 15,
+    coverDamage: 0.5, // Share of damage that gets through the frost cover. Exposure is not affected
     warmDamage: 30, // What the Warm button takes off
     warmExposure: 50,
     potencyBonus: 5,
@@ -2109,7 +2112,8 @@ class Plant {
         const before = this.frostDamage;
         this.frostExposure = min(100, this.frostExposure + FROST.exposurePerTick * timeSpeed);
         this.frostDamage = min(100, this.frostDamage +
-            FROST.exposurePerTick * timeSpeed * FROST.damagePerExposure * (1 - frostResistance(this.strain)));
+            FROST.exposurePerTick * timeSpeed * FROST.damagePerExposure * (1 - frostResistance(this.strain)) *
+            (player.inventory.frostCover ? FROST.coverDamage : 1));
 
         if (!wasReady && this.earnedFrostPlus()) {
             addNotification(`❄️ ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
@@ -3297,7 +3301,7 @@ function updateWeather() {
             weather.frostWarning = true;
             weather.rainIntensity = 0;
             if (!frosty) playCue('ice');
-            addNotification('⚠️ FROST WARNING! Protect your plants!', 'warning');
+            addNotification(player.inventory.frostCover ? '⚠️ FROST WARNING! Your frost cover is on.' : '⚠️ FROST WARNING! Protect your plants!', 'warning');
         }
     }
 
@@ -3312,7 +3316,7 @@ function updateWeather() {
 // unreadable, and only the player can choose to replace those.
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
-const SAVE_VERSION = 2; // 1: saves without a version, run id or revision
+const SAVE_VERSION = 3; // 1: saves without a version, run id or revision. 2: harvest batches without ids
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -3386,14 +3390,16 @@ function normalizeSave(data, raw) {
             nutrients: Object.fromEntries(Object.keys(start.inventory.nutrients).map(name => [name, num(stock.nutrients[name], 0)])),
             pesticide: num(stock.pesticide, 0),
             water: num(stock.water, 0),
-            lights: { type: stock.lights.power >= 150 ? 'advanced' : 'basic', power: num(stock.lights.power, 100, 100, 150) }
+            lights: { type: stock.lights.power >= 150 ? 'advanced' : 'basic', power: num(stock.lights.power, 100, 100, 150) },
+            frostCover: stock.frostCover === true
         },
         harvestedWeed: from.harvestedWeed.map(weed => ({
-            strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
+            id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
         })),
         completedFirstHarvest: from.completedFirstHarvest === true,
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
     };
+    numberBatches(owner, from.nextBatch);
     if (Array.isArray(from.frostPlusStrains)) owner.frostPlusStrains = [...new Set(from.frostPlusStrains.filter(known))];
 
     const growLocation = [data.growLocation, data.plants.length && data.plants[0].location].find(place => place === 'indoor' || place === 'outdoor') || 'indoor';
@@ -3454,6 +3460,18 @@ function normalizeSave(data, raw) {
         },
         audioSettings: data.audioSettings
     };
+}
+
+// Give an id to every batch that lacks one of its own, as those in older saves do
+function numberBatches(owner, next) {
+    const isId = id => Number.isSafeInteger(id) && id > 0 && id < 1e12;
+    const stock = owner.harvestedWeed;
+    owner.nextBatch = stock.reduce((top, { id }) => isId(id) ? max(top, id + 1) : top, isId(next) ? next : 1);
+    const seen = new Set();
+    for (let batch of stock) {
+        if (!isId(batch.id) || seen.has(batch.id)) batch.id = owner.nextBatch++;
+        seen.add(batch.id);
+    }
 }
 
 // The text under a key: null when there is none, undefined when the browser blocks storage
@@ -4132,7 +4150,6 @@ function requestPersistence() {
 // #game-container (the visible viewport minus safe-area insets).
 let toastZone = null; // Where the current screen lets notifications appear
 let pageAnchors = {}; // First visible item per paged list, so a resize keeps your place
-let shopTab = 'buy';
 
 function viewportSize() {
     const el = document.getElementById('game-container');
@@ -4565,7 +4582,8 @@ function drawStat(label, value, x, y, w, size) {
 }
 
 // The one strain card used by starter selection, the catalog and seed selection.
-// o: { screen, name, locked, frostPlus, count, action: { label, id, run } }
+// o: { screen, name, locked, frostPlus, count, action: { label, id, run, note, dimmed } }
+// A locked card can have its own title and hint, and art: true shows its badge.
 // Tapping a card picks it. If the card is too small for every stat, each tap shows the next part.
 function drawStrainCard(r, o) {
     const m = metrics();
@@ -4596,10 +4614,18 @@ function drawStrainCard(r, o) {
         fill(...UI.ink);
         textAlign(CENTER, CENTER);
         textStyle(BOLD);
-        fitText('🔒 Locked', r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
+        fitText(`🔒 ${o.title || 'Locked'}`, r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
         textStyle(NORMAL);
         fill(...UI.soft);
-        fitParagraph(recipeHint(o.name), body, 13 * m.k);
+        if (o.art) {
+            const badge = min(body.h * 0.42, body.w * 0.6);
+            drawingContext.globalAlpha = 0.6;
+            drawStrainBadge(o.name, r.x + r.w / 2, body.y + badge / 2, badge);
+            drawingContext.globalAlpha = 1;
+            body.y += badge + 3;
+            body.h -= badge + 3;
+        }
+        fitParagraph(o.hint || recipeHint(o.name), body, 13 * m.k);
         pop();
         return;
     }
@@ -4671,8 +4697,10 @@ function drawStrainCard(r, o) {
     pick.ghost = true;
     buttons.push(pick);
     if (o.action) {
-        buttons.push(new Button(r.x + inset, r.y + r.h - m.btn - 6, r.w - inset * 2, m.btn, o.action.label, o.action.run,
-            'primary', o.action.id));
+        const btn = new Button(r.x + inset, r.y + r.h - m.btn - 6, r.w - inset * 2, m.btn, o.action.label, o.action.run, 'primary', o.action.id);
+        btn.note = o.action.note || '';
+        btn.dimmed = !!o.action.dimmed;
+        buttons.push(btn);
     }
     pop();
 }
@@ -4708,7 +4736,7 @@ const YEAR_DAYS = SEASON_DAYS * SEASONS.length;
 const ACHIEVEMENTS = [
     { id: 'first-grow', name: 'First Roots', text: 'Plant your first seed', frame: 'first-grow', icon: '🌱', target: 1, progress: s => s.planted },
     { id: 'first-harvest', name: 'First Harvest', text: 'Harvest a mature plant', frame: 'first-harvest', icon: '✂️', target: 1, progress: s => s.harvests },
-    { id: 'first-sale', name: 'Open for Business', text: 'Sell a harvest at the shop', frame: 'first-sale', icon: '💰', target: 1, progress: s => s.sales },
+    { id: 'first-sale', name: 'Open for Business', text: 'Sell a harvest at the store', frame: 'first-sale', icon: '💰', target: 1, progress: s => s.sales },
     { id: 'indoor-harvest', name: 'Lamp Light', text: 'Harvest a plant grown indoors', frame: 'indoor', icon: '🏠', target: 1, progress: s => s.indoorHarvests },
     { id: 'outdoor-harvest', name: 'Field Day', text: 'Harvest a plant grown outdoors', frame: 'outdoor', icon: '🌞', target: 1, progress: s => s.outdoorHarvests },
     { id: 'frost-plus', name: 'Cold Snap', text: 'Harvest a FROST+ plant', frame: 'frost-plus', icon: '❄️', target: 1, progress: s => s.frostHarvests },
@@ -5150,7 +5178,8 @@ function drawTransition() {
 const REPEAT_MS = 300; // Presses closer together than this are repeats
 const REPEAT_REACH = 40; // As are taps this close together
 const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
-const ONE_AT_A_TIME = /^(buy|sell|slot|parent)-\d+$|^harvest$/; // Ids of controls that spend or use something up, or swap the view
+const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$/; // Ids of controls that spend or use something up
+const LAYOUT_CHANGES = /^(sell|part)-\d+$|^sale-commit$|^escape$/; // These put other controls under the finger
 let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
 
 // by: the press that was just accepted. limit: how long repeats can go on stretching the guard.
@@ -6289,11 +6318,9 @@ function setupGrowingButtons(g) {
         action('plant', '🌱 Plant', full ? `Full ${growing}/${maxPlants}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
             full ? `All ${maxPlants} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
             plantNewSeed, growing ? 'secondary' : 'primary'),
-        action('shop', '🏪 Shop', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, () => {
-            gameState = 'shop';
-        })
+        action('shop', '🏪 Store', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, openStore)
     ];
-    // Out of what the plant needs: the way forward is the shop
+    // Out of what the plant needs: the way forward is the store
     manage[2].suggested = tools.some(t => need && need.action === t.id && t.note.startsWith('Have '));
 
     const groups = controlGroups(g);
@@ -6410,6 +6437,7 @@ function harvestPlant(plant) {
         let pricePerGram = floor(strainDatabase[plant.strain].price * (quality / 100)) + (frostPlus ? FROST.priceBonus : 0);
 
         player.harvestedWeed.push({
+            id: player.nextBatch++,
             strain: plant.strain,
             amount: harvestedAmount,
             quality: quality,
@@ -6542,159 +6570,339 @@ function drawSeedSelectScreen() {
     pop();
 }
 
-// === SHOP ===
+// === FARM STORE ===
+const money = value => '$' + value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+const SUPPLIES = [
+    { name: 'Water', icon: '💧', pack: 50, unit: 'units', cost: 20, stock: inv => [inv, 'water'] },
+    { name: 'Nitrogen', icon: '🌱', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'nitrogen'] },
+    { name: 'Phosphorus', icon: '🌸', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'phosphorus'] },
+    { name: 'Potassium', icon: '🍌', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'potassium'] },
+    { name: 'Pest spray', icon: '🔫', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
+];
+
+// Each is bought once and lasts the whole game. place: where it does its work
+const UPGRADES = [
+    {
+        id: 'lights', name: 'Better lights', icon: '💡', cost: 200, place: 'indoor',
+        effect: 'Raises grow light power from 100% to 150%.',
+        owned: inv => inv.lights.power >= 150,
+        give: inv => { inv.lights = { type: 'advanced', power: 150 }; }
+    },
+    {
+        id: 'cover', name: 'Frost cover', icon: '⛺', cost: 150, place: 'outdoor',
+        effect: `Cuts frost damage by ${100 - FROST.coverDamage * 100}%. Plants still gather FROST+ exposure at full speed.`,
+        owned: inv => inv.frostCover,
+        give: inv => { inv.frostCover = true; }
+    }
+];
+
+const STARTER_SEED_PRICE = 15;
+// Bred strains cost more to restock the more their harvest is worth
+const seedPrice = name => STARTER_STRAINS.includes(name) ? STARTER_SEED_PRICE : strainDatabase[name].price * 2;
+
+let storeTab = 'supplies'; // 'supplies', 'seeds', 'upgrades' or 'sell'
+// The part of a batch being weighed out: { id, grams, amount, price }, or null. amount and price are
+// the batch as the player saw it, and must still be true when the sale is made.
+let saleDraft = null;
+
+function openStore() {
+    saleDraft = null;
+    gameState = 'shop';
+}
+
+// --- Transactions ---
+// Every purchase and sale goes through one of these, which checks everything again before changing
+// anything, and returns whether it happened.
+
+// trouble: a reason this cannot be bought, or null
+function purchase(cost, trouble, give, message) {
+    const short = cost - player.money;
+    if (trouble || short > 0) {
+        addNotification(trouble || `You need ${money(short)} more`, 'error');
+        return false;
+    }
+    player.money -= cost;
+    give(player.inventory);
+    actionDone();
+    addNotification(message(), 'success');
+    recordAchievement(); // Saves the run
+    return true;
+}
+
+function buySupply(item) {
+    const [shelf, key] = item.stock(player.inventory);
+    return purchase(item.cost, null, () => { shelf[key] += item.pack; },
+        () => `Bought ${item.pack} ${item.unit} of ${item.name.toLowerCase()}. You have ${floor(shelf[key])}.`);
+}
+
+// Store seeds are always ordinary: FROST+ has to be earned in the field
+function buySeed(name) {
+    return purchase(seedPrice(name), player.unlockedStrains.includes(name) ? null : `Breed ${name} before you can restock it`,
+        inv => inv.seeds.push({ strain: name, gender: null, quality: 1 }), () => `Bought a ${name} seed. You have ${seedsOf(name)}.`);
+}
+
+function buyUpgrade(item) {
+    return purchase(item.cost, item.owned(player.inventory) ? `You already own ${item.name.toLowerCase()}` : null,
+        item.give, () => `${item.name} bought. ${item.effect}`);
+}
+
+const seedsOf = name => player.inventory.seeds.filter(seed => seed.strain === name).length;
+const batchOf = id => player.harvestedWeed.find(batch => batch.id === id);
+
+// sale: { id, grams, amount, price }, with the last two as shown when the player agreed to it.
+// Whole grams, or everything in the batch.
+function sellBatch({ id, grams, amount, price }) {
+    const batch = batchOf(id);
+    const all = batch && grams === batch.amount;
+    const trouble = !batch ? 'That harvest has already been sold'
+        : batch.amount !== amount || batch.price !== price ? 'That harvest has changed. Check it and try again'
+        : !all && !(Number.isInteger(grams) && grams > 0 && grams < batch.amount) ? 'Choose an amount you have in stock' : null;
+    if (trouble) {
+        addNotification(trouble, 'error');
+        return false;
+    }
+    const payout = grams * batch.price;
+    if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
+    else batch.amount -= grams;
+    player.money += payout;
+    actionDone('sale');
+    addNotification(`💰 Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
+    recordAchievement({ sales: 1, salesTotal: payout });
+    return true;
+}
+
+// --- Screen ---
 function drawShop() {
     push();
     drawMenuBackdrop();
     buttons = [];
+    textFont(UI_FONT);
 
     const m = metrics();
-    const selling = shopTab === 'sell';
-    const lightsMaxed = player.inventory.lights.power >= 150;
-    const items = [
-        { name: 'Water', icon: '💧', amount: '50 units', cost: 20, action: () => buyItem('water', 50, 20) },
-        { name: 'Nitrogen', icon: '🌱', amount: '20 units', cost: 30, action: () => buyItem('nitrogen', 20, 30) },
-        { name: 'Phosphorus', icon: '🌸', amount: '20 units', cost: 30, action: () => buyItem('phosphorus', 20, 30) },
-        { name: 'Potassium', icon: '🍌', amount: '20 units', cost: 30, action: () => buyItem('potassium', 20, 30) },
-        { name: 'Pest spray', icon: '🔫', amount: '5 uses', cost: 40, action: () => buyItem('pesticide', 5, 40) },
-        { name: 'Better lights', icon: '💡', amount: lightsMaxed ? 'At 150%' : 'Up to 150%', cost: 200, soldOut: lightsMaxed, action: confirmLights }
-    ];
-    const count = selling ? player.harvestedWeed.length : items.length;
-
-    const measure = drawHeader('', ' ');
-    const tabY = measure.y;
-    const area = { ...measure, y: tabY + m.btn + m.gap, h: measure.h - (m.btn + m.gap) * 2 };
-    const grid = selling
-        ? gridLayout(area, count, 300 * m.k, 56 * m.k, 460 * m.k, 64 * m.k)
-        : gridLayout(area, count, min(190 * m.k, (area.w - m.gap) / 2), 92 * m.k, 280 * m.k, 140 * m.k);
-    const key = selling ? 'sell' : 'buy';
-    const { page, items: visible } = pageOf(key, count, grid);
-    drawHeader('Grow shop', `💰 Balance: $${player.money}`);
-
-    drawTabs(tabY, [{ id: 'buy', label: 'Buy supplies' }, { id: 'sell', label: `Sell harvest (${player.harvestedWeed.length})` }],
-        shopTab, id => { shopTab = id; });
-
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    noStroke();
-    if (count === 0) {
-        fill(...UI.ink);
-        fitParagraph('Nothing to sell yet. Harvest a female plant first!', area, 18 * m.k);
-    }
-
-    const inset = 8 * m.k;
-    for (let { index, cell: r } of visible) {
-        drawCard(r);
-        textAlign(LEFT, CENTER);
-        if (selling) {
-            const weed = player.harvestedWeed[index];
-            const btnW = min(130 * m.k, r.w * 0.34);
-            const badge = r.h - 10;
-            drawStrainBadge(weed.strain, r.x + 6 + badge / 2, r.y + r.h / 2, badge);
-            const textX = r.x + badge + 13;
-            const textW = r.w - btnW - badge - 26;
-            fill(...UI.ink);
-            textStyle(BOLD);
-            fitText(weed.strain, textX, r.y + r.h * 0.32, textW, 15 * m.k);
-            textStyle(NORMAL);
-            fill(...UI.soft);
-            fitText(`${weed.frostPlus ? 'FROST+ • ' : ''}${weed.amount}g • ${weed.quality}% quality`, textX, r.y + r.h * 0.7, textW, 13 * m.k);
-            buttons.push(new Button(r.x + r.w - btnW - 6, r.y + (r.h - m.btn) / 2, btnW, m.btn,
-                `Sell $${weed.amount * weed.price}`, () => sellWeed(index), 'primary', 'sell-' + index));
-        } else {
-            const item = items[index];
-            const btnY = r.y + r.h - m.btn - 6;
-            const mid = r.y + (btnY - r.y) / 2;
-            const rowH = btnY - r.y;
-            const iconW = min(rowH * 0.6, 26 * m.k);
-            const priceW = 42 * m.k;
-            fill(...UI.ink);
-            textSize(iconW * 0.85);
-            text(item.icon, r.x + inset, mid);
-            const textX = r.x + inset + iconW * 1.3;
-            const textW = r.x + r.w - inset - priceW - textX - 4;
-            textStyle(BOLD);
-            fitText(item.name, textX, mid - rowH * 0.18, textW, min(16 * m.k, rowH * 0.38));
-            textStyle(NORMAL);
-            fill(...UI.soft);
-            fitText(item.amount, textX, mid + rowH * 0.2, textW, min(13 * m.k, rowH * 0.32));
-            textStyle(BOLD);
-            textAlign(RIGHT, CENTER);
-            fill(...UI.amber);
-            fitText(`$${item.cost}`, r.x + r.w - inset, mid, priceW, 18 * m.k);
-            const short = item.cost - player.money;
-            const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn,
-                item.soldOut ? '✓ Owned' : short > 0 ? `Need $${short} more` : 'Buy',
-                short > 0 ? () => addNotification(`You need $${short} more for ${item.name.toLowerCase()}`, 'error') : item.action, 'primary', 'buy-' + index);
-            btn.enabled = !item.soldOut;
-            btn.dimmed = short > 0;
-            buttons.push(btn);
-        }
-    }
-
-    drawFooter(grid, page, key, { label: '← Back', action: () => {
-        playButtonSFX();
-        gameState = 'growing';
-    } });
+    const area = drawHeader('Farm Store', `💰 Cash: ${money(player.money)}`);
+    const used = drawTabs(area.y, [
+        { id: 'supplies', label: 'Supplies' }, { id: 'seeds', label: 'Seeds' }, { id: 'upgrades', label: 'Upgrades' }, { id: 'sell', label: 'Sell' }
+    ], storeTab, id => {
+        storeTab = id;
+        saleDraft = null;
+    });
+    area.y += used;
+    area.h -= used + m.btn + m.gap;
+    if (saleDraft && !batchOf(saleDraft.id)) saleDraft = null;
+    if (saleDraft) drawSaleDraft(area);
+    else ({ supplies: drawSupplies, seeds: drawSeedStock, upgrades: drawUpgrades, sell: drawSellList })[storeTab](area);
     pop();
 }
 
-function buyItem(type, amount, cost) {
-    if (player.money >= cost) {
-        player.money -= cost;
-        
-        if (type === 'water') {
-            player.inventory.water += amount;
-        } else if (type === 'pesticide') {
-            player.inventory.pesticide += amount;
-        } else {
-            player.inventory.nutrients[type] += amount;
-        }
-        
-        actionDone();
-        const stock = type === 'water' || type === 'pesticide' ? player.inventory[type] : player.inventory.nutrients[type];
-        addNotification(`✅ Bought ${amount} ${type === 'pesticide' ? 'pest spray' : type}. You have ${floor(stock)}.`, 'success');
-    } else {
-        addNotification('❌ Not enough money!', 'error');
-    }
+function drawStoreFooter(grid, page) {
+    drawFooter(grid, page, 'store-' + storeTab, { label: '← Back', action: () => {
+        playButtonSFX();
+        gameState = 'growing';
+    } });
 }
 
-// The one costly thing in the shop, bought once
-function confirmLights() {
+// Buy button for something at this cost: says how much is missing when there is not enough cash
+function buyButton(x, y, w, id, cost, label, run) {
+    const short = cost - player.money;
+    const btn = new Button(x, y, w, metrics().btn, short > 0 ? `Need ${money(short)} more` : label,
+        short > 0 ? () => addNotification(`You need ${money(short)} more`, 'error') : run, 'primary', id);
+    btn.dimmed = short > 0;
+    buttons.push(btn);
+}
+
+function drawSupplies(area) {
+    const m = metrics();
+    const grid = gridLayout(area, SUPPLIES.length, min(190 * m.k, (area.w - m.gap) / 2), 100 * m.k, 280 * m.k, 150 * m.k);
+    const { page, items } = pageOf('store-supplies', SUPPLIES.length, grid);
+    const inset = 8 * m.k;
+    for (let { index, cell: r } of items) {
+        const item = SUPPLIES[index];
+        const [shelf, key] = item.stock(player.inventory);
+        const btnY = r.y + r.h - m.btn - 6;
+        const infoH = btnY - r.y - 4;
+        const iconW = min(infoH * 0.6, 28 * m.k);
+        drawCard(r);
+        textAlign(LEFT, CENTER);
+        fill(...UI.ink);
+        textSize(iconW * 0.85);
+        text(item.icon, r.x + inset, r.y + 3 + infoH / 2);
+        const x = r.x + inset + iconW * 1.35, w = r.x + r.w - inset - x;
+        textStyle(BOLD);
+        fitText(item.name, x, r.y + 3 + infoH * 0.2, w, min(15 * m.k, infoH * 0.32));
+        textStyle(NORMAL);
+        const size = min(13 * m.k, infoH * 0.28);
+        drawStat('You have', `${floor(shelf[key])}`, x, r.y + 3 + infoH * 0.53, w, size);
+        drawStat('Pack', `${item.pack} ${item.unit}`, x, r.y + 3 + infoH * 0.83, w, size);
+        buyButton(r.x + inset, btnY, r.w - inset * 2, 'buy-' + index, item.cost, `Buy ${money(item.cost)}`, () => buySupply(item));
+    }
+    drawStoreFooter(grid, page);
+}
+
+function drawSeedStock(area) {
+    const m = metrics();
+    const all = Object.keys(strainDatabase);
+    const inStock = name => player.unlockedStrains.includes(name);
+    const shown = [...all.filter(inStock), ...all.filter(name => !inStock(name))];
+    const cardW = (m.short || m.portrait ? 150 : 175) * m.k;
+    const grid = gridLayout(area, shown.length, cardW, 160 * m.k, 250 * m.k, 250 * m.k);
+    const { page, items } = pageOf('store-seeds', shown.length, grid);
+    for (let { index, cell } of items) {
+        const name = shown[index];
+        const cost = seedPrice(name), short = cost - player.money, have = seedsOf(name);
+        drawStrainCard(cell, inStock(name) ? {
+            screen: 'store', name, action: {
+                label: short > 0 ? `Need ${money(short)} more` : `Buy ${money(cost)}`, note: `1 seed • You have ${have}`,
+                dimmed: short > 0, id: 'seed-' + name, run: () => buySeed(name)
+            }
+        } : { screen: 'store', name, locked: true, art: true, title: name, hint: `Not in stock until you breed it yourself. ${recipeHint(name)}.` });
+    }
+    drawStoreFooter(grid, page);
+}
+
+function drawUpgrades(area) {
+    const m = metrics();
+    const grid = gridLayout(area, UPGRADES.length, 250 * m.k, 150 * m.k, 400 * m.k, 230 * m.k);
+    const { page, items } = pageOf('store-upgrades', UPGRADES.length, grid);
+    const inset = 10 * m.k;
+    for (let { index, cell: r } of items) {
+        const item = UPGRADES[index];
+        const owned = item.owned(player.inventory);
+        const w = r.w - inset * 2;
+        const nameH = 30 * m.k, statH = 19 * m.k;
+        const btnY = r.y + r.h - m.btn - 7;
+        drawCard(r, owned ? UI.raised : UI.surface, owned ? UI.mint : UI.edge);
+        textAlign(LEFT, CENTER);
+        textStyle(BOLD);
+        fill(...UI.ink);
+        fitText(`${item.icon} ${item.name}`, r.x + inset, r.y + nameH / 2 + 2, w * 0.68, 17 * m.k);
+        textAlign(RIGHT, CENTER);
+        fill(...UI.amber);
+        fitText(money(item.cost), r.x + r.w - inset, r.y + nameH / 2 + 2, w * 0.3, 17 * m.k);
+        textStyle(NORMAL);
+        fill(...UI.ink);
+        fitParagraph(item.effect, { x: r.x + inset, y: r.y + nameH, w, h: btnY - r.y - nameH - statH - 5 }, 14 * m.k, 9, LEFT);
+        drawStat('Works', upgradePlace(item), r.x + inset, btnY - 4 - statH / 2, w, 13 * m.k);
+        if (owned) {
+            const btn = new Button(r.x + inset, btnY, w, m.btn, '✓ Owned', () => {}, 'primary', 'upgrade-' + item.id);
+            btn.enabled = false;
+            buttons.push(btn);
+        } else buyButton(r.x + inset, btnY, w, 'upgrade-' + item.id, item.cost, 'Buy', () => confirmUpgrade(item));
+    }
+    drawStoreFooter(grid, page);
+}
+
+const upgradePlace = item => `${item.place}s${item.place === growLocation ? ', where you are' : ` only, you are ${growLocation}s`}`;
+
+function confirmUpgrade(item) {
     openModal({
-        title: 'Buy better lights?',
-        text: growLocation === 'indoor' ? 'Raises the power of your grow lights to 150% for the rest of this game.'
-            : 'Lights only help indoors, and you are growing outdoors.',
-        rows: [['Price', '$200'], ['Balance after', `$${(player.money - 200).toLocaleString('en-US')}`]],
-        confirm: 'Buy for $200', run: upgradeLights, focusAfter: 'escape'
+        title: `Buy ${item.name.toLowerCase()}?`,
+        text: `${item.effect} Bought once, and yours for the rest of this game.`,
+        rows: [['Works', upgradePlace(item)], ['Price', money(item.cost)], ['Cash after', money(player.money - item.cost)]],
+        confirm: `Buy for ${money(item.cost)}`, run: () => buyUpgrade(item), focusAfter: 'escape'
     });
 }
 
-function upgradeLights() {
-    if (player.money >= 200) {
-        if (player.inventory.lights.power < 150) {
-            player.money -= 200;
-            player.inventory.lights.power = 150;
-            player.inventory.lights.type = 'advanced';
-            actionDone();
-            addNotification('✅ Lights upgraded to 150%!', 'success');
-            recordAchievement();
-        } else {
-            addNotification('❌ Lights already maxed!', 'error');
-        }
-    } else {
-        addNotification('❌ Not enough money!', 'error');
+// Badge and facts of a batch
+function drawBatch(batch, r) {
+    const m = metrics();
+    const badge = min(r.h, 62 * m.k);
+    drawStrainBadge(batch.strain, r.x + badge / 2, r.y + r.h / 2, badge);
+    const x = r.x + badge + 8 * m.k, w = r.x + r.w - x;
+    const lineH = min(r.h / 3, 20 * m.k), y = r.y + r.h / 2;
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    fill(...UI.ink);
+    fitText(batch.strain, x, y - lineH, w, min(15 * m.k, lineH * 0.9));
+    textStyle(NORMAL);
+    const size = min(13 * m.k, lineH * 0.8);
+    let left = x;
+    if (batch.frostPlus) {
+        const tagW = min(58 * m.k, w * 0.4);
+        drawFrostPlusTag(x + tagW / 2, y, tagW, lineH * 0.88);
+        left += tagW + 6;
     }
+    fill(...UI.soft);
+    fitText(`Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
+    fitText(`${batch.amount}g at ${money(batch.price)}/g`, x, y + lineH, w, size);
 }
 
-function sellWeed(index) {
-    let weed = player.harvestedWeed[index];
-    let sellPrice = weed.amount * weed.price;
-    player.money += sellPrice;
-    player.harvestedWeed.splice(index, 1);
-    actionDone('sale');
-    addNotification(`💰 Sold for $${sellPrice}!`, 'success');
-    recordAchievement({ sales: 1, salesTotal: sellPrice });
+function drawSellList(area) {
+    const m = metrics();
+    const stock = player.harvestedWeed;
+    const grid = gridLayout(area, stock.length, min(265 * m.k, area.w), 103 * m.k, 460 * m.k, 130 * m.k);
+    const { page, items } = pageOf('store-sell', stock.length, grid);
+    if (!stock.length) {
+        fill(...UI.ink);
+        fitParagraph('Nothing to sell yet. Harvest a female plant first!', area, 18 * m.k);
+    }
+    const inset = 7 * m.k;
+    for (let { index, cell: r } of items) {
+        const batch = stock[index];
+        const { id, amount, price } = batch;
+        const btnY = r.y + r.h - m.btn - 5;
+        const w = (r.w - inset * 2 - m.gap) / 2;
+        drawCard(r);
+        drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 });
+        const part = new Button(r.x + inset, btnY, w, m.btn, 'Sell part', () => {
+            playButtonSFX();
+            saleDraft = { id, amount, price, grams: ceil(amount / 2) };
+        }, 'secondary', 'part-' + id);
+        part.enabled = amount > 1;
+        const all = new Button(r.x + inset + w + m.gap, btnY, w, m.btn, `Sell all ${money(amount * price)}`,
+            () => sellBatch({ id, amount, price, grams: amount }), 'primary', 'sell-' + id);
+        buttons.push(part, all);
+    }
+    drawStoreFooter(grid, page);
+}
+
+// Weigh out part of a batch, with what it pays and what stays shown before it is sold
+function drawSaleDraft(area) {
+    const m = metrics();
+    const draft = saleDraft;
+    const w = min(area.w, 660 * m.k), h = min(area.h, (m.portrait ? 400 : 240) * m.k);
+    const r = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
+    const inset = 10 * m.k;
+    drawCard(r);
+    const halfW = m.portrait ? w - inset * 2 : (w - inset * 3) / 2;
+    const halfH = m.portrait ? (h - inset * 3) / 2 : h - inset * 2;
+    const info = { x: r.x + inset, y: r.y + inset, w: halfW, h: halfH };
+    const pick = m.portrait ? { ...info, y: info.y + halfH + inset } : { ...info, x: info.x + halfW + inset };
+
+    const batchH = min(66 * m.k, info.h * 0.42);
+    drawBatch(batchOf(draft.id), { ...info, h: batchH });
+    const rows = [['Selling', `${draft.grams}g`], ['You get', money(draft.grams * draft.price)], ['Left in stock', `${draft.amount - draft.grams}g`]];
+    const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
+    rows.forEach(([label, value], i) => drawStat(label, value, info.x, info.y + batchH + 4 + rowH * (i + 0.5), info.w, min(16 * m.k, rowH * 0.75)));
+
+    const bigH = pick.h - (m.btn + m.gap) * 2;
+    textAlign(CENTER, CENTER);
+    textStyle(BOLD);
+    fill(...UI.amber);
+    fitText(`${draft.grams}g`, pick.x + pick.w / 2, pick.y + bigH / 2, pick.w, min(38 * m.k, bigH * 0.8));
+    const set = grams => () => {
+        playButtonSFX();
+        saleDraft = { ...draft, grams: grams >= draft.amount ? draft.amount : max(1, floor(grams)) };
+    };
+    const row = (y, list) => list.forEach(([id, label, grams], i) => {
+        const bw = (pick.w - m.gap * (list.length - 1)) / list.length;
+        const btn = new Button(pick.x + i * (bw + m.gap), y, bw, m.btn, label, set(grams), 'secondary', 'grams' + id);
+        btn.enabled = grams > draft.grams ? draft.grams < draft.amount : draft.grams > 1 || grams === draft.grams;
+        btn.selected = !/^[+-]/.test(id) && draft.grams === (grams >= draft.amount ? draft.amount : max(1, floor(grams)));
+        buttons.push(btn);
+    });
+    row(pick.y + bigH + m.gap, [-10, -1, 1, 10].map(step => [step > 0 ? '+' + step : `${step}`, step > 0 ? `+${step}` : `−${-step}`, draft.grams + step]));
+    row(pick.y + bigH + m.gap * 2 + m.btn, [25, 50, 75, 100].map(share => [`${share}%`, share === 100 ? 'All' : `${share}%`, draft.amount * share / 100]));
+
+    drawFooter(null, 0, 'store-part', { label: '← Back', action: () => {
+        playButtonSFX();
+        saleDraft = null;
+    } }, {
+        id: 'sale-commit', label: `Sell ${draft.grams}g for ${money(draft.grams * draft.price)}`, action: () => {
+            saleDraft = null;
+            sellBatch(draft);
+        }
+    });
 }
 
 // === PAUSE MENU ===
@@ -7312,6 +7520,8 @@ function activate(target, by) {
     if (gameState === before && modal === asked) { // Tabs, pages and care stay immediate
         targetsDue = 'same';
         if (ONE_AT_A_TIME.test(target.id)) guardRepeats(by);
+        if (LAYOUT_CHANGES.test(target.id)) guardRepeats(by, REPEAT_LIMIT_MS);
+        if (/^sell-|^sale-/.test(target.id)) guardRepeats(by, Infinity); // The next batch moves up: wait for a real pause
         return;
     }
     targetsDue = 'new';
