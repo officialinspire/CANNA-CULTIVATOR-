@@ -18,6 +18,7 @@ const newPlayer = () => ({
     harvestedWeed: [], // Batches: {id, strain, amount, quality, price}. An id is never used twice in a run
     nextBatch: 1,
     market: [], // Harvest Market orders that are open now. See refreshMarket()
+    journal: { pin: null, log: [] }, // See FIELD JOURNAL
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -3407,7 +3408,12 @@ function normalizeSave(data, raw) {
     };
     numberBatches(owner, from.nextBatch);
     owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
-    if (Array.isArray(from.frostPlusStrains)) owner.frostPlusStrains = [...new Set(from.frostPlusStrains.filter(known))];
+    owner.journal = savedJournal(from.journal);
+    // FROST+ stock proves a FROST+ harvest, as its mark is only passed on by one
+    const held = [...owner.inventory.seeds, ...owner.harvestedWeed, ...data.plants];
+    const frosty = [...(Array.isArray(from.frostPlusStrains) ? from.frostPlusStrains.filter(known) : []),
+        ...held.filter(item => item.frostPlus === true).map(item => item.strain)];
+    if (frosty.length) owner.frostPlusStrains = [...new Set(frosty)];
 
     const growLocation = [data.growLocation, data.plants.length && data.plants[0].location].find(place => place === 'indoor' || place === 'outdoor') || 'indoor';
     const grown = data.plants.map(plant => {
@@ -4607,7 +4613,7 @@ function drawStat(label, value, x, y, w, size) {
 
 // The one strain card used by starter selection, the catalog and seed selection.
 // o: { screen, name, locked, frostPlus, count, action: { label, id, run, note, dimmed } }
-// A locked card can have its own title and hint, and art: true shows its badge.
+// A locked card can have its own title and hint. art: true shows its badge. pick: what tapping it does.
 // Tapping a card picks it. If the card is too small for every stat, each tap shows the next part.
 function drawStrainCard(r, o) {
     const m = metrics();
@@ -4638,7 +4644,7 @@ function drawStrainCard(r, o) {
         fill(...UI.ink);
         textAlign(CENTER, CENTER);
         textStyle(BOLD);
-        fitText(`🔒 ${o.title || 'Locked'}`, r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
+        drawCardName(`${o.pinned ? '📌' : '🔒'} ${o.title || 'Locked'}`, { x: body.x, y: r.y + 2, w: body.w, h: nameH });
         textStyle(NORMAL);
         fill(...UI.soft);
         if (o.art) {
@@ -4651,6 +4657,11 @@ function drawStrainCard(r, o) {
         }
         fitParagraph(o.hint || recipeHint(o.name), body, 13 * m.k);
         pop();
+        if (o.pick) {
+            const btn = new Button(r.x, r.y, r.w, r.h, '', o.pick, 'quiet', 'card-' + key);
+            btn.ghost = true;
+            buttons.push(btn);
+        }
         return;
     }
 
@@ -4729,7 +4740,7 @@ function drawStrainCard(r, o) {
     pop();
 }
 
-// A row of tabs: [{ id, label }]. The active one has a check mark as well as its colour.
+// A row of tabs: [{ id, label, note }]. The active one has a check mark as well as its colour.
 function drawTabs(y, tabs, active, choose) {
     const m = metrics();
     const f = footerArea();
@@ -4741,6 +4752,7 @@ function drawTabs(y, tabs, active, choose) {
             choose(tab.id);
         }, 'quiet', 'tab-' + tab.id);
         btn.selected = on;
+        btn.note = tab.note || '';
         buttons.push(btn);
     });
     return m.btn + m.gap;
@@ -5556,7 +5568,7 @@ function drawTitleScreen() {
     if (['damaged', 'newer'].includes(saveSlot().status)) {
         rows.push([{ id: 'recover', label: 'Check saved game', note: saveSlot().summary, look: 'secondary', action: () => openSaveData('titleScreen') }]);
     }
-    rows.push([{ id: 'strains', icon: 'strains', label: 'Strains', look: 'quiet', action: () => {
+    rows.push([{ id: 'strains', icon: 'strains', label: 'Journal', look: 'quiet', action: () => {
         playButtonSFX();
         const save = readSave();
         titleSavedPlayer = save && save.player;
@@ -6460,6 +6472,7 @@ function harvestPlant(plant) {
     const label = (frostPlus ? 'FROST+ ' : '') + plant.strain;
     if (frostPlus && !frostPlusStrains(player).includes(plant.strain)) {
         player.frostPlusStrains = [...frostPlusStrains(player), plant.strain];
+        logJournal({ kind: 'frost', strain: plant.strain });
     }
 
     if (plant.gender === 'female') {
@@ -6794,7 +6807,10 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const payout = grams * (batch.price + premium);
     if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
     else batch.amount -= grams;
-    if (buyer) buyer.left -= grams;
+    if (buyer) {
+        buyer.left -= grams;
+        if (buyer.left < 1) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
+    }
     player.money += payout;
     actionDone('sale');
     addNotification(`💰 Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
@@ -7159,7 +7175,7 @@ function drawPauseMenu() {
             gamePaused = false;
         }],
         ['save', '💾 Save game', 'secondary', requestSave],
-        ['strains', '🧬 Strain collection', 'secondary', () => {
+        ['strains', '📔 Field Journal', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'strainList';
@@ -7288,54 +7304,471 @@ function drawSettingsMenu() {
     pop();
 }
 
-// === STRAIN LIST MENU ===
-let strainTab = 'all';
+// === FIELD JOURNAL ===
+// Three views of one run: the strain collection, the strain being worked towards, and what has
+// happened. player.journal is { pin, log }: a strain name or null, and the latest events, newest
+// first. Only what was really recorded is in the log; nothing is made up for older saves.
+const JOURNAL_LIMIT = 30;
+let journalView = 'collection'; // 'collection', 'tracked' or 'activity'
+let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
+// event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain } or
+// { kind: 'order', strain, buyer, size }. Call before recordAchievement(), which saves the run.
+function logJournal(event) {
+    player.journal.log = [{ ...event, day: today() }, ...player.journal.log].slice(0, JOURNAL_LIMIT);
+}
+
+function savedJournal(from) {
+    const known = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
+    const good = e => e !== null && typeof e === 'object' && known(e.strain) && Number.isSafeInteger(e.day) && e.day >= 0 && (
+        e.kind === 'frost' ||
+        (e.kind === 'cross' && Array.isArray(e.parents) && e.parents.length === 2 && e.parents.every(known)) ||
+        (e.kind === 'order' && BUYERS.some(({ kind }) => kind === e.buyer) && Number.isInteger(e.size) && e.size > 0 && e.size <= 120));
+    const { pin, log } = from !== null && typeof from === 'object' ? from : {};
+    return {
+        pin: known(pin) && strainDatabase[pin].parents ? pin : null,
+        log: (Array.isArray(log) ? log : []).filter(good).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size }) =>
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : {}) }))
+    };
+}
+
+// --- The way to a goal ---
+// All of it is worked out from the recipes and from what is owned and growing now, so it cannot go
+// stale. Nothing here changes the game.
+
+// Plants and seeds of a strain that could be a parent. frost: only FROST+ ones count.
+function parentStock(strain, frost) {
+    const fits = item => item.strain === strain;
+    const growing = plants.filter(plant => fits(plant) && (!frost || plant.isFrostPlus()));
+    const ready = growing.filter(breedable).length;
+    return { ready, growing: growing.length - ready, seeds: player.inventory.seeds.filter(seed => fits(seed) && (!frost || seed.frostPlus)).length };
+}
+
+// What a recipe wants of each parent strain: [{ strain, frost, need, ready, growing, seeds }]
+function parentGroups(name) {
+    const { parents, needs } = strainDatabase[name];
+    return [...new Set(parents)].map(strain => {
+        const frost = needs.frostPlus === strain;
+        return { strain, frost, need: parents.filter(p => p === strain).length, ...parentStock(strain, frost) };
+    });
+}
+
+// The best plants for a cross that are ready now, up to two: FROST+ where it counts, then healthiest
+function bestParents(name) {
+    const { parents, needs } = strainDatabase[name];
+    const chosen = [];
+    for (let strain of parents) {
+        const rank = plant => (needs.frostPlus === strain && plant.isFrostPlus() ? 1000 : 0) + plant.health;
+        const [best] = plants.filter(p => p.strain === strain && breedable(p) && !chosen.includes(p)).sort((a, b) => rank(b) - rank(a));
+        if (best) chosen.push(best);
+    }
+    return chosen;
+}
+
+// Every step from the starters to a strain, parents first: [{ kind: 'breed' or 'frost', strain,
+// place, done }]. A strain in the collection needs nothing before it. A recipe that wants a FROST+
+// parent has a step for growing one, open for as long as there is none to use.
+function goalSteps(goal, owner = player) {
+    const steps = [];
+    const found = name => owner.unlockedStrains.includes(name);
+    const visit = (name, wanted) => {
+        const { parents, needs } = strainDatabase[name];
+        if (!parents || steps.some(step => step.kind === 'breed' && step.strain === name)) return;
+        const open = wanted && !found(name);
+        for (let parent of parents) {
+            visit(parent, open);
+            if (needs.frostPlus !== parent) continue;
+            const have = owner.inventory.seeds.some(seed => seed.strain === parent && seed.frostPlus) ||
+                (owner === player && plants.some(p => p.strain === parent && p.isFrostPlus() && (!needs.place || p.location === needs.place)));
+            steps.push({ kind: 'frost', strain: parent, place: needs.place, done: !open || (found(parent) && have) });
+        }
+        steps.push({ kind: 'breed', strain: name, done: !open });
+    };
+    visit(goal, true);
+    // A strain met first on a finished branch may still be wanted by another
+    const wanted = new Set();
+    const mark = name => {
+        if (found(name) || wanted.has(name) || !strainDatabase[name].parents) return;
+        wanted.add(name);
+        strainDatabase[name].parents.forEach(mark);
+    };
+    mark(goal);
+    for (let step of steps) if (step.kind === 'breed') step.done = !wanted.has(step.strain);
+    return steps;
+}
+
+const stepName = step => (step.kind === 'frost' ? 'FROST+ ' : '') + step.strain;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// What to do now for a step: { text, to, strain, pair }. to: 'lab' or 'store' when that is the place
+// to go. pair: the plants to put in the lab.
+function nextMove(step) {
+    const buy = (strain, count) => ({
+        to: 'store', strain, text: `Buy ${plural(count, `${strain} seed`)} at the Seed Store, ${money(seedPrice(strain))}${count > 1 ? ' each' : ''}.`
+    });
+    const move = place => ({
+        text: plants.length ? `Harvest every tray, then move ${place}s from the pause menu. Seeds come along, plants cannot.`
+            : `Move ${place}s from the pause menu, then plant there.`
+    });
+    const plant = (name, count) => ({
+        text: plants.length >= maxPlants ? `Every tray is full. Harvest one, then plant ${name}.` : `Plant ${plural(count, `${name} seed`)}.`
+    });
+    const { strain } = step;
+
+    if (step.kind === 'frost') {
+        const outside = plants.filter(p => p.strain === strain && p.location === 'outdoor');
+        const earned = outside.filter(p => p.isFrostPlus());
+        if (earned.some(breedable)) return { text: `Harvest the FROST+ ${strain}. Its seeds carry FROST+${step.place ? ` ${step.place}s` : ' on'}.` };
+        if (earned.length) return { text: `${strain} is FROST+. Harvest it once it is ready, with frost damage still under ${FROST.maxDamage}%.` };
+        if (outside.length) return { text: `Keep ${strain} outdoors through a frost, then harvest it for FROST+ seeds.` };
+        if (!parentStock(strain, false).seeds) return buy(strain, 1);
+        return growLocation === 'outdoor' ? plant(strain, 1) : move('outdoor');
+    }
+
+    const pair = bestParents(strain);
+    const trouble = crossTrouble(pair, strain);
+    if (!trouble) return { to: 'lab', pair, text: `Your plants can breed ${strain} now. Cross them in the Genetics Lab.` };
+    const { needs } = strainDatabase[strain];
+    const place = needs.frost ? 'outdoor' : needs.place;
+    const elsewhere = !!place && place !== growLocation;
+    const groups = parentGroups(strain);
+    const label = g => (g.frost ? 'FROST+ ' : '') + g.strain;
+    for (let g of groups) {
+        const short = g.need - g.seeds - (elsewhere ? 0 : g.ready + g.growing);
+        if (short <= 0) continue;
+        if (g.frost) return { text: `Get a ${label(g)} seed: harvest one that went through a frost outdoors.` };
+        const order = buy(g.strain, short);
+        if (elsewhere && g.ready + g.growing) order.text += ` This cross is made ${place}s, and plants cannot move there.`;
+        return order;
+    }
+    if (elsewhere) return move(place);
+    for (let g of groups) {
+        const short = g.need - g.ready - g.growing;
+        if (short > 0) return plant(label(g), short);
+    }
+    const waiting = groups.find(g => g.ready < g.need);
+    if (waiting) return { text: `Let ${label(waiting)} grow until it is ready, and leave it in its tray for the cross.` };
+    return { to: 'lab', pair, text: `${trouble}.${needs.health && pair.some(p => p.health < needs.health) ? ' Water, feed and spray to raise it.' : ''}` };
+}
+
+// The things a step asks for: [{ text, value, lack }], the parents first
+function stepNeeds(step) {
+    const stock = (name, need, { ready, growing, seeds }) => ({
+        text: name + (need > 1 ? ` ×${need}` : ''), value: `${ready} ready, ${growing} growing, ${plural(seeds, 'seed')}`, lack: ready < need, parent: true
+    });
+    if (step.kind === 'frost') {
+        const outside = plants.filter(p => p.strain === step.strain && p.location === 'outdoor').sort((a, b) => b.frostExposure - a.frostExposure)[0];
+        const inFrost = RECIPE_NEEDS.frost.lack();
+        return [
+            stock(step.strain, 1, parentStock(step.strain, false)),
+            { text: RECIPE_NEEDS.frost.text(), value: inFrost || 'now', lack: !!inFrost },
+            { text: 'Frost exposure', value: `${floor(outside ? outside.frostExposure : 0)} of ${FROST.minExposure}`, lack: !outside || outside.frostExposure < FROST.minExposure },
+            { text: `Frost damage under ${FROST.maxDamage}%`, value: outside ? `${floor(outside.frostDamage)}%` : 'no plant yet', lack: !outside || outside.frostDamage >= FROST.maxDamage }
+        ];
+    }
+    const pair = bestParents(step.strain);
+    const checks = recipeChecks(step.strain, pair).slice(strainDatabase[step.strain].parents.length); // The parents have rows of their own
+    return [
+        ...parentGroups(step.strain).map(g => stock((g.frost ? 'FROST+ ' : '') + g.strain, g.need, g)),
+        ...checks.map(({ text, lack }) => ({ text, value: !lack ? 'yes' : /^(not chosen|choose)/.test(lack) ? 'parents not ready' : lack, lack: !!lack })),
+        (trouble => ({ text: 'Can breed now', value: trouble ? 'no' : 'yes', lack: !!trouble }))(crossTrouble(pair, step.strain))
+    ];
+}
+
+function setPin(name) {
+    player.journal.pin = name;
+    checkpoint();
+}
+
+function requestPin(name) {
+    const { pin } = player.journal;
+    if (pin === name) {
+        playButtonSFX();
+        journalView = 'tracked';
+        return;
+    }
+    const left = goalSteps(name).filter(step => !step.done).length;
+    openModal({
+        title: 'Track this strain?', text: `${name}: ${recipeHint(name)}.`,
+        rows: [['Steps to go', `${left}`], ...(pin ? [['Replaces', pin]] : [])],
+        confirm: '📌 Pin goal', focusAfter: 'tab-tracked', run: () => {
+            setPin(name);
+            journalView = 'tracked';
+        }
+    });
+}
+
+// Go to where the next move is made. Worked out again here: plants may have changed since it was drawn.
+function followGoal() {
+    const step = goalSteps(player.journal.pin).find(s => !s.done);
+    const move = step && nextMove(step);
+    if (!move || !move.to) return;
+    playButtonSFX();
+    previousGameState = 'paused';
+    gamePaused = false;
+    if (move.to === 'lab') {
+        clearLab();
+        labParents = [move.pair[0] || null, move.pair[1] || null];
+        labTarget = step.strain;
+        gameState = 'hybridization';
+        return;
+    }
+    openStore();
+    storeTab = 'seeds';
+    pageAnchors['store-seeds'] = Object.keys(strainDatabase).filter(name => player.unlockedStrains.includes(name)).indexOf(move.strain);
+}
+
+// --- Screen ---
 function drawStrainListMenu() {
     push();
     drawMenuBackdrop();
     buttons = [];
+    textFont(UI_FONT);
 
     const m = metrics();
-    const allStrains = Object.keys(strainDatabase);
-    const fromTitle = previousGameState === 'titleScreen';
+    const fromTitle = previousGameState === 'titleScreen'; // Then it shows the saved game, and only to read
     const owner = (fromTitle && titleSavedPlayer) || player;
-    const unlocked = allStrains.filter(name => owner.unlockedStrains.includes(name));
-    const locked = allStrains.filter(name => !owner.unlockedStrains.includes(name));
-    const frosty = frostPlusStrains(owner);
-    const shown = { all: allStrains, unlocked, locked }[strainTab];
-
-    const area = drawHeader('', ' ');
-    area.h -= m.btn + m.gap;
+    const total = Object.keys(strainDatabase).length;
+    const area = drawHeader('Field Journal', `Discovered: ${owner.unlockedStrains.length} / ${total}`);
     const used = drawTabs(area.y, [
-        { id: 'all', label: `All (${allStrains.length})` },
-        { id: 'unlocked', label: `Unlocked (${unlocked.length})` },
-        { id: 'locked', label: `Locked (${locked.length})` }
-    ], strainTab, id => { strainTab = id; });
+        { id: 'collection', label: 'Collection' }, { id: 'tracked', label: 'Tracked Strain' }, { id: 'activity', label: 'Recent Activity' }
+    ], journalView, id => { journalView = id; });
     area.y += used;
-    area.h -= used;
+    area.h -= used + m.btn + m.gap;
+    ({ collection: drawCollection, tracked: drawTracked, activity: drawActivity })[journalView](area, owner, fromTitle);
+    pop();
+}
+
+function drawJournalFooter(grid, page, key, main) {
+    drawFooter(grid, page, key, { label: '← Back', action: () => {
+        playButtonSFX();
+        gameState = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
+    } }, main);
+}
+
+function drawCollection(area, owner, readOnly) {
+    const m = metrics();
+    const all = Object.keys(strainDatabase);
+    const unlocked = all.filter(name => owner.unlockedStrains.includes(name));
+    const locked = all.filter(name => !owner.unlockedStrains.includes(name));
+    const frosty = all.filter(name => frostPlusStrains(owner).includes(name));
+    const shown = { all, unlocked, locked, frost: frosty }[strainTab];
+    const used = drawTabs(area.y, [
+        { id: 'all', label: 'All', note: `${all.length} strains` },
+        { id: 'unlocked', label: 'Discovered', note: `${unlocked.length}` },
+        { id: 'locked', label: 'Undiscovered', note: `${locked.length}` },
+        { id: 'frost', label: 'FROST+', note: `${frosty.length} documented` }
+    ], strainTab, id => { strainTab = id; });
+    area = { ...area, y: area.y + used, h: area.h - used };
 
     const cardW = (m.short || m.portrait ? 150 : 175) * m.k;
     const key = strainTab === 'all' ? 'strains' : 'strains-' + strainTab;
     const grid = gridLayout(area, shown.length, cardW, 98 * m.k, 260 * m.k, 220 * m.k);
     const { page, items } = pageOf(key, shown.length, grid);
-    drawHeader('Strain collection', `Unlocked: ${unlocked.length} / ${allStrains.length}`);
-
-    if (shown.length === 0) {
-        textFont(UI_FONT);
+    if (!shown.length) {
         fill(...UI.ink);
-        fitParagraph('Every strain is unlocked!', area, 18 * m.k);
+        fitParagraph(strainTab === 'frost' ? 'No FROST+ harvest yet. Outdoors, let a plant go through a frost and harvest it with little damage.'
+            : 'Every strain is discovered!', area, 18 * m.k);
     }
     for (let { index, cell } of items) {
         const name = shown[index];
-        drawStrainCard(cell, { screen: 'strains', name, locked: locked.includes(name), frostPlus: frosty.includes(name) });
+        const isLocked = locked.includes(name);
+        drawStrainCard(cell, {
+            screen: 'strains', name, locked: isLocked, frostPlus: frosty.includes(name), title: name, art: cell.h >= 130 * m.k,
+            pinned: owner.journal.pin === name, pick: readOnly ? null : () => requestPin(name)
+        });
+    }
+    drawJournalFooter(grid, page, key);
+}
+
+function drawTracked(area, owner, readOnly) {
+    const m = metrics();
+    const goal = owner.journal.pin;
+    if (!goal) {
+        fill(...UI.ink);
+        fitParagraph(readOnly ? 'No strain is tracked in the saved game.' : 'No strain is tracked yet. Choose an undiscovered strain to see every step towards it.', area, 18 * m.k);
+        drawJournalFooter(null, 0, 'tracked', readOnly ? null : { id: 'choose', label: '📌 Choose a strain', action: () => {
+            playButtonSFX();
+            journalView = 'collection';
+            strainTab = 'locked';
+        } });
+        return;
+    }
+    const steps = goalSteps(goal, owner);
+    const at = steps.findIndex(step => !step.done);
+    const step = steps[at];
+    const move = step && !readOnly ? nextMove(step) : null;
+    const inset = 9 * m.k;
+
+    // The goal, beside its next step or above it in portrait
+    const side = m.portrait ? { x: area.x, y: area.y, w: area.w, h: min(area.h * 0.27, 170 * m.k) }
+        : { x: area.x, y: area.y, w: min(area.w * 0.29, 290 * m.k), h: min(area.h, 420 * m.k) };
+    drawCard(side, UI.raised, UI.mint, 2);
+    const box = { x: side.x + inset, y: side.y + 6, w: side.w - inset * 2, h: side.h - 12 };
+    const progress = step ? `Step ${at + 1} of ${steps.length}` : '✓ Discovered';
+    const unpinW = m.portrait ? 96 * m.k : box.w;
+    if (!readOnly) {
+        buttons.push(new Button(box.x + box.w - unpinW, box.y + (m.portrait ? (box.h - m.btn) / 2 : box.h - m.btn), unpinW, m.btn, 'Unpin', () => {
+            playButtonSFX();
+            setPin(null);
+        }, 'quiet', 'unpin'));
+        if (m.portrait) box.w -= unpinW + inset;
+        else box.h -= m.btn + 5;
+    }
+    const nameH = 30 * m.k, lineH = 18 * m.k;
+    const art = m.portrait ? { x: box.x, y: box.y, w: min(box.h * 0.7, box.w * 0.35), h: box.h } : { x: box.x, y: box.y + nameH, w: box.w, h: box.h - nameH - lineH };
+    if (art.h >= 60 * m.k) drawStrainPortrait(goal, art);
+    else drawStrainBadge(goal, art.x + art.w / 2, art.y + art.h / 2, min(art.w, art.h));
+    const words = m.portrait ? { x: art.x + art.w + inset, w: box.w - art.w - inset, y: box.y + (box.h - nameH - lineH) / 2 } : { x: box.x, w: box.w, y: box.y };
+    fill(...UI.ink);
+    drawCardName('📌 ' + goal, { x: words.x, y: words.y, w: words.w, h: nameH });
+    textAlign(CENTER, CENTER);
+    textStyle(BOLD);
+    fill(...(step ? UI.amber : UI.mint));
+    fitText(progress, words.x + words.w / 2, (m.portrait ? words.y + nameH : box.y + box.h - lineH) + lineH / 2, words.w, 14 * m.k);
+
+    const r = m.portrait ? { x: area.x, y: side.y + side.h + m.gap, w: area.w, h: area.h - side.h - m.gap }
+        : { x: side.x + side.w + m.gap, y: area.y, w: area.w - side.w - m.gap, h: side.h };
+    drawCard(r);
+    drawGoalStep({ x: r.x + inset, y: r.y + 5, w: r.w - inset * 2, h: r.h - 10 }, steps, at, move);
+    const go = { lab: '🔬 Open the Lab', store: '🌱 Open Seed Store' };
+    drawJournalFooter(null, 0, 'tracked', !step && !readOnly ? { id: 'choose', label: '📌 Choose another', action: () => {
+        playButtonSFX();
+        setPin(null);
+        journalView = 'collection';
+        strainTab = 'locked';
+    } } : move && move.to ? { id: 'follow', label: go[move.to], action: followGoal } : null);
+}
+
+// The next step: what to do, the way ahead, and each thing it asks for
+function drawGoalStep(box, steps, at, move) {
+    const m = metrics();
+    const step = steps[at];
+    const goal = steps[steps.length - 1].strain;
+    let { y } = box;
+    const strip = box.h >= 230 * m.k; // A badge for every step, where there is room
+    if (strip) {
+        const cell = min(box.w / steps.length, 52 * m.k), size = min(cell - 3, 44 * m.k);
+        const x0 = box.x + (box.w - cell * steps.length) / 2;
+        steps.forEach((s, i) => {
+            const cx = x0 + cell * (i + 0.5), cy = y + size / 2 + 3;
+            drawingContext.globalAlpha = s.done || i === at ? 1 : 0.45;
+            drawStrainBadge(s.strain, cx, cy, size, s.kind === 'frost');
+            drawingContext.globalAlpha = 1;
+            if (i === at) {
+                push();
+                noFill();
+                stroke(...UI.amber);
+                strokeWeight(3);
+                ellipse(cx, cy, size + 2, size + 2);
+                pop();
+            }
+            textAlign(CENTER, CENTER);
+            textStyle(BOLD);
+            textSize(11 * m.k);
+            fill(...(s.done ? UI.mint : i === at ? UI.amber : UI.soft));
+            text(s.done ? '✓' : s.kind === 'frost' ? '❄' : i + 1, cx, cy + size / 2 + 9 * m.k);
+        });
+        y += size + 22 * m.k;
+    }
+    if (!step) {
+        fill(...UI.ink);
+        textStyle(NORMAL);
+        fitParagraph(`${goal} is in your collection. Pick another strain to work towards.`, { ...box, y, h: box.y + box.h - y }, 17 * m.k);
+        return;
+    }
+    const titleH = 22 * m.k, textH = min(38 * m.k, box.h * 0.22), thenH = 17 * m.k;
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    fill(...UI.amber);
+    fitText(step.kind === 'frost' ? `Next: grow a ${stepName(step)}` : `Next: breed ${step.strain}`, box.x, y + titleH / 2, box.w, 17 * m.k);
+    y += titleH;
+    textStyle(NORMAL);
+    fill(...UI.ink);
+    fitParagraph(move ? move.text : 'Continue this game to see what your plants and seeds can do.', { x: box.x, y, w: box.w, h: textH }, 14 * m.k, 9, LEFT);
+    y += textH;
+
+    // The steps after this one, by name while they fit
+    const after = steps.slice(at + 1).filter(s => !s.done).map(stepName);
+    if (after.length) {
+        const shown = after.length > 3 ? [after[0], `${plural(after.length - 3, 'more step')}`, ...after.slice(-2)] : after;
+        textAlign(LEFT, CENTER);
+        fill(...UI.soft);
+        fitText(`Then: ${shown.join(' → ')}`, box.x, y + thenH / 2, box.w, 12.5 * m.k);
+        y += thenH;
+    }
+    if (!move) {
+        fill(...UI.soft);
+        fitParagraph(step.kind === 'frost' ? 'Outdoors during a frost' : recipeHint(step.strain), { x: box.x, y, w: box.w, h: box.y + box.h - y }, 14 * m.k);
+        return;
     }
 
-    drawFooter(grid, page, key, { label: '← Back', action: () => {
-        playButtonSFX();
-        gameState = fromTitle ? 'titleScreen' : 'paused';
-    } });
-    pop();
+    // Requirements: two columns in landscape. A parent takes two lines, its name and what there is of it,
+    // and so does anything too long for one.
+    const needs = stepNeeds(step);
+    const cols = m.portrait ? [needs] : [needs.filter(n => n.parent), needs.filter(n => !n.parent)];
+    const colW = (box.w - 14 * m.k * (cols.length - 1)) / cols.length;
+    const mark = 16 * m.k;
+    textStyle(BOLD);
+    textSize(12 * m.k);
+    const twoLines = n => n.parent || textWidth(`${n.text}  ${n.value}`) > colW - mark;
+    const lines = max(...cols.map(col => col.reduce((sum, n) => sum + (twoLines(n) ? 2 : 1), 0)));
+    const lineH = min((box.y + box.h - y - 3) / lines, 24 * m.k), size = min(14 * m.k, lineH * 0.86);
+    const tall = cols.map(col => col.map(twoLines));
+    cols.forEach((col, c) => {
+        const x = box.x + c * (colW + 14 * m.k);
+        let ny = y + 3 + lineH / 2;
+        for (let [i, n] of col.entries()) {
+            textAlign(LEFT, CENTER);
+            textStyle(BOLD);
+            textSize(size);
+            fill(...(n.lack ? UI.warn : UI.mint));
+            text(n.lack ? '✗' : '✓', x, ny);
+            if (tall[c][i]) {
+                textStyle(n.parent ? BOLD : NORMAL);
+                fill(...UI.ink);
+                fitText(n.text, x + mark, ny, colW - mark, size);
+                ny += lineH;
+                textStyle(NORMAL);
+                fill(...UI.soft);
+                fitText(n.value, x + mark, ny, colW - mark, size * 0.95);
+            } else drawStat(n.text, n.value, x + mark, ny, colW - mark, size);
+            ny += lineH;
+        }
+    });
+}
+
+function drawActivity(area, owner) {
+    const m = metrics();
+    const { log } = owner.journal;
+    const grid = gridLayout(area, log.length, 290 * m.k, 50 * m.k, 520 * m.k, 66 * m.k);
+    const { page, items } = pageOf('activity', log.length, grid);
+    if (!log.length) {
+        fill(...UI.ink);
+        fitParagraph('Nothing here yet. Crosses, first FROST+ harvests and filled market orders are written down as they happen. Strains found earlier are in the Collection.',
+            { ...area, x: area.x + m.pad, w: area.w - m.pad * 2 }, 17 * m.k);
+    }
+    for (let { index, cell: r } of items) {
+        const e = log[index];
+        const [title, detail] = {
+            cross: () => [`🧬 Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
+            frost: () => [`❄️ First FROST+ ${e.strain}`, 'Documented in the Collection'],
+            order: () => [`🤝 Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
+        }[e.kind]();
+        drawCard(r);
+        const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
+        drawStrainBadge(e.strain, r.x + 7 + badge / 2, r.y + r.h / 2, badge, e.kind === 'frost');
+        textAlign(LEFT, CENTER);
+        textStyle(BOLD);
+        fill(...UI.ink);
+        fitText(title, x, r.y + r.h * 0.32, r.x + r.w - 10 - dayW - x, 15 * m.k);
+        textStyle(NORMAL);
+        fill(...UI.soft);
+        fitText(detail, x, r.y + r.h * 0.7, r.x + r.w - 10 - x, 12.5 * m.k);
+        textAlign(RIGHT, CENTER);
+        fitText(`Day ${e.day}`, r.x + r.w - 9, r.y + r.h * 0.32, dayW, 13 * m.k);
+    }
+    drawJournalFooter(grid, page, 'activity');
 }
 
 // === RECIPES ===
@@ -7676,7 +8109,9 @@ function performHybridization(parents, target) {
     const count = floor(random(HYBRID_SEEDS[0], HYBRID_SEEDS[1] + 1));
     const quality = (parents[0].health + parents[1].health) / 200;
     for (let i = 0; i < count; i++) player.inventory.seeds.push({ strain: target, gender: null, quality });
-    if (!player.unlockedStrains.includes(target)) {
+    const isNew = !player.unlockedStrains.includes(target);
+    logJournal({ kind: 'cross', strain: target, parents: parents.map(plant => plant.strain), isNew });
+    if (isNew) {
         player.unlockedStrains.push(target);
         addNotification(`🎉 Unlocked new strain: ${target}!`, 'success', target);
     }
