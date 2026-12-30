@@ -709,12 +709,43 @@ function paintRimed(rime, paint) {
 // 12 moving particles in all; reduced motion gets none, but keeps every still cue.
 function fxBudget() {
     const small = min(width, height) < 520;
-    const total = reducedMotion.matches ? 0 : small ? 12 : 32;
+    const total = reducedMotion.matches ? 0 : floor((small ? 12 : 32) * fxShare());
     return {
         sprites: small ? 5 : 10,
-        flutter: !small && !reducedMotion.matches,
+        flutter: !small && !reducedMotion.matches && fxLoad.level < 2,
         particles: min(small ? 4 : 8, floor(total / max(1, plants.length)))
     };
+}
+
+// Decoration gives way first. When frames run late for a while, effects thin out a level at a time;
+// they come back after a long smooth spell. Presses and the simulation never depend on this.
+const fxLoad = { level: 0, frame: 16, work: 5, slow: 0, fast: 0, wait: 20000, capped: 0 };
+const FX_LEVELS = 3;
+const SLOW_FRAME = 24, SMOOTH_FRAME = 18.5; // Milliseconds
+
+// How much of the moving decoration to draw: 1 is all of it
+const fxShare = () => [1, 0.6, 0.35, 0.2][fxLoad.level];
+
+function updateFxLoad(dt) {
+    if (!(dt > 0) || dt > 250) return; // Back from the background, not a slow frame
+    const f = fxLoad;
+    f.frame += (dt - f.frame) * min(1, dt / 500);
+    if (f.capped && f.frame < f.capped * 1.25) return;
+    f.capped = 0;
+    f.slow = f.frame > SLOW_FRAME ? f.slow + dt : 0;
+    f.fast = f.level && f.frame < SMOOTH_FRAME ? f.fast + dt : 0;
+    if (f.slow > 1500) {
+        f.slow = 0;
+        if (f.level < FX_LEVELS) f.level++;
+        else if (f.work < 8) { // Little to do and still late: the browser holds the rate down, as in low power mode
+            f.capped = f.frame;
+            f.level = 0;
+        }
+    } else if (f.fast > f.wait) {
+        f.fast = 0;
+        f.wait = min(f.wait * 2, 300000); // Longer each time, so it does not go back and forth
+        f.level--;
+    }
 }
 
 // Repeatable 0..1 noise, so details stay put from frame to frame
@@ -1325,6 +1356,7 @@ function updateSkyCues() {
     if (shownCover === null) shownCover = skyCover();
     shownCover += (skyCover() - shownCover) * min(1, dt / 1000);
     updateAir(dt);
+    updateFxLoad(deltaTime);
 }
 
 // Brief season title, drawn in the plant area under any messages. It takes no input.
@@ -1401,9 +1433,9 @@ function drawSceneLight(field) {
 // === FIELD WEATHER ===
 // What the outdoor scene shows of the weather: rain, falling snow, a ground dusting and fog.
 // View only: levels run 0..1 and ease after the simulation's weather; none of it is saved.
-let air = null; // { rain, frost, dust, fog }, or null to start at the current weather
+let air = null; // { rain, frost, dust, fog, wind, fireflies }, or null to start at the current weather
 let airTime = 0; // Seconds of visible weather. Held by pause and reduced motion, so drops hold too.
-const AIR_FADE = { rain: [1.5, 1.5], frost: [1.5, 1.5], dust: [3.5, 6], fog: [1, 1.5] }; // Seconds [in, out]
+const AIR_FADE = { rain: [1.5, 1.5], frost: [1.5, 1.5], dust: [3.5, 6], fog: [1, 1.5], wind: [5, 5], fireflies: [1.5, 1] }; // Seconds [in, out]
 
 const FOG_HUMIDITY = 65; // Weather above this is humid enough for dawn fog
 
@@ -1417,7 +1449,7 @@ function fogLevel() {
 function airTargets() {
     const frosty = weather.current === 'frost' ? 1 : 0;
     const rain = weather.current === 'rainy' ? constrain(weather.rainIntensity || 0.5, 0.3, 1) : 0;
-    return { rain, frost: frosty, dust: frosty, fog: fogLevel() };
+    return { rain, frost: frosty, dust: air && air.frost < 0.5 ? 0 : frosty, fog: fogLevel(), wind: windTarget(), fireflies: fireflyLevel() }; // Snow falls before it settles
 }
 
 function updateAir(dt) {
@@ -1427,7 +1459,9 @@ function updateAir(dt) {
         const [rise, fall] = AIR_FADE[key];
         air[key] = to[key] > air[key] ? min(to[key], air[key] + dt / 1000 / rise) : max(to[key], air[key] - dt / 1000 / fall);
     }
-    if (!reducedMotion.matches) airTime += dt / 1000;
+    if (reducedMotion.matches) return;
+    airTime += dt / 1000;
+    windRun += air.wind * dt / 1000;
 }
 
 // Snow falls from cloud, whatever cover the day rolled
@@ -1435,18 +1469,57 @@ function skyCover() {
     return weather.current === 'frost' ? max(0.65, weather.cloudCover) : weather.cloudCover;
 }
 
-// Sideways travel per pixel fallen. Always left to right, like the clouds.
-function windSlant() {
-    return 0.24 + 0.07 * sin(airTime * 0.35);
+// === WIND ===
+// One wind moves the clouds, fog, rain, snow, branches, grass and plants. air.wind runs from -1
+// (to the left) to 1 (to the right). It follows the weather and season, and turns every few days.
+let windRun = 0; // Wind added up over time: what drifts goes this far, times its own pace
+
+function windTarget() {
+    const { current, rainIntensity } = weather;
+    const weatherly = { cloudy: 0.42, rainy: 0.5 + 0.35 * (rainIntensity || 0.5), frost: 0.5 }[current] || 0.26;
+    const heading = fxNoise(51, floor(gameTime / DAY_TICKS / 3)) < 0.35 ? -1 : 1;
+    return heading * min(1, weatherly + [0.06, 0, 0.14, 0.08][seasonIndex()]);
 }
 
-// Two depths each. Counts are caps: drops are worked out from the clock by index, so nothing
+// A gust every eight seconds or so. It crosses the field with the wind: 0..1 at x just now.
+const GUST_EVERY = 8;
+function gustAt(x) {
+    const wind = air ? air.wind : 0;
+    const turn = floor(airTime / GUST_EVERY);
+    const power = fxNoise(53, turn);
+    if (reducedMotion.matches || power < 0.25) return 0;
+    const reach = 90 + width * 0.12;
+    const run = (airTime / GUST_EVERY - turn) * 1.6 * (width + reach * 4) - reach * 2;
+    const from = wind < 0 ? width - x : x;
+    return exp(-sq((from - run) / reach)) * power * min(1, abs(wind) * 1.6);
+}
+
+// How far something at x leans just now, about -1..1. pace is its own rhythm.
+function windLean(x, pace, phase) {
+    if (!air || reducedMotion.matches) return 0;
+    const force = abs(air.wind);
+    return air.wind * (0.35 + 0.7 * gustAt(x)) + (0.12 + force * 0.4) * (sin(airTime * pace + phase) * 0.7 + sin(airTime * pace * 0.48 + phase * 2) * 0.3);
+}
+
+// Sideways travel per pixel fallen
+function windSlant() {
+    return (air ? air.wind : 0) * (0.34 + 0.12 * gustAt(width / 2));
+}
+
+// Where something that drifts with the wind is, wrapped into 0..span
+function drifted(start, pace, span) {
+    return (((start + windRun * pace) % span) + span) % span;
+}
+
+// Three depths each: over the far hills, over the fields, and in front. Counts are caps: drops are worked out from the clock by index, so nothing
 // is created or destroyed (every: one per this many square pixels of field), and each one's landing point is known for its splash.
 const RAIN = {
+    back: { cap: 90, every: 1700, len: 8, speed: 380, line: 0.8, alpha: 0.42, land: [-16, 0], splash: 0 },
     far: { cap: 170, every: 2300, len: 15, speed: 560, line: 1.1, alpha: 0.6, land: [-62, -34], splash: 0.7 },
     near: { cap: 64, every: 7000, len: 30, speed: 900, line: 1.9, alpha: 0.7, land: [-30, -4], splash: 1 }
 };
 const SNOW = {
+    back: { cap: 80, every: 1900, size: [0.7, 1.2], speed: 22, alpha: 0.6, land: [-16, 0] },
     far: { cap: 150, every: 2700, size: [1.1, 1.9], speed: 38, alpha: 0.8, land: [-62, -34] },
     near: { cap: 56, every: 7000, size: [2.2, 3.6], speed: 62, alpha: 0.9, land: [-30, -4] }
 };
@@ -1459,17 +1532,21 @@ function drawPrecipitation(field, depth) {
     ctx.beginPath();
     ctx.rect(field.x, field.y, field.w, field.h);
     ctx.clip();
-    if (air.rain > 0) drawRain(ctx, field, RAIN[depth], depth === 'far' ? 0 : 500);
-    if (air.frost > 0) drawSnow(ctx, field, SNOW[depth], depth === 'far' ? 1000 : 1500);
+    const seed = { far: 0, near: 500, back: 2000 }[depth];
+    if (air.rain > 0) drawRain(ctx, field, RAIN[depth], seed);
+    if (air.frost > 0) drawSnow(ctx, field, SNOW[depth], seed + 1000);
     ctx.restore();
 }
+
+const splashes = new Float32Array(3 * RAIN.far.cap); // x, y, age of each. Filled afresh every frame.
 
 function drawRain(ctx, field, d, seed) {
     const slant = windSlant();
     const bottom = field.y + field.h;
-    const count = ceil(min(d.cap, field.w * field.h / d.every) * (0.4 + 0.6 * air.rain));
+    const count = ceil(min(d.cap, field.w * field.h / d.every) * (0.4 + 0.6 * air.rain) * fxShare());
     const SPLASH = 0.28; // Seconds
-    const splashes = [];
+    let landings = 0;
+    const splashing = d.splash && fxLoad.level < FX_LEVELS;
     ctx.lineCap = 'round';
     ctx.globalAlpha = min(1, air.rain / 0.3) * d.alpha;
     ctx.strokeStyle = 'rgb(222, 236, 252)';
@@ -1481,10 +1558,10 @@ function drawRain(ctx, field, d, seed) {
         const landed = fall / (fall + SPLASH);
         const turns = airTime / (fall + SPLASH) + fxNoise(seed + 2, i);
         const turn = floor(turns), part = turns - turn;
-        const landX = field.x + fxNoise(seed + 3 + turn % 89, i) * (field.w + slant * field.h);
+        const landX = field.x + fxNoise(seed + 3 + turn % 89, i) * (field.w + abs(slant) * field.h) + min(0, slant) * field.h;
         const landY = bottom + lerp(d.land[0], d.land[1], fxNoise(seed + 4 + turn % 83, i));
         if (part >= landed) {
-            if (landX < field.x + field.w) splashes.push([landX, landY, (part - landed) / (1 - landed)]);
+            if (splashing && landX > field.x && landX < field.x + field.w) splashes.set([landX, landY, (part - landed) / (1 - landed)], 3 * landings++);
             continue;
         }
         const y = lerp(field.y - d.len, landY, part / landed);
@@ -1494,10 +1571,12 @@ function drawRain(ctx, field, d, seed) {
     }
     ctx.stroke();
 
+    if (!landings) return;
     // Splashes: a ring that opens on the ground, and two drops thrown up
     ctx.lineWidth = d.line * 0.8;
     ctx.beginPath();
-    for (let [x, y, age] of splashes) {
+    for (let n = 0; n < landings; n++) {
+        const x = splashes[n * 3], y = splashes[n * 3 + 1], age = splashes[n * 3 + 2];
         const r = (2 + 5 * age) * d.splash;
         const up = 5 * sin(age * PI) * d.splash;
         ctx.moveTo(x + r, y);
@@ -1513,7 +1592,7 @@ function drawRain(ctx, field, d, seed) {
 function drawSnow(ctx, field, d, seed) {
     const slant = windSlant() * 1.4;
     const bottom = field.y + field.h;
-    const count = ceil(min(d.cap, field.w * field.h / d.every));
+    const count = ceil(min(d.cap, field.w * field.h / d.every) * fxShare());
     ctx.globalAlpha = air.frost * d.alpha;
     ctx.fillStyle = 'rgb(250, 253, 255)';
     ctx.beginPath();
@@ -1522,7 +1601,7 @@ function drawSnow(ctx, field, d, seed) {
         const turn = floor(turns), part = turns - turn;
         const landY = bottom + lerp(d.land[0], d.land[1], fxNoise(seed + 4 + turn % 83, i));
         const y = lerp(field.y - 5, landY, part);
-        const x = field.x + fxNoise(seed + 3 + turn % 89, i) * (field.w + slant * field.h) - slant * (landY - y)
+        const x = field.x + fxNoise(seed + 3 + turn % 89, i) * (field.w + abs(slant) * field.h) + min(0, slant) * field.h - slant * (landY - y)
             + sin(airTime * (0.7 + fxNoise(seed + 5, i) * 0.6) + i) * 9;
         const r = lerp(d.size[0], d.size[1], fxNoise(seed + 6, i));
         ctx.moveTo(x + r, y);
@@ -1564,18 +1643,18 @@ function fogStrip() {
 // Low mist that comes before sunrise and lifts with the sun
 function dawnMist(sky) {
     if (cos(dayNightCycle) <= 0) return 0;
-    return smooth01((sky.height + 0.5) / 0.4) * (1 - smooth01((sky.height - 0.15) / 0.45));
+    return smooth01((sky.height + 0.5) / 0.4) * (1 - smooth01((sky.height - 0.15) / 0.45)) * (1 - (air ? air.fog : 0)); // Fog takes its place
 }
 
-// bands: [centre y, height, width scale, pixels a second, strength]
+// bands: [centre y, height, width scale, pace in the wind, strength]
 function drawFog(bands, level = air ? air.fog : 0) {
     if (growLocation !== 'outdoor' || level <= 0) return;
     const ctx = drawingContext;
     ctx.save();
-    for (let [y, h, wide, speed, strength] of bands) {
+    for (let [y, h, wide, speed, strength] of fxLoad.level < 2 ? bands : bands.slice(-1)) {
         const w = FOG_STRIP.w * wide;
         ctx.globalAlpha = level * strength;
-        for (let x = airTime * speed % w - w; x < width; x += w) ctx.drawImage(fogStrip(), x, y - h / 2, w, h);
+        for (let x = drifted(0, speed * 2.5, w) - w; x < width; x += w) ctx.drawImage(fogStrip(), x, y - h / 2, w, h);
     }
     ctx.restore();
 }
@@ -1613,24 +1692,33 @@ function landPlan() {
 
 const landKey = p => [width, p.h, p.k, p.slots, p.slotW].join();
 
-// Painted canvases, kept until their key changes. Each spans the window, from top to bottom.
+// Painted canvases, kept until their key changes
 const landLayers = {};
 
-function drawLandLayer(name, key, top, bottom, paint) {
+function landCanvas(name, key, w, h, paint) {
     const scale = pixelDensity();
-    top = floor(top * scale) / scale; // On whole pixels, which copy faster and stay sharp
     const layer = landLayers[name] = landLayers[name] || { canvas: document.createElement('canvas'), key: '' };
-    key = [key, scale].join();
+    key = [key, w, h, scale].join();
     if (layer.key !== key) {
         layer.key = key;
-        layer.canvas.width = ceil(width * scale); // Also clears it
-        layer.canvas.height = ceil((bottom - top) * scale);
+        layer.canvas.width = ceil(w * scale); // Also clears it
+        layer.canvas.height = ceil(h * scale);
         const ctx = layer.canvas.getContext('2d');
         ctx.scale(scale, scale);
-        ctx.translate(0, -top);
         paint(ctx);
     }
-    drawingContext.drawImage(layer.canvas, 0, top, layer.canvas.width / scale, layer.canvas.height / scale);
+    return layer.canvas;
+}
+
+// One that spans the window, from top to bottom
+function drawLandLayer(name, key, top, bottom, paint, shift = 0) {
+    const scale = pixelDensity();
+    top = floor(top * scale) / scale; // On whole pixels, which copy faster and stay sharp
+    const canvas = landCanvas(name, key, width, bottom - top, ctx => {
+        ctx.translate(0, -top);
+        paint(ctx);
+    });
+    drawingContext.drawImage(canvas, shift, top, canvas.width / scale, canvas.height / scale);
 }
 
 // The land's colours change with the season, in small steps while one gives way to the next
@@ -1778,20 +1866,134 @@ function paintMill(ctx, p, land) {
     }
 }
 
-function grassBlades(ctx, x, y, tall, count, seed) {
+// bend: how far the wind pushes the tips over, about -1..1
+function grassBlades(ctx, x, y, tall, count, seed, bend = 0) {
     for (let i = 0; i < count; i++) {
         const at = x + (i - (count - 1) / 2) * tall * 0.16;
-        const lean = (i - (count - 1) / 2) * tall * 0.13 + (fxNoise(seed, i) - 0.5) * tall * 0.3;
         const up = tall * (0.65 + fxNoise(seed + 1, i) * 0.4);
+        const lean = (i - (count - 1) / 2) * tall * 0.13 + (fxNoise(seed, i) - 0.5) * tall * 0.3 + bend * up * 0.55;
+        const top = y - up * (1 - 0.16 * bend * bend);
         ctx.moveTo(at, y);
-        ctx.quadraticCurveTo(at + lean * 0.2, y - up * 0.6, at + lean, y - up);
+        ctx.quadraticCurveTo(at + lean * 0.2, y - up * 0.6, at + lean, top);
     }
+}
+
+// Grass along the bed: short at the edge, and a few taller tufts between the trays and at the
+// ends. shades picks from GRASS_SHADES; the lightest moves, so it is drawn each frame.
+const GRASS_SHADES = [0.7, 0.92, 1.16];
+function paintGrass(ctx, p, land, shades, tufted, bend = () => 0) {
+    const tall = 1 - land.snow * 0.35;
+    const tufts = [];
+    if (tufted) {
+        for (let i = 0; i <= p.slots; i++) tufts.push([p.slotW * i, i % p.slots ? 0.7 : 1.15, i]);
+        for (let x = p.slotW * (p.slots + 1), i = 20; x < width + p.slotW; x += p.slotW, i++) tufts.push([x, 0.9, i]);
+    }
+    ctx.lineCap = 'round';
+    GRASS_SHADES.forEach((by, n) => {
+        ctx.strokeStyle = rgbCss(land.grass.map(v => min(255, v * by)));
+        if (shades.includes(n)) {
+            ctx.lineWidth = 1.5 * p.k;
+            ctx.beginPath();
+            for (let i = n; i * 9 < width; i += 3) grassBlades(ctx, i * 9, bedEdge(p, i * 9) + 2, (6 + fxNoise(8, i) * 4) * p.k * tall, 2, i, bend(i * 9, i));
+            ctx.stroke();
+        }
+        if (!tufts.length) return;
+        ctx.lineWidth = 2.1 * p.k;
+        ctx.beginPath();
+        for (let [x, size, i] of tufts) grassBlades(ctx, x + (n - 1) * 5 * p.k, bedEdge(p, x) + 5 * p.k, 22 * p.k * size * tall, 5 - n, 60 + i * 3 + n, bend(x, i + n * 0.4));
+        ctx.stroke();
+    });
 }
 
 // The bed's edge wanders a little, but never as far as the pots
 const bedEdge = (p, x) => p.bed + (sin(x * 0.05) + sin(x * 0.021 + 2)) * 1.6 * p.k;
 
-function paintNearLand(ctx, p, land) {
+const hedgeColour = land => mixRgb(land.snow > 0.5 ? [150, 164, 172] : land.farHill, land.grass, 0.25);
+const hedgeTops = p => hedges(p).map(spots => spots.map(([x, y, r, q]) => [x, y - r * 0.12, r * 0.8, q]));
+
+// The hedges' tops, over the darker body that stays in the near land
+function paintHedgeTops(ctx, p, land) {
+    ctx.fillStyle = rgbCss(hedgeColour(land).map(v => min(255, v * (land.snow > 0.5 ? 1.25 : 0.8))));
+    hedgeTops(p).forEach(spots => discs(ctx, spots));
+}
+
+// Single trees in the fields, in the gaps the farm buildings leave: [x, foot, height]
+function fieldTrees(p) {
+    const foot = p.horizon + p.mid * 0.36;
+    const trees = [[p.centre * 2 + (width - p.centre * 2) * 0.62, foot, p.mid * 0.95]];
+    for (let i = 2; i < p.slots - 1; i++) trees.push([p.slotW * i, foot - p.mid * 0.06 * (i % 2), p.mid * (i % 2 ? 0.7 : 0.88)]);
+    return trees.filter(([x]) => x < width);
+}
+
+// One tree of height 1 with its foot at (0.6, 1.1). rgb: the colour of light on one side instead.
+const TREE_CROWN = [[0, -0.74, 0.24], [-0.2, -0.6, 0.19], [0.2, -0.58, 0.2], [-0.07, -0.52, 0.2], [0.1, -0.88, 0.14]];
+function paintFieldTree(ctx, tall, land, light) {
+    ctx.scale(tall, tall);
+    ctx.translate(0.6, 1.1);
+    ctx.lineCap = 'round';
+    const bare = 1 - land.treeAlpha;
+    const branches = () => {
+        for (let [x1, y1, x2, y2, w] of [[0, 0, 0, -0.6, 0.06], [0, -0.3, -0.24, -0.66, 0.032], [0, -0.38, 0.24, -0.7, 0.032], [0, -0.55, -0.08, -0.92, 0.026], [0, -0.5, 0.12, -0.96, 0.026], [-0.12, -0.48, -0.32, -0.56, 0.02], [0.12, -0.54, 0.33, -0.58, 0.02]]) {
+            ctx.lineWidth = w;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.quadraticCurveTo((x1 + x2) / 2 + (x2 - x1) * 0.2, (y1 + y2) / 2, x2, y2);
+            ctx.stroke();
+        }
+    };
+    if (light) {
+        const { side, rgb } = EDGE_LIGHT[light];
+        ctx.strokeStyle = rgbCss(rgb, 0.8);
+        if (bare > 0.5) {
+            ctx.globalAlpha = 0.45;
+            ctx.translate(side * 0.012, 0);
+            branches();
+            return;
+        }
+        for (let [x, y, r] of TREE_CROWN) {
+            ctx.globalCompositeOperation = 'destination-out';
+            discs(ctx, [[x, y, r]]);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.lineWidth = 0.028;
+            ctx.beginPath();
+            ctx.arc(x, y, r - 0.014, side < 0 ? PI * 0.98 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 2.02);
+            ctx.stroke();
+        }
+        return;
+    }
+    ctx.strokeStyle = land.snow > 0.5 ? 'rgb(118, 106, 104)' : 'rgb(98, 72, 52)';
+    branches();
+    if (land.treeAlpha > 0) {
+        const leaf = mixRgb(land.tree || land.nearHill, land.nearHill, 0.25);
+        ctx.fillStyle = rgbCss(leaf.map(v => v * 0.74), land.treeAlpha);
+        discs(ctx, TREE_CROWN);
+        ctx.fillStyle = rgbCss(leaf.map(v => v * 0.92), land.treeAlpha);
+        discs(ctx, TREE_CROWN.map(([x, y, r]) => [x - r * 0.12, y - r * 0.18, r * 0.72]));
+    }
+}
+
+// The field trees lean from the foot, each to its own rhythm
+function drawFieldTrees(p, season, kind, strength) {
+    const ctx = drawingContext;
+    const scale = pixelDensity();
+    fieldTrees(p).forEach(([x, foot, tall], i) => {
+        const copy = (name, key, land, light, alpha) => {
+            const art = landCanvas(name + i, key, tall * 1.2, tall * 1.15, c => paintFieldTree(c, tall, land(), light));
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(art, -tall * 0.6, -tall * 1.1, art.width / scale, art.height / scale);
+        };
+        ctx.save();
+        ctx.translate(x, foot);
+        ctx.transform(1, 0, -windLean(x, 0.9, i * 2.1) * 0.075, 1, 0, 0);
+        copy('tree', season, seasonPalette, null, 1);
+        if (air && air.dust > 0) copy('treeDust', season, dustedPalette, null, air.dust);
+        if (strength > 0.01) copy('treeLight', [season, kind].join(), seasonPalette, kind, strength);
+        ctx.restore();
+    });
+}
+
+// calm: 0 leaves out the grass that moves, 1 only the tall tufts, 2 nothing
+function paintNearLand(ctx, p, land, calm) {
     const shade = (c, by) => rgbCss(c.map(v => min(255, v * by)));
     const soil = mixRgb(land.soil, [225, 232, 240], land.snow * 0.06).map(v => v * 0.84); // Darker than the pots
     const crop = mixRgb(mixRgb(land.grass, land.nearHill, 0.55), [214, 214, 170], 0.14); // Quieter than the plants in front
@@ -1826,12 +2028,10 @@ function paintNearLand(ctx, p, land) {
         ctx.fill();
     }
 
-    const hedge = mixRgb(land.snow > 0.5 ? [150, 164, 172] : land.farHill, land.grass, 0.25);
+    const hedge = hedgeColour(land);
     hedges(p).forEach(spots => {
         ctx.fillStyle = shade(hedge, 0.56);
         discs(ctx, spots.map(([x, y, r, q]) => [x, y + r * 0.3, r, q]));
-        ctx.fillStyle = shade(hedge, land.snow > 0.5 ? 1.25 : 0.8);
-        discs(ctx, spots.map(([x, y, r, q]) => [x, y - r * 0.12, r * 0.8, q]));
     });
 
     // Grass verge
@@ -1884,23 +2084,7 @@ function paintNearLand(ctx, p, land) {
     ctx.fillStyle = shade(soil, 0.66);
     discs(ctx, clods(1));
 
-    // Grass: short along the edge, and a few taller tufts between the trays and at the ends
-    const tall = 1 - land.snow * 0.35;
-    const tufts = [];
-    for (let i = 0; i <= p.slots; i++) tufts.push([p.slotW * i, i % p.slots ? 0.7 : 1.15, i]);
-    for (let x = p.slotW * (p.slots + 1), i = 20; x < width + p.slotW; x += p.slotW, i++) tufts.push([x, 0.9, i]);
-    ctx.lineCap = 'round';
-    [0.7, 0.92, 1.16].forEach((by, n) => {
-        ctx.strokeStyle = shade(land.grass, by);
-        ctx.lineWidth = 1.5 * p.k;
-        ctx.beginPath();
-        for (let i = n; i * 9 < width; i += 3) grassBlades(ctx, i * 9, bedEdge(p, i * 9) + 2, (6 + fxNoise(8, i) * 4) * p.k * tall, 2, i);
-        ctx.stroke();
-        ctx.lineWidth = 2.1 * p.k;
-        ctx.beginPath();
-        for (let [x, size, i] of tufts) grassBlades(ctx, x + (n - 1) * 5 * p.k, bedEdge(p, x) + 5 * p.k, 22 * p.k * size * tall, 5 - n, 60 + i * 3 + n);
-        ctx.stroke();
-    });
+    paintGrass(ctx, p, land, calm ? [0, 1, 2] : [0, 1], calm > 1);
 
     // Blossom, fallen leaves or snow clumps in the grass
     land.litter.forEach((c, n) => {
@@ -1967,9 +2151,7 @@ function paintEdgeLight(ctx, p, kind, bare) {
     ctx.beginPath();
     [[0.8, 0], [0.8, -0.95], [0.53, -1.5], [0, -1.85]].forEach(([dx, dy]) => ctx.lineTo(p.barnX + side * dx * s, p.horizon + dy * s));
     ctx.stroke();
-    ctx.globalAlpha = 0.4;
-    hedges(p).forEach(spots => crowns(spots.map(([x, y, r, q]) => [x, y - r * 0.12, r * 0.8, q]), 1.3));
-    ctx.globalAlpha = 1;
+    hedgeTops(p).forEach(spots => hide(() => discs(ctx, spots)));
 
     // Shadows fall toward the viewer and away from the light
     const f = fence(p);
@@ -1995,6 +2177,20 @@ function paintEdgeLight(ctx, p, kind, bare) {
     ctx.beginPath();
     for (let x = 0; x <= width + 10; x += 10) ctx.lineTo(x, bedEdge(p, x) + 3 * p.k);
     ctx.stroke();
+}
+
+function paintHedgeLight(ctx, p, kind) {
+    const { side, rgb } = EDGE_LIGHT[kind];
+    ctx.strokeStyle = rgbCss(rgb, 0.36);
+    ctx.lineWidth = 1.3;
+    for (let spots of hedgeTops(p)) for (let [x, y, r, q] of spots) {
+        ctx.globalCompositeOperation = 'destination-out';
+        discs(ctx, [[x, y, r, q]]);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.beginPath();
+        ctx.ellipse(x, y, max(1, r - 0.7), max(1, r * q - 0.7), 0, side < 0 ? PI * 1.02 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 1.98);
+        ctx.stroke();
+    }
 }
 
 // Which edge light shows at this moment, and how strongly. They change over while both are out.
@@ -2035,6 +2231,78 @@ function drawPlantShadows(g) {
     ctx.restore();
 }
 
+// === SMALL LIFE ===
+// A flock crosses the sky at most dawns. Its place comes from the sun's, so it waits while the game does.
+function drawBirds(p, sky) {
+    if (!air || reducedMotion.matches || fxLoad.level >= FX_LEVELS) return;
+    const lap = floor(dayNightCycle / TWO_PI + 0.5);
+    const along = (dayNightCycle - lap * TWO_PI + 0.3) / 1.3; // 0..1, about five seconds
+    if (along <= 0 || along >= 1 || fxNoise(52, lap) < 0.25) return;
+    const level = smooth01(along / 0.2) * smooth01((1 - along) / 0.25) * (1 - min(1, air.rain / 0.3)) * (1 - air.frost) * (1 - air.fog * 0.6);
+    if (level <= 0) return;
+    const ctx = drawingContext;
+    const dir = air.wind < 0 ? -1 : 1;
+    const size = constrain(p.horizon / 45, 3, 7);
+    const room = p.centre * 2;
+    const x = room / 2 + dir * room * (along * 0.5 - 0.3);
+    const y = growingLayout().plantArea.y - growingLayout().field.y + max(size * 3, (p.horizon - p.far) * (0.42 + fxNoise(54, lap) * 0.25) * (room < width ? 1 : 0.2)) - along * size * 2;
+    ctx.globalAlpha = level * 0.75;
+    ctx.strokeStyle = rgbCss(mixRgb([52, 48, 74], sky.low, 0.15));
+    ctx.lineWidth = max(1, size * 0.24);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+        const back = ceil(i / 2), side = i % 2 ? 1 : -1;
+        const bx = x - dir * (back * size * 2.6 + fxNoise(55, i) * size), by = y + side * back * size * 1.1 + fxNoise(56, i) * size;
+        const wing = size * (0.25 + 0.5 * sin(airTime * 8 + i * 1.3));
+        ctx.moveTo(bx - size, by - wing);
+        ctx.quadraticCurveTo(bx - size * 0.4, by - wing * 0.4 - size * 0.15, bx, by);
+        ctx.quadraticCurveTo(bx + size * 0.4, by - wing * 0.4 - size * 0.15, bx + size, by - wing);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+}
+
+// Fireflies come out on clear evenings, most of all in summer and never in winter
+function fireflyLevel() {
+    if (weather.current !== 'clear' || weather.cloudCover >= 0.5) return 0;
+    const height = sin(dayNightCycle);
+    const hour = cos(dayNightCycle) <= 0 ? smooth01((0.15 - height) / 0.35) : smooth01((-height - 0.55) / 0.3);
+    return hour * [0.7, 1, 0.4, 0][seasonIndex()];
+}
+
+function paintGlow(ctx) {
+    const g = ctx.createRadialGradient(12, 12, 0, 12, 12, 12);
+    g.addColorStop(0, 'rgba(255, 255, 214, 1)');
+    g.addColorStop(0.16, 'rgba(238, 255, 130, 0.95)');
+    g.addColorStop(0.4, 'rgba(206, 240, 80, 0.28)');
+    g.addColorStop(1, 'rgba(190, 230, 70, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 24, 24);
+}
+
+// Behind the plants, in the gaps between them
+function drawFireflies(p) {
+    if (!air || air.fireflies <= 0 || fxLoad.level >= FX_LEVELS) return;
+    const ctx = drawingContext;
+    const glow = landCanvas('glow', '', 24, 24, paintGlow);
+    const still = reducedMotion.matches;
+    const count = ceil(13 * air.fireflies * fxShare());
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < count; i++) {
+        const n = k => fxNoise(57 + k, i);
+        const shine = still ? 0.7 : smooth01(sin(airTime * (0.8 + n(0) * 0.7) + i * 2.4) * 1.3 + 0.2);
+        if (shine <= 0) continue;
+        const x = constrain(p.slotW * (i % (p.slots + 1) + (n(1) - 0.5) * 0.4) + sin(airTime * 0.5 + i) * p.slotW * 0.08, 12, p.centre * 2 - 12);
+        const y = lerp(p.horizon - p.far * 0.15, p.bed - 6, n(2)) + sin(airTime * 0.8 + i * 3) * 6;
+        const size = (17 + n(3) * 9) * p.k;
+        ctx.globalAlpha = shine * min(1, air.fireflies * 1.4);
+        ctx.drawImage(glow, x - size / 2, y - size / 2, size, size);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+}
+
 // Everything is placed by fixed noise, so nothing flickers. Only the sky, clouds, haze and weather
 // are drawn anew each frame.
 function drawOutdoorScene() {
@@ -2046,6 +2314,9 @@ function drawOutdoorScene() {
     const drift = reducedMotion.matches ? 0 : gameTime;
     const horizon = p.horizon;
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, p.h); // Clouds stay out of the top bar
+    ctx.clip();
 
     // Sky, greyer under cloud
     const grey = mixRgb([150, 160, 172], sky.light, 0.3).map((v, i) => v * sky.light[i] / 255);
@@ -2114,12 +2385,28 @@ function drawOutdoorScene() {
         ctx.stroke();
     }
 
+    // A low bank of cloud far off, slower than the clouds overhead
+    if (fxLoad.level < FX_LEVELS) {
+        ctx.fillStyle = rgbCss(mixRgb(mixRgb(low, [255, 255, 255], 0.45), [168, 177, 190], cover * 0.7), 0.22 + cover * 0.2);
+        ctx.beginPath();
+        const wide = max(150, width * 0.24);
+        for (let i = 0; i < 4; i++) {
+            const x = drifted(i * (width + wide * 2) / 4 + fxNoise(58, i) * wide * 0.5, 5, width + wide * 2) - wide;
+            const y = horizon - p.far * (0.84 + fxNoise(59, i) * 0.22);
+            for (let [dx, dy, w, h] of [[0, 0, 0.5, 0.1], [-0.24, -0.05, 0.2, 0.09], [0.04, -0.09, 0.22, 0.12], [0.27, -0.04, 0.17, 0.08]]) {
+                ctx.moveTo(x + (dx + w) * wide, y + dy * wide);
+                ctx.ellipse(x + dx * wide, y + dy * wide, w * wide, h * min(wide, p.far * 1.8), 0, 0, TWO_PI);
+            }
+        }
+        ctx.fill();
+    }
+
     // Clouds: more, denser and greyer as cover rises. drawSceneLight tints them later.
     ctx.fillStyle = rgbCss(mixRgb([255, 255, 255], [168, 177, 190], cover), 0.45 + cover * 0.4);
     for (let i = 0; i < 8; i++) {
         ctx.globalAlpha = constrain(3 + cover * 5 - i, 0, 1); // Later clouds fade in with cover
         if (!ctx.globalAlpha) break;
-        const x = (i * 0.37 % 1 * (width + 200) + drift * 0.4) % (width + 200) - 100;
+        const x = drifted(i * 0.37 % 1 * (width + 200), 15 + i % 3 * 3, width + 200) - 100;
         const y = 45 * size + sin(i * 2.5) * min(32, horizon * 0.12);
         ctx.beginPath();
         for (let [dx, dy, w, h] of [[0, 0, 45, 22], [-32, 8, 34, 18], [32, 8, 34, 18], [-14, -9, 28, 18], [16, -7, 28, 17]]) {
@@ -2129,6 +2416,7 @@ function drawOutdoorScene() {
         ctx.fill();
     }
     ctx.globalAlpha = 1;
+    drawBirds(p, sky);
 
     // Far land, softened by the colour of the air in front of it
     const land = [landKey(p), landSeason()].join();
@@ -2147,20 +2435,41 @@ function drawOutdoorScene() {
     hillPath(ctx, p, 0);
     ctx.fill();
 
-    // Fields, fence and bed
-    drawLandLayer('near', land, nearTop, p.h, c => paintNearLand(c, p, seasonPalette()));
-    if (air && air.dust > 0) {
+    if (fxLoad.level < 1) drawPrecipitation({ x: 0, y: 0, w: width, h: horizon + p.mid * 0.2 }, 'back');
+
+    // Fields, fence and bed. The hedges' tops move over them, and so does the grass unless it is still.
+    const still = reducedMotion.matches || fxLoad.level >= 2;
+    const calm = still ? 2 : min(1, fxLoad.level);
+    const nearKey = [land, calm].join();
+    const hedgeTop = horizon - p.mid * 0.2, hedgeFoot = horizon + p.mid * 0.36;
+    const stir = still ? 0 : windLean(width / 2, 1.3, 0.7) * 1.3 * p.k;
+    const dusted = paint => {
+        if (!air || air.dust <= 0) return;
         ctx.globalAlpha = air.dust;
-        drawLandLayer('nearDust', land, nearTop, p.h, c => paintNearLand(c, p, dustedPalette()));
+        paint(dustedPalette);
         ctx.globalAlpha = 1;
-    }
+    };
+    const fields = (name, palette) => drawLandLayer(name, nearKey, nearTop, p.h, c => paintNearLand(c, p, palette(), calm));
+    const tops = (name, palette) => drawLandLayer(name, land, hedgeTop, hedgeFoot, c => paintHedgeTops(c, p, palette()), stir);
+    fields('near', seasonPalette);
+    dusted(palette => fields('nearDust', palette));
+    tops('hedge', seasonPalette);
+    dusted(palette => tops('hedgeDust', palette));
     const [kind, strength] = edgeLight(sky);
     if (strength > 0.01) {
         const bare = seasonPalette().treeAlpha < 0.5;
         ctx.globalAlpha = strength;
         drawLandLayer('light', [landKey(p), kind, bare].join(), farTop, p.feet, c => paintEdgeLight(c, p, kind, bare));
+        drawLandLayer('hedgeLight', [landKey(p), kind].join(), hedgeTop, hedgeFoot, c => paintHedgeLight(c, p, kind), stir);
         ctx.globalAlpha = 1;
     }
+    drawFieldTrees(p, land, kind, strength);
+    if (!still) {
+        const now = seasonPalette();
+        const grass = air && air.dust > 0 ? mixRgb(now.grass, dustedPalette().grass, air.dust) : now.grass;
+        paintGrass(ctx, p, { grass, snow: max(now.snow, air ? air.dust * 0.75 : 0) }, calm ? [] : [2], true, (x, i) => windLean(x, 2.1, i * 0.9));
+    }
+    drawFireflies(p);
     ctx.restore();
 
     // Every dawn has a little mist lying in the fields. Humid ones have fog as well.
@@ -2533,7 +2842,8 @@ class Plant {
 
         // Gentle sway: nothing at the soil, most at the tip, never wider than the leaves reach
         const reach = this.width * (this.location === 'outdoor' ? 0.06 : 0.035);
-        const sway = t ? (sin(t * 1.1 + seed) * 0.7 + sin(t * 0.53 + seed * 2) * 0.3) * reach : 0;
+        const sway = !t ? 0 : reach * (this.location === 'outdoor' ? constrain(windLean(this.x, 1.1, seed), -1, 1)
+            : sin(t * 1.1 + seed) * 0.7 + sin(t * 0.53 + seed * 2) * 0.3);
         const bend = y => sway * pow(constrain(-y / this.height, 0, 1), 1.5);
         const view = { cues, seed, budget, light, lit, t, bend, shape: this.shape() };
 
@@ -5820,8 +6130,10 @@ let badFrames = 0;
 
 function draw() {
     const styles = window.p5.instance._styles.length;
+    const began = performance.now();
     try {
         drawFrame();
+        fxLoad.work += (performance.now() - began - fxLoad.work) * 0.05;
         if (badFrames >= TROUBLE_FRAMES) document.getElementById('trouble').hidden = true;
         badFrames = 0;
     } catch (e) {
