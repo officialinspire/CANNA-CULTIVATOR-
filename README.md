@@ -57,7 +57,7 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - Enhanced sky with better day/night gradients
 
 ### Day, Night and Seasons
-- Dawn, day, dusk and night follow the same light cycle that outdoor plants grow by
+- Dawn, day, dusk and night follow the same light cycle that outdoor plants grow by, 25 seconds from one sunrise to the next
 - Four seasons, **10 in-game days each**, in the order spring, summer, autumn, winter
 - The top bar shows the current phase and season
 - Seasons change the scenery only: weather, frost, growth and prices are the same all year
@@ -279,7 +279,7 @@ Players with the game installed get an update only when that list changes. `node
 
 Music follows the game: one track for the title, one for the strain screens and Genetics Lab, and others for day, night, outdoor rain and outdoor frost or snow. Tracks cross over gently and pick up where they left off. In the field each plays for at least 45 seconds, so it can lag behind a quick change of sky or weather. `assets/music/README.md` lists them.
 
-Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. A rooster crows at each sunrise. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
+Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. Some sunrises bring songbirds, a dove, a breeze through the grass or, rarely, a distant rooster; many are quiet. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 
 ## 🏆 Achievements
 

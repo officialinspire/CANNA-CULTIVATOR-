@@ -1,11 +1,13 @@
 """Makes every clip in this folder from noise and sine waves. No recordings or samples are used.
 
-    python3 make-clips.py      (needs numpy, and ffmpeg with libmp3lame on the PATH)
+    python3 make-clips.py              (needs numpy, and ffmpeg with libmp3lame on the PATH)
+    python3 make-clips.py dove grass   (writes only these)
 
 The game does not run this. It is here to show where the sounds come from and to change them.
 """
 import os
 import subprocess
+import sys
 import numpy as np
 
 SR = 44100
@@ -150,6 +152,57 @@ def rooster():
     return room(out, 0.2, 2.2)  # Calling from the far side of the field
 
 
+# --- Dawn: one of these, or nothing, as the sun rises ---
+def soften(track, cutoff):
+    """Distance takes the top off a sound."""
+    f = np.fft.rfftfreq(track.shape[1], 1 / SR)
+    return np.fft.irfft(np.fft.rfft(track) / (1 + (f / cutoff) ** 4), track.shape[1])
+
+
+def songbirds():
+    """Two small birds: a wren's run and trill, and a slower answer from further off."""
+    out = np.zeros((2, int(3.1 * SR)))
+    run = [(3300, 3900, 0.07, 0.05), (4100, 3600, 0.06, 0.05), (3500, 4300, 0.09, 0.07)]
+    trill = [(4300 - 25 * k, 3700 - 25 * k, 0.042, 0.022) for k in range(9)]
+    reply = [(2700, 3150, 0.15, 0.07), (3150, 2650, 0.13, 0.09), (2900, 3300, 0.19, 0.05)]
+    add(out, 0.05, chirp(run + trill), 0.5, -0.45)
+    add(out, 1.35, chirp(reply), 0.34, 0.6)
+    add(out, 2.15, chirp(run[:2]), 0.2, -0.4)
+    return room(soften(out, 6500), 0.4, 1.8)
+
+
+def dove():
+    """A mourning dove: a coo that lifts and falls, then two level ones."""
+    out = np.zeros((2, int(4.3 * SR)))
+    for at, dur, pitch, loud in ((0.05, 0.36, ((0, 455), (1, 500)), 0.55), (0.44, 0.85, ((0, 520), (0.22, 640), (0.5, 540), (1, 480)), 1),
+                                 (1.62, 0.62, ((0, 470), (0.3, 492), (1, 462)), 0.8), (2.6, 0.7, ((0, 466), (0.3, 488), (1, 452)), 0.7)):
+        t = seconds(dur)
+        f = curve([(x * dur, y) for x, y in pitch], t) * (1 + 0.004 * np.sin(TAU * 5.5 * t))
+        phase = TAU * np.cumsum(f) / SR
+        voice = np.sin(phase) + 0.1 * np.sin(2 * phase + 0.4) + 0.035 * np.sin(3 * phase)
+        add(out, at, (voice + band(len(t), 350, 900) * 0.035) * ease(t, 0.09, dur * 0.5), loud, 0.25)
+    return room(out, 0.28, 2.0)
+
+
+def grass():
+    """One soft breath of wind crossing the field, with the blades brushing as it passes."""
+    t = seconds(4.2)
+    out = []
+    for side in range(2):
+        gust = np.exp(-((t - 1.75 - side * 0.35) / 0.85) ** 2) + 0.4 * np.exp(-((t - 3.0 - side * 0.2) / 0.5) ** 2)
+        rustle = np.clip(1 + 0.35 * band(len(t), 4, 14), 0.2, 2)
+        out.append(band(len(t), 220, 800) * 0.35 * gust + band(len(t), 1500, 5200) * 0.3 * gust ** 1.5 * rustle)
+    return np.stack(out) * ease(t, 0.5, 0.9)
+
+
+def far_rooster():
+    """The same crow from a farm over the hill."""
+    near = rooster()
+    out = np.zeros((2, near.shape[1] + int(0.8 * SR)))
+    out[:, :near.shape[1]] = near
+    return room(soften(out, 1900), 0.45, 3.2)
+
+
 def ice():
     out = np.zeros((2, int(1.7 * SR)))
     for _ in range(150):  # Crackle that gathers, then thins out
@@ -259,6 +312,8 @@ def loudness(path):
 
 
 def save(name, audio, rate, loop=False, mono=False):
+    if sys.argv[1:] and name not in sys.argv[1:]:
+        return
     if loop:
         lead = int(LEAD * SR)
         audio = np.concatenate([audio[:, -lead:], audio, audio[:, :lead]], axis=1)
@@ -285,7 +340,11 @@ if __name__ == '__main__':
     save('rain', rain(), '80k', loop=True)
     save('blizzard', blizzard(), '64k', loop=True)
     save('field', field(), '64k', loop=True)
-    for make in (rooster, ice, water, spray, snip, sale, achievement):
-        save(make.__name__, make(), '64k', mono=make in (rooster, spray, snip))
+    rooster()  # Kept in this place so that the clips after it come out as they were
+    for make in (ice, water, spray, snip, sale, achievement):
+        save(make.__name__, make(), '64k', mono=make in (spray, snip))
     for make in (reject, click, notice):
         save(make.__name__, make(), '48k', mono=True)
+    for name, make in (('songbirds', songbirds), ('dove', dove), ('grass', grass), ('rooster', far_rooster)):
+        rng = np.random.default_rng(len(name) * 7)  # Each on its own, so adding one changes no other
+        save(name, make(), '64k', mono=name in ('dove', 'rooster'))
