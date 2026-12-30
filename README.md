@@ -135,7 +135,7 @@ On very narrow screens, **More** pages through the care buttons.
 ### Farm Store:
 - **Supplies**: what you have, the pack size and the price
 - **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
-- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed
+- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed. The *fifth tray* ($15,000) lets you grow five plants at once instead of four, indoors and outdoors
 - **Market**: the Harvest Market. The base buyer takes any harvest at its normal price, with no limit. Sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
   - Two more buyers at a time each want one thing: high quality, a strain you have unlocked, or FROST+. They pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer

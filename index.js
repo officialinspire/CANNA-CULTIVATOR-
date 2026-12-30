@@ -13,7 +13,8 @@ const newPlayer = () => ({
         pesticide: 5,
         water: 100,
         lights: { type: 'basic', power: 100 },
-        frostCover: false
+        frostCover: false,
+        extraTray: false
     },
     harvestedWeed: [], // Batches: {id, strain, amount, quality, price}. An id is never used twice in a run
     nextBatch: 1,
@@ -25,7 +26,9 @@ const newPlayer = () => ({
 let player = newPlayer();
 
 let plants = [];
-let maxPlants = 4;
+const BASE_TRAYS = 4;
+// How many plants fit: worked out from the upgrade in the player's save, and stored nowhere else
+const trayCount = (inventory = player.inventory) => BASE_TRAYS + (inventory.extraTray === true ? 1 : 0);
 let gameTime = 0;
 let dayNightCycle = 0;
 let timeSpeed = 0.25; // Slowed down even more for relaxed gameplay (was 0.3)
@@ -2534,9 +2537,12 @@ class Plant {
         if (cues.lacking) tags.push([`LOW ${cues.lacking}`, [245, 235, 120], [50, 40, 0]]);
         if (cues.watered || cues.soaked) tags.push(['WET', [70, 150, 215], [255, 255, 255]]);
         const b = this.bounds();
-        const w = 40 * unit, h = 15 * unit;
+        const h = 15 * unit;
         textFont(UI_FONT);
         textAlign(CENTER, CENTER);
+        // Wide enough for its words at the smallest size, which matters most with five narrow slots
+        textSize(9);
+        const w = min(this.slotW - 2, max(40 * unit, ...tags.slice(0, 3).map(([word]) => textWidth(word) + 8)));
         tags.slice(0, 3).forEach(([word, bg, ink], i) => {
             const x = b.x - this.x + 1, y = b.y - this.y + i * (h + 2);
             stroke(0, 150);
@@ -3323,7 +3329,7 @@ function updateWeather() {
 // unreadable, and only the player can choose to replace those.
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
-const SAVE_VERSION = 3; // 1: saves without a version, run id or revision. 2: harvest batches without ids
+const SAVE_VERSION = 4; // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -3386,7 +3392,7 @@ function normalizeSave(data, raw) {
     need(Array.isArray(stock.seeds) && stock.seeds.every(seed => object(seed) && known(seed.strain)), 'seeds');
     need(Array.isArray(from.harvestedWeed) && from.harvestedWeed.every(weed => object(weed) && known(weed.strain)), 'harvest');
     need(Array.isArray(from.unlockedStrains), 'strains');
-    need(Array.isArray(data.plants) && data.plants.length <= maxPlants &&
+    need(Array.isArray(data.plants) && data.plants.length <= trayCount(stock) &&
         data.plants.every(plant => object(plant) && known(plant.strain) && object(plant.nutrients)), 'plants');
 
     const start = newPlayer();
@@ -3398,7 +3404,8 @@ function normalizeSave(data, raw) {
             pesticide: num(stock.pesticide, 0),
             water: num(stock.water, 0),
             lights: { type: stock.lights.power >= 150 ? 'advanced' : 'basic', power: num(stock.lights.power, 100, 100, 150) },
-            frostCover: stock.frostCover === true
+            frostCover: stock.frostCover === true,
+            extraTray: stock.extraTray === true
         },
         harvestedWeed: from.harvestedWeed.map(weed => ({
             id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
@@ -6035,7 +6042,7 @@ function growingLayout() {
 // last window size produced, so any save fits any window.
 function layoutPlants(area) {
     const m = metrics();
-    const slots = max(maxPlants, plants.length);
+    const slots = max(trayCount(), plants.length);
     const slotW = area.w / slots;
     const labelH = 44 * m.k;
     plants.forEach((plant, i) => {
@@ -6350,7 +6357,7 @@ function setupGrowingButtons(g) {
 
     const ready = plant && plant.stage === 'harvest';
     const waiting = plants.filter(p => p.stage === 'harvest').length;
-    const full = growing >= maxPlants;
+    const full = growing >= trayCount();
     const manage = [
         action('harvest', '✂️ Harvest',
             ready ? (plant.gender === 'female' ? `${plant.yield}g ready` : 'Seeds ready')
@@ -6358,8 +6365,8 @@ function setupGrowingButtons(g) {
             ready ? null : plant ? `${plant.strain} is not ready: ${plantProgress(plant)}% grown`
                 : waiting ? 'Select the ready plant first' : 'No plant is ready to harvest',
             () => harvestPlant(plant), ready ? 'primary' : 'secondary'),
-        action('plant', '🌱 Plant', full ? `Full ${growing}/${maxPlants}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
-            full ? `All ${maxPlants} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
+        action('plant', '🌱 Plant', full ? `Full ${growing}/${trayCount()}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
+            full ? `All ${trayCount()} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
             plantNewSeed, growing ? 'secondary' : 'primary'),
         action('shop', '🏪 Store', player.harvestedWeed.length ? `${player.harvestedWeed.length} to sell` : 'Supplies', null, openStore)
     ];
@@ -6625,7 +6632,7 @@ const SUPPLIES = [
     { name: 'Pest spray', icon: '🔫', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
 ];
 
-// Each is bought once and lasts the whole game. place: where it does its work
+// Each is bought once and lasts the whole game. place: where it does its work, or null for both places
 const UPGRADES = [
     {
         id: 'lights', name: 'Better lights', icon: '💡', cost: 200, place: 'indoor',
@@ -6638,6 +6645,12 @@ const UPGRADES = [
         effect: `Cuts frost damage by ${100 - FROST.coverDamage * 100}%. Plants still gather FROST+ exposure at full speed.`,
         owned: inv => inv.frostCover,
         give: inv => { inv.frostCover = true; }
+    },
+    { // Three or four good starter harvests ($3,900 to $4,900 each), or two of a strain bred from them
+        id: 'tray', name: 'Fifth tray', icon: '🪴', cost: 15000, place: null,
+        effect: `Adds a tray, so you can grow ${BASE_TRAYS + 1} plants at once instead of ${BASE_TRAYS}.`,
+        owned: inv => inv.extraTray,
+        give: inv => { inv.extraTray = true; }
     }
 ];
 
@@ -6939,7 +6952,7 @@ function drawUpgrades(area) {
     drawStoreFooter(grid, page);
 }
 
-const upgradePlace = item => `${item.place}s${item.place === growLocation ? ', where you are' : ` only, you are ${growLocation}s`}`;
+const upgradePlace = item => !item.place ? 'indoors and outdoors' : `${item.place}s${item.place === growLocation ? ', where you are' : ` only, you are ${growLocation}s`}`;
 
 function confirmUpgrade(item) {
     openModal({
@@ -7411,7 +7424,7 @@ function nextMove(step) {
             : `Move ${place}s from the pause menu, then plant there.`
     });
     const plant = (name, count) => ({
-        text: plants.length >= maxPlants ? `Every tray is full. Harvest one, then plant ${name}.` : `Plant ${plural(count, `${name} seed`)}.`
+        text: plants.length >= trayCount() ? `Every tray is full. Harvest one, then plant ${name}.` : `Plant ${plural(count, `${name} seed`)}.`
     });
     const { strain } = step;
 
