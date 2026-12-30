@@ -5196,6 +5196,10 @@ function guardRepeats(by, limit = REPEAT_MS) {
 function isRepeat(by) {
     const g = repeatGuard, now = performance.now();
     if (!g || now >= g.until) return false;
+    if (g.key && by.key && by.key !== g.key) { // Moving on to another control ends it
+        repeatGuard = null;
+        return false;
+    }
     const same = g.all || (by.key ? by.key === g.key
         : g.x !== undefined && dist(by.x, by.y, g.x, g.y) <= (g.reach || REPEAT_REACH));
     if (same) g.until = min(now + REPEAT_MS, g.limit);
