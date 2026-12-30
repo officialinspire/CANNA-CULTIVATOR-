@@ -127,10 +127,16 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 ### Management buttons:
 1. ✂️ **Harvest** - Turns amber when the selected plant is ready
 2. 🌱 **Plant** - Plant a seed in a free tray
-3. 🏪 **Shop** - Buy supplies and sell your harvest
+3. 🏪 **Store** - Buy supplies, seeds and upgrades, and sell your harvest
 
 An action that would do nothing, such as watering a full plant, is refused and costs nothing.
 On very narrow screens, **More** pages through the care buttons.
+
+### Farm Store:
+- **Supplies**: what you have, the pack size and the price
+- **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
+- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%. The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed
+- **Sell**: sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
 
 ### Genetics Lab (pause menu):
 - Put two harvest-stage plants in the parent slots. One is enough to see every strain it can make.
@@ -162,7 +168,8 @@ On very narrow screens, **More** pages through the care buttons.
 ### Economic Balance:
 - Spray bottle watering: **50% cheaper** (5 vs 10 water)
 - Frost-resistant weed: **Extra $5/gram**
-- Light upgrades: **$200** for 150% power
+- Light upgrade: **$200** for 150% power
+- Frost cover: **$150**, halves frost damage outdoors
 - Balanced resource costs
 
 ## 🚀 Pro Tips
@@ -236,7 +243,7 @@ On very narrow screens, **More** pages through the care buttons.
 
 **Save game** in the pause menu writes to the one save slot in your browser. **Continue** on the title shows the day, money and plants it holds. Saving over a different game, or leaving with unsaved progress, asks first.
 
-Once a game holds the slot it also saves itself, quietly, after planting, harvesting, selling, breeding, upgrading lights or earning an achievement, and when you pause or leave the page. A new game takes an empty slot by itself. If another game is saved there, that one stays untouched until you choose **Save game** and confirm.
+Once a game holds the slot it also saves itself, quietly, after planting, harvesting, buying, selling, breeding or earning an achievement, and when you pause or leave the page. A new game takes an empty slot by itself. If another game is saved there, that one stays untouched until you choose **Save game** and confirm.
 
 If the game is open in two tabs, only the tab that saved last keeps saving. The other tells you, and asks before replacing the newer save.
 
@@ -274,7 +281,7 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 |---|---|
 | First Roots | Plant your first seed |
 | First Harvest | Harvest a mature plant |
-| Open for Business | Sell a harvest at the shop |
+| Open for Business | Sell a harvest at the store |
 | Lamp Light | Harvest a plant grown indoors |
 | Field Day | Harvest a plant grown outdoors |
 | Cold Snap | Harvest a FROST+ plant |
@@ -321,7 +328,7 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 - Basic growing mechanics
 - 3 starter strains
 - Indoor/outdoor locations
-- Shop system
+- Farm Store with supplies, seeds, upgrades and sales
 
 ## 🔮 Coming Soon
 

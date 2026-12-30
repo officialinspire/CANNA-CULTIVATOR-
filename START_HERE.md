@@ -39,7 +39,7 @@ You now have a complete cannabis cultivation simulator game with extensive docum
 - Pest management system
 - Water management
 - Day/night cycles
-- Shop system for buying/selling
+- Farm Store for buying and selling
 - Multiple plant growing (up to 4 simultaneously)
 - Beautiful 2D cannabis plant graphics with:
   - Serrated fan leaves with 5 to 9 leaflets
