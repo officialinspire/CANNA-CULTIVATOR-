@@ -12,12 +12,17 @@
 - Scenery only: plants still need watering
 
 ### Frost and Snow (Outdoor)
-- Drifting flakes at two depths and a light dusting that melts away after the frost
+- Drifting flakes at three depths, then a light dusting that settles and melts away after the frost
 - **DANGEROUS**: Can damage plants over time
 - **OPPORTUNITY**: Can create special frost-resistant genetics
 - ❄️ and a frost warning in the top bar
 
-Weather fades in and out, holds while paused, and is still but visible with reduced motion.
+### Wind (Outdoor)
+- One wind moves the clouds, fog, rain, snow, trees, hedges, grass and plants, each at its own pace
+- It is stronger in rain and frost and in the cooler seasons, turns every few days, and now and then a gust crosses the field
+- Birds cross the sky at some dawns, and fireflies come out on clear evenings from spring to autumn
+
+Weather fades in and out, holds while paused, and is still but visible with reduced motion. If frames run late for a while, these effects thin out first and return once the game is smooth again.
 
 ### Spray Bottle (Indoor)
 - **20 particle water spray** per use
