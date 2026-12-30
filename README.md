@@ -109,7 +109,7 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 
 ### UI Enhancements:
 - **Top bar**: cash, day and phase, weather (outdoor) or grow light (indoor), messages, Pause
-- **Plant panel**: strain, stage, health and the most urgent need, with a Details button on small screens
+- **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels, with a Stats button for the rest on small screens
 - **Frost damage %** in the plant details
 - **FROST+** badge for resistant plants
 - **Care and management buttons in separate groups**, each showing its cost or why it cannot be used

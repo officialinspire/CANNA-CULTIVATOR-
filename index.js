@@ -740,6 +740,9 @@ function plantLight(location) {
 }
 
 // What the plant should show right now. Thresholds match Plant.updateColor().
+const FEED_LETTERS = { nitrogen: 'N', phosphorus: 'P', potassium: 'K' };
+const lowestFeed = n => Object.keys(FEED_LETTERS).reduce((a, b) => n[b] < n[a] ? b : a);
+
 function plantCues(plant) {
     const sinceWater = gameTime - plant.lastWatered;
     const n = plant.nutrients;
@@ -751,7 +754,7 @@ function plantCues(plant) {
         rime: plant.location === 'outdoor' ? air ? air.dust : +frosty : 0, // 0..1, how white it looks
         dry: plant.water < 20,
         soaked: plant.water > 90,
-        lacking: n.nitrogen < 30 ? 'N' : n.phosphorus < 30 ? 'P' : n.potassium < 30 ? 'K' : null,
+        lacking: min(n.nitrogen, n.phosphorus, n.potassium) < 30 ? lowestFeed(n) : null, // The one the panel asks for
         pests: plant.pests > 40,
         weak: plant.health < 45,
         ready: plant.stage === 'harvest'
@@ -2098,7 +2101,7 @@ class Plant {
         // Pest increase - much slower
         if (random() < 0.0005) {
             this.pests = min(100, this.pests + random(3, 8));
-            addNotification(`[spray] Pests detected on ${this.strain}!`, 'warning');
+            addNotification(`[pests] Pests detected on ${this.strain}!`, 'warning');
         }
 
         this.updateFrost();
@@ -2129,7 +2132,7 @@ class Plant {
             addNotification(`[frost] ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
         }
         if (before < FROST.warnDamage && this.frostDamage >= FROST.warnDamage) {
-            addNotification(`[warm] Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
+            addNotification(`[frost] Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
         }
     }
 
@@ -2531,18 +2534,18 @@ class Plant {
         const tags = [];
         if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
         if (this.isFrostPlus()) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
-        if (cues.frost) tags.push(['FROST', [205, 232, 255], [15, 45, 80]]);
-        if (cues.dry) tags.push(['DRY', [225, 120, 45], [40, 15, 0]]);
-        if (cues.pests) tags.push(['PESTS', [215, 75, 65], [255, 255, 255]]);
-        if (cues.lacking) tags.push([`LOW ${cues.lacking}`, [245, 235, 120], [50, 40, 0]]);
-        if (cues.watered || cues.soaked) tags.push(['WET', [70, 150, 215], [255, 255, 255]]);
+        if (cues.frost) tags.push(['[frost] FROST', [205, 232, 255], [15, 45, 80]]);
+        if (cues.dry) tags.push(['[water] DRY', [225, 120, 45], [40, 15, 0]]);
+        if (cues.pests) tags.push(['[pests] PESTS', [215, 75, 65], [255, 255, 255]]);
+        if (cues.lacking) tags.push([`[${cues.lacking}] NEEDS ${FEED_LETTERS[cues.lacking]}`, [245, 235, 120], [50, 40, 0]]);
+        if (cues.watered || cues.soaked) tags.push(['[water] WET', [70, 150, 215], [255, 255, 255]]);
         const b = this.bounds();
         const h = 15 * unit;
         textFont(UI_FONT);
         textAlign(CENTER, CENTER);
         // Wide enough for its words at the smallest size, which matters most with five narrow slots
         textSize(9);
-        const w = min(this.slotW - 2, max(40 * unit, ...tags.slice(0, 3).map(([word]) => textWidth(word) + 8)));
+        const w = min(this.slotW - 2, max(40 * unit, ...tags.slice(0, 3).map(([word]) => wordsWidth(word) + 8)));
         tags.slice(0, 3).forEach(([word, bg, ink], i) => {
             const x = b.x - this.x + 1, y = b.y - this.y + i * (h + 2);
             stroke(0, 150);
@@ -2639,106 +2642,113 @@ const BUTTON_LOOKS = {
 };
 
 // === ICONS ===
-// One symbol for each action and state, used wherever it comes up, as line art on a 24 x 24 grid.
+// One symbol for each action, state and stat, used wherever it comes up, drawn like the plates of a
+// farm field guide: one line weight over a pale wash, kept within 2.5 to 21.5 of a 24 x 24 grid.
+// Each is 'silhouette|details': closed shapes that take the wash, then lines drawn over them.
 // Words can carry them: '[water] Water' draws the drop in front of the word, in fitText,
 // fitParagraph, drawStat, drawCardName and Button labels. A named strain gets its own badge instead.
-const FEED_BAG = 'M8 2.5H16M9 2.5L6.5 6.5H17.5L15 2.5M6.5 6.5C4 8 3.5 11 3.5 14C3.5 17.5 4 19.5 5 21.5H19C20 19.5 20.5 17.5 20.5 14C20.5 11 20 8 17.5 6.5';
-const SUN_DISC = 'M12 7.5A4.5 4.5 0 1 1 12 16.5A4.5 4.5 0 1 1 12 7.5';
-const CLOUD = 'M7 15.5A4 4 0 0 1 7 7.5A5.5 5.5 0 0 1 17.4 8.2A3.7 3.7 0 0 1 17.5 15.5Z';
 const MENU_ICONS = {
     // Places and menus
-    achievements: 'M7 4H17V9.5A5 5 0 0 1 7 9.5ZM7 5.5H3.5V7A3.5 3.5 0 0 0 7 10.5M17 5.5H20.5V7A3.5 3.5 0 0 1 17 10.5M12 14.5V18M8 20.5H16M9.5 20.5C9.5 19 10.5 18 12 18C13.5 18 14.5 19 14.5 20.5',
-    journal: 'M12 6.5C10 5 7 4.5 3 4.5V18.5C7 18.5 10 19 12 20.5C14 19 17 18.5 21 18.5V4.5C17 4.5 14 5 12 6.5V20.5',
-    settings: 'M3 7H12M18 7H21M3 17H6M12 17H21M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2M9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2',
-    store: 'M4 4H20L21.5 9.5H2.5ZM4.5 12.5V20.5H19.5V12.5M10 20.5V15H14V20.5M2.5 9.5A3.2 3.2 0 0 0 8.8 9.5A3.2 3.2 0 0 0 15.2 9.5A3.2 3.2 0 0 0 21.5 9.5',
-    indoor: 'M3 11.5L12 3.5L21 11.5M5.5 10V20.5H18.5V10M9.5 20.5V14.5H14.5V20.5',
-    outdoor: 'M2.5 20.5H21.5M12 20.5V13M12 16L9 13.5M12 3A5 5 0 0 1 16.5 6.5A4 4 0 0 1 15.5 14H8.5A4 4 0 0 1 7.5 6.5A5 5 0 0 1 12 3',
-    menu: 'M13 4H4.5V20H13M10 12H21M17 7.5L21.5 12L17 16.5',
+    achievements: 'M7 3.5H17V9.5A5 5 0 0 1 7 9.5Z|M7 5.5H3.5V7A3.5 3.5 0 0 0 7 10.5M17 5.5H20.5V7A3.5 3.5 0 0 1 17 10.5M12 14.5V20.5M7.5 20.5H16.5',
+    journal: 'M12 6.5C10 5 7 4.5 2.5 4.5V18.5C7 18.5 10 19 12 20.5C14 19 17 18.5 21.5 18.5V4.5C17 4.5 14 5 12 6.5Z|M12 6.5V20.5',
+    settings: 'M15 4.2A2.8 2.8 0 1 1 15 9.8A2.8 2.8 0 1 1 15 4.2ZM9 14.2A2.8 2.8 0 1 1 9 19.8A2.8 2.8 0 1 1 9 14.2Z|M2.5 7H12M18 7H21.5M2.5 17H6M12 17H21.5',
+    store: 'M4.5 3.5H19.5L21.5 9.5H2.5Z|M4.5 13V20.5H19.5V13M10 20.5V15.5H14V20.5M2.5 9.5A3.2 3.2 0 0 0 8.8 9.5A3.2 3.2 0 0 0 15.2 9.5A3.2 3.2 0 0 0 21.5 9.5',
+    indoor: 'M5.5 9.5L12 3.5L18.5 9.5V20.5H5.5Z|M2.5 12.2L5.5 9.5M21.5 12.2L18.5 9.5M9.5 20.5V14.5H14.5V20.5',
+    outdoor: 'M12 2.5A5 5 0 0 1 16.5 6.2A4 4 0 0 1 15.5 14H8.5A4 4 0 0 1 7.5 6.2A5 5 0 0 1 12 2.5Z|M2.5 20.5H21.5M12 20.5V9.5M12 13.5L9 11',
+    menu: '|M13 3.5H4.5V20.5H13M10 12H21M17 7.5L21.5 12L17 16.5',
     // Moving about
-    pause: 'M8 5V19M16 5V19',
-    play: 'M7 4L19.5 12L7 20Z',
-    back: 'M20.5 12H4M10.5 5.5L4 12L10.5 18.5',
-    prev: 'M15.5 4.5L8 12L15.5 19.5',
-    next: 'M8.5 4.5L16 12L8.5 19.5',
-    more: 'M4.5 12H5M11.75 12H12.25M19 12H19.5',
-    details: 'M9 6H20.5M9 12H20.5M9 18H20.5M3.8 6H4.2M3.8 12H4.2M3.8 18H4.2',
-    status: 'M2.5 12H7L10 5L14 19L17 12H21.5',
-    select: 'M5 3L19.5 10.5L13 13L10 20Z',
+    pause: '|M8 4.5V19.5M16 4.5V19.5',
+    play: 'M7 3.5L20 12L7 20.5Z|',
+    back: '|M20.5 12H4M10.5 5.5L4 12L10.5 18.5',
+    prev: '|M15.5 4.5L8 12L15.5 19.5',
+    next: '|M8.5 4.5L16 12L8.5 19.5',
+    more: '|M4.5 12H5M11.75 12H12.25M19 12H19.5',
+    details: '|M9 6H20.5M9 12H20.5M9 18H20.5M3.8 6H4.2M3.8 12H4.2M3.8 18H4.2',
+    status: '|M2.5 12H7L10 4.5L14 19.5L17 12H21.5',
+    select: 'M4.5 3L20 10.5L13 13L10 20.5Z|',
     // Saves and the app
-    save: 'M4 4H16.5L20 7.5V20H4ZM8 4V9H15V4M7.5 20V14H16.5V20',
-    install: 'M12 3V14.5M7 9.5L12 14.5L17 9.5M4 16V20.5H20V16',
-    export: 'M12 15V3.5M7 8.5L12 3.5L17 8.5M4 16V20.5H20V16',
-    restore: 'M4 12A8 8 0 1 0 7 5.8M7.5 2.5L6.5 6.5L10.5 7.5M12 8V12.5L15 14.5',
-    update: 'M20 11A8.2 8.2 0 0 0 5.5 7.5M4.5 3V8H9.5M4 13A8.2 8.2 0 0 0 18.5 16.5M19.5 21V16H14.5',
-    music: 'M9 17.5V5L20 3V15.5M6.2 14.7A2.8 2.8 0 1 1 6.2 20.3A2.8 2.8 0 1 1 6.2 14.7M17.2 12.7A2.8 2.8 0 1 1 17.2 18.3A2.8 2.8 0 1 1 17.2 12.7',
-    sound: 'M3 9V15H7L12 19.5V4.5L7 9ZM15.5 9A4 4 0 0 1 15.5 15M18 5.5A9 9 0 0 1 18 18.5',
-    ambience: 'M3 9H14A3 3 0 1 0 11 6M3 13.5H18.5A3 3 0 1 1 15.5 16.5M3 18H9.5',
-    vibration: 'M8 4H16V20H8ZM4.5 8V16M19.5 8V16M1.5 10V14M22.5 10V14',
-    // Growing
-    water: 'M12 2.5C8 8 5.5 11 5.5 14.5A6.5 6.5 0 0 0 18.5 14.5C18.5 11 16 8 12 2.5M9 14.5A3 3 0 0 0 12 17.5',
-    nitrogen: FEED_BAG + 'M8.8 18.5V10L15.2 18.5V10',
-    phosphorus: FEED_BAG + 'M9.5 18.5V10H12.8A2.5 2.5 0 0 1 12.8 15H9.5',
-    potassium: FEED_BAG + 'M9 10V18.5M15.2 10L9 15M11.2 13.4L15.5 18.5',
-    spray: 'M8 11H15V21H8ZM9.5 11V7H13.5V11M13.5 4H8L6.5 7H13.5ZM17 4H17.5M18 7H18.5M20.5 3H21M20.8 5.8H21.2',
-    warm: 'M12 2.5C13 7 18.5 9 18.5 14.5A6.5 6.5 0 0 1 5.5 14.5C5.5 11.5 7 10 8 8C9 9.5 9.5 10 10.5 10.5C11 7.5 10.5 5 12 2.5M12 21C10 20 9.5 17.5 12 15C14.5 17.5 14 20 12 21',
-    harvest: 'M8.5 8.2L20 19M8.5 15.8L20 5M6 3.5A2.9 2.9 0 1 1 6 9.3A2.9 2.9 0 1 1 6 3.5M6 14.7A2.9 2.9 0 1 1 6 20.5A2.9 2.9 0 1 1 6 14.7',
-    plant: 'M12 21V10M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13M12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5M7 21H17',
-    light: 'M9 17.5C9 15 6 13.5 6 9.5A6 6 0 0 1 18 9.5C18 13.5 15 15 15 17.5ZM10 21H14',
-    cover: 'M2.5 20H21.5L12 4ZM12 4V2.5M12 11L8 20M12 11L16 20',
-    tray: 'M4 11H20V14H4ZM5.5 14L7.5 21H16.5L18.5 14M12 11V7M12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7',
+    save: 'M3.5 3.5H16.5L20.5 7.5V20.5H3.5Z|M8 3.5V8.5H15V3.5M7.5 20.5V14H16.5V20.5',
+    install: '|M12 3V14.5M7 9.5L12 14.5L17 9.5M4 16V20.5H20V16',
+    export: '|M12 15V3.5M7 8.5L12 3.5L17 8.5M4 16V20.5H20V16',
+    restore: '|M4 12A8 8 0 1 0 7 5.8M7.5 2.5L6.5 6.5L10.5 7.5M12 8V12.5L15 14.5',
+    update: '|M20 11A8.2 8.2 0 0 0 5.5 7.5M4.5 3V8H9.5M4 13A8.2 8.2 0 0 0 18.5 16.5M19.5 21V16H14.5',
+    music: 'M6.2 14.7A2.8 2.8 0 1 1 6.2 20.3A2.8 2.8 0 1 1 6.2 14.7ZM17.2 12.7A2.8 2.8 0 1 1 17.2 18.3A2.8 2.8 0 1 1 17.2 12.7Z|M9 17.5V5L20 3V15.5',
+    sound: 'M2.5 9V15H7L12 19.5V4.5L7 9Z|M15.5 9A4 4 0 0 1 15.5 15M18 5.5A9 9 0 0 1 18 18.5',
+    ambience: '|M3 9H14A3 3 0 1 0 11 6M3 13.5H18.5A3 3 0 1 1 15.5 16.5M3 18H9.5',
+    vibration: 'M8 3.5H16V20.5H8Z|M4 8V16M20 8V16',
+    // Growing. A stat, the button that treats it and its tag on the plant all share one of these,
+    // and the three feeds differ in outline (leaf, flower, sack) as well as in letter
+    water: 'M12 2.5C8 8 5.5 11 5.5 14.8A6.5 6.5 0 0 0 18.5 14.8C18.5 11 16 8 12 2.5Z|M9 14.8A3 3 0 0 0 12 17.8',
+    light: 'M9 17C9 14.5 5.5 13.5 5.5 9A6.5 6.5 0 0 1 18.5 9C18.5 13.5 15 14.5 15 17Z|M9.5 21.5H14.5M12 17V11.5M9.8 9.5L12 11.5L14.2 9.5',
+    nitrogen: 'M2.5 2.5H12A9.5 9.5 0 0 1 21.5 12V21.5H12A9.5 9.5 0 0 1 2.5 12Z|M8.8 16.3V7.7L15.2 16.3V7.7',
+    phosphorus: 'M12 4A4.2 4.2 0 0 1 18.9 8A4.2 4.2 0 0 1 18.9 16A4.2 4.2 0 0 1 12 20A4.2 4.2 0 0 1 5.1 16A4.2 4.2 0 0 1 5.1 8A4.2 4.2 0 0 1 12 4Z|M9.8 16.5V7.8H12.6A2.7 2.7 0 0 1 12.6 13.2H9.8',
+    potassium: 'M9 6.5H15C19.5 8.5 21.5 13 20.5 18A4 4 0 0 1 17 21.5H7A4 4 0 0 1 3.5 18C2.5 13 4.5 8.5 9 6.5Z|M9 6.5L7.5 2.5H16.5L15 6.5M9.3 10V18.2M15 10L9.3 15M11.6 13.2L15.3 18.2',
+    pests: 'M12 8C16 8 17.5 11 17.5 14.5C17.5 18.5 15 21 12 21C9 21 6.5 18.5 6.5 14.5C6.5 11 8 8 12 8Z|M9 8.3A3 3 0 0 1 15 8.3M9.8 5.6L7.5 2.8M14.2 5.6L16.5 2.8M12 8V21M6.8 12.2L3 10M6.7 16.2L3 17.5M17.2 12.2L21 10M17.3 16.2L21 17.5',
+    frost: '|M12 2.5V21.5M3.8 7.2L20.2 16.8M20.2 7.2L3.8 16.8M9.5 3.8L12 6.3L14.5 3.8M9.5 20.2L12 17.7L14.5 20.2',
+    resist: 'M12 2.5L20 5.5V11.5C20 16.5 16.5 20 12 21.5C7.5 20 4 16.5 4 11.5V5.5Z|M8.3 11.5L11 14.2L15.8 9',
+    height: '|M5.5 2.5H18.5M5.5 21.5H18.5M12 6.5V17.5M8.5 9.5L12 6L15.5 9.5M8.5 14.5L12 18L15.5 14.5',
+    harvest: 'M6 3.5A2.9 2.9 0 1 1 6 9.3A2.9 2.9 0 1 1 6 3.5ZM6 14.7A2.9 2.9 0 1 1 6 20.5A2.9 2.9 0 1 1 6 14.7Z|M8.5 8.2L20.5 19M8.5 15.8L20.5 5',
+    plant: 'M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13ZM12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5Z|M12 21V10M7 21H17',
+    cover: 'M2.5 20H21.5L12 4Z|M12 4V2.5M12 11L8 20M12 11L16 20',
+    tray: 'M4 11H20V14H4ZM12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7ZM12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7Z|M5.5 14L7.5 21H16.5L18.5 14M12 11V7',
     // Trade
-    supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5ZM3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
-    seeds: 'M5 2.5H19V21.5H5ZM5 6.5H19M12 18V12.5M12 14.5C12 12 10.5 10.5 8 10.5C8 13 9.5 14.5 12 14.5M12 13.5C12 11 13.5 9.5 16 9.5C16 12 14.5 13.5 12 13.5',
-    upgrade: 'M4.5 12L12 4.5L19.5 12M4.5 19.5L12 12L19.5 19.5',
-    sell: 'M3 3H11.5L21 12.5L12.5 21L3 11.5ZM7.3 7.3H7.7',
-    part: 'M12 3V20.5M7 20.5H17M4 6.5H20M4 6.5L1.5 13.5H6.5ZM20 6.5L17.5 13.5H22.5Z',
-    buy: 'M2 3.5H5L7.5 15.5H18.5L21 7H6M9 19.5H9.2M17 19.5H17.2',
-    cash: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M15 9C14.5 8 13.4 7.6 12 7.6C10.2 7.6 9 8.4 9 9.8C9 12.8 15 11.2 15 14.2C15 15.6 13.8 16.4 12 16.4C10.5 16.4 9.4 16 8.9 15M12 5.8V18.2',
-    buyer: 'M12 3A4.2 4.2 0 1 1 12 11.4A4.2 4.2 0 1 1 12 3M3.5 21C3.5 17 7 14.5 12 14.5C17 14.5 20.5 17 20.5 21Z',
-    order: 'M8.5 4.5H5V21.5H19V4.5H15.5M8.5 2.5H15.5V6.5H8.5ZM8.5 11.5H15.5M8.5 16H13',
-    quality: 'M12 2.5A6.2 6.2 0 1 1 12 14.9A6.2 6.2 0 1 1 12 2.5M8 13.8L6.5 21.5L12 18.5L17.5 21.5L16 13.8',
+    supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5Z|M3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
+    seeds: 'M5 2.5H19V21.5H5Z|M5 6.5H19M12 18V12.5M12 14.5C12 12 10.5 10.5 8 10.5C8 13 9.5 14.5 12 14.5M12 13.5C12 11 13.5 9.5 16 9.5C16 12 14.5 13.5 12 13.5',
+    upgrade: '|M4.5 12L12 4.5L19.5 12M4.5 19.5L12 12L19.5 19.5',
+    sell: 'M3 3H11.5L21 12.5L12.5 21L3 11.5Z|M7.3 7.3H7.7',
+    part: 'M4.8 7L2.5 13.5H7.5ZM19.2 7L16.5 13.5H21.5Z|M12 3V20.5M7 20.5H17M4 6.5H20',
+    buy: 'M5.7 7H21L18.5 15.5H7.5Z|M2.5 3.5H5L5.7 7M9 19.8H9.2M17 19.8H17.2',
+    cash: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5Z|M15 9C14.5 8 13.4 7.6 12 7.6C10.2 7.6 9 8.4 9 9.8C9 12.8 15 11.2 15 14.2C15 15.6 13.8 16.4 12 16.4C10.5 16.4 9.4 16 8.9 15M12 5.8V18.2',
+    buyer: 'M12 3A4.2 4.2 0 1 1 12 11.4A4.2 4.2 0 1 1 12 3ZM3.5 21C3.5 17 7 14.5 12 14.5C17 14.5 20.5 17 20.5 21Z|',
+    order: 'M5 4.5H19V21.5H5Z|M8.5 2.5H15.5V6.5H8.5ZM8.5 11.5H15.5M8.5 16H13',
+    quality: 'M12 2.5A6.2 6.2 0 1 1 12 14.9A6.2 6.2 0 1 1 12 2.5Z|M8 13.8L6.5 21.5L12 18.5L17.5 21.5L16 13.8',
     // Strains and goals
-    breed: 'M7 2.5C7 9 17 9 17 15C17 18 16 20 15.5 21.5M17 2.5C17 9 7 9 7 15C7 18 8 20 8.5 21.5M7.8 5.5H16.2M7.8 18.5H16.2',
-    goal: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 7A5 5 0 1 1 12 17A5 5 0 1 1 12 7M12 11.8V12.2',
-    recent: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 6.5V12L16 14.5',
+    breed: '|M7 2.5C7 9 17 9 17 15C17 18 16 20 15.5 21.5M17 2.5C17 9 7 9 7 15C7 18 8 20 8.5 21.5M7.8 5.5H16.2M7.8 18.5H16.2',
+    goal: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5Z|M12 7A5 5 0 1 1 12 17A5 5 0 1 1 12 7M12 11.8V12.2',
+    recent: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5Z|M12 6.5V12L16 14.5',
     // States
-    check: 'M4 12.5L9.5 18L20 6.5',
-    cross: 'M5.5 5.5L18.5 18.5M18.5 5.5L5.5 18.5',
-    done: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M7.5 12.5L10.8 15.8L16.5 9',
-    ready: 'M12 2.5L14.7 9.3L21.5 12L14.7 14.7L12 21.5L9.3 14.7L2.5 12L9.3 9.3Z',
-    lock: 'M5 10.5H19V21H5ZM8 10.5V7A4 4 0 0 1 16 7V10.5M12 14.5V17',
-    alert: 'M12 4V13.5M12 19.5V19.7',
-    warning: 'M12 3L22 20.5H2ZM12 9.5V14.5M12 17.5V17.6',
-    info: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5M12 11V16.5M12 7.5V7.6',
+    check: '|M4 12.5L9.5 18L20 6.5',
+    cross: '|M5.5 5.5L18.5 18.5M18.5 5.5L5.5 18.5',
+    done: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5Z|M7.5 12.5L10.8 15.8L16.5 9',
+    ready: 'M12 2.5L14.7 9.3L21.5 12L14.7 14.7L12 21.5L9.3 14.7L2.5 12L9.3 9.3Z|',
+    lock: 'M4.5 10.5H19.5V21H4.5Z|M8 10.5V7A4 4 0 0 1 16 7V10.5M12 14.5V17',
+    alert: '|M12 4V13.5M12 19.5V19.7',
+    warning: 'M12 3L21.5 20.5H2.5Z|M12 9.5V14.5M12 17.5V17.6',
+    info: 'M12 2.5A9.5 9.5 0 1 1 12 21.5A9.5 9.5 0 1 1 12 2.5Z|M12 11V16.5M12 7.5V7.6',
     // Sky and seasons
-    sun: SUN_DISC + 'M12 1.5V4M12 20V22.5M1.5 12H4M20 12H22.5M4.6 4.6L6.4 6.4M17.6 17.6L19.4 19.4M19.4 4.6L17.6 6.4M6.4 17.6L4.6 19.4',
-    dawn: 'M2 18.5H22M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5M12 9.5V3M9 5.5L12 2.5L15 5.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
-    dusk: 'M2 18.5H22M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5M12 2.5V9M9 6.5L12 9.5L15 6.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
-    moon: 'M20 14.5A8.8 8.8 0 1 1 9.5 4A7 7 0 0 0 20 14.5',
-    cloud: 'M7 18.5A4.5 4.5 0 0 1 7 9.5A6 6 0 0 1 18 10.2A4.2 4.2 0 0 1 18 18.5Z',
-    rain: CLOUD + 'M8 18.5L7 21.5M12.5 18.5L11.5 21.5M17 18.5L16 21.5',
-    frost: 'M12 2V22M3.3 7L20.7 17M20.7 7L3.3 17M9.5 3.5L12 6L14.5 3.5M9.5 20.5L12 18L14.5 20.5',
-    blossom: 'M12 9.5A2.5 2.5 0 1 1 12 14.5A2.5 2.5 0 1 1 12 9.5M12 9.5C8.5 6 9.5 2.5 12 2.5C14.5 2.5 15.5 6 12 9.5M14.3 11.3C15.5 6.5 19.3 6.6 20.5 9C21.5 11.5 18.5 13.5 14.3 11.3M13.4 14C18 15.5 18 19 16 20.5C13.5 22 11.5 18.5 13.4 14M10.6 14C12.5 18.5 10.5 22 8 20.5C6 19 6 15.5 10.6 14M9.7 11.3C5.5 13.5 2.5 11.5 3.5 9C4.7 6.6 8.5 6.5 9.7 11.3',
-    leaf: 'M4 20.5L9 15.5M9 15.5C5 9 10 3.5 20.5 3.5C20.5 14 15.5 19.5 9 15.5M9 15.5L15 9'
+    sun: 'M12 7.5A4.5 4.5 0 1 1 12 16.5A4.5 4.5 0 1 1 12 7.5Z|M12 2.5V4M12 20V21.5M2.5 12H4M20 12H21.5M5.3 5.3L6.4 6.4M17.6 17.6L18.7 18.7M18.7 5.3L17.6 6.4M6.4 17.6L5.3 18.7',
+    dawn: 'M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5Z|M2.5 18.5H21.5M12 9.5V3M9 5.5L12 2.5L15 5.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
+    dusk: 'M6.5 18.5A5.5 5.5 0 0 1 17.5 18.5Z|M2.5 18.5H21.5M12 2.5V9M9 6.5L12 9.5L15 6.5M3.5 11.5L5.5 13M20.5 11.5L18.5 13',
+    moon: 'M20 14.5A8.8 8.8 0 1 1 9.5 4A7 7 0 0 0 20 14.5Z|',
+    cloud: 'M7 18.5A4.5 4.5 0 0 1 7 9.5A6 6 0 0 1 18 10.2A4.2 4.2 0 0 1 18 18.5Z|',
+    rain: 'M7 15.5A4 4 0 0 1 7 7.5A5.5 5.5 0 0 1 17.4 8.2A3.7 3.7 0 0 1 17.5 15.5Z|M8 18.5L7 21.5M12.5 18.5L11.5 21.5M17 18.5L16 21.5',
+    blossom: 'M12 9.5C8.5 6 9.5 2.5 12 2.5C14.5 2.5 15.5 6 12 9.5ZM14.3 11.3C15.5 6.5 19.3 6.6 20.5 9C21.5 11.5 18.5 13.5 14.3 11.3ZM13.4 14C18 15.5 18 19 16 20.5C13.5 22 11.5 18.5 13.4 14ZM10.6 14C12.5 18.5 10.5 22 8 20.5C6 19 6 15.5 10.6 14ZM9.7 11.3C5.5 13.5 2.5 11.5 3.5 9C4.7 6.6 8.5 6.5 9.7 11.3Z|M12 9.5A2.5 2.5 0 1 1 12 14.5A2.5 2.5 0 1 1 12 9.5',
+    leaf: 'M9 15.5C5 9 10 3.5 20.5 3.5C20.5 14 15.5 19.5 9 15.5Z|M4 20.5L9 15.5L15 9'
 };
 const iconPaths = {};
 
 // In the colour text is being drawn in, unless given another
 function drawMenuIcon(name, cx, cy, size, color = null) {
     const ctx = drawingContext;
+    const [shape, lines] = iconPaths[name] = iconPaths[name] || MENU_ICONS[name].split('|').map(d => new Path2D(d));
     ctx.save();
     ctx.translate(cx - size / 2, cy - size / 2);
     ctx.scale(size / 24, size / 24);
     ctx.setLineDash([]);
-    ctx.lineWidth = constrain(38 / size, 2, 2.9); // Small ones need the weight to be seen
+    ctx.lineWidth = constrain(36 / size, 2.1, 2.7); // Small ones need the weight to be seen
     ctx.lineCap = ctx.lineJoin = 'round';
-    ctx.strokeStyle = color ? rgbCss(color) : ctx.fillStyle;
-    ctx.stroke(iconPaths[name] = iconPaths[name] || new Path2D(MENU_ICONS[name]));
+    ctx.strokeStyle = ctx.fillStyle = color ? rgbCss(color) : ctx.fillStyle;
+    const alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * 0.24;
+    ctx.fill(shape);
+    ctx.globalAlpha = alpha;
+    ctx.stroke(shape);
+    ctx.stroke(lines);
     ctx.restore();
 }
 
-// The picture for a care action or a need
-const careIcon = id => ({ pesticide: 'spray' }[id] || id || 'check');
+// The picture for a care action, which is that of the stat it treats
+const careIcon = id => ({ pesticide: 'pests', warm: 'frost' }[id] || id || 'check');
 
 // Words with icons in them, as [word, icon name or ''] pairs
 const ICON_MARK = /(\[[a-z]+\])/;
@@ -2907,7 +2917,7 @@ class Button {
 
     iconSize(layout, h) {
         const m = metrics();
-        return layout === 'side' ? min(24 * m.k, h * 0.52) : min(this.note ? 16 * m.k : 22 * m.k, h * (this.note ? 0.37 : 0.46));
+        return layout === 'side' ? min(24 * m.k, h * 0.52) : min((this.note ? 18 : 22) * m.k, h * (this.note ? 0.43 : 0.48));
     }
 
     drawLabel(y, h) {
@@ -2944,11 +2954,11 @@ class Button {
             fitText(this.note, mid, y + h * 0.73, wordsW + 1, this.noteSize(h));
         } else if (layout === 'stack') {
             const icon = this.iconSize('stack', h);
-            drawMenuIcon(this.icon, cx, y + h * (this.note ? 0.23 : 0.33), icon, tint);
-            fitText(this.label, cx, y + h * (this.note ? 0.55 : 0.77), width - 5, this.note ? min(12 * m.k, h * 0.27) : min(12.5 * m.k, h * 0.28));
+            drawMenuIcon(this.icon, cx, y + h * (this.note ? 0.25 : 0.33), icon, tint);
+            fitText(this.label, cx, y + h * (this.note ? 0.59 : 0.78), width - 5, this.note ? min(12 * m.k, h * 0.27) : min(12.5 * m.k, h * 0.28));
             if (!this.note) return;
             textStyle(noteStyle);
-            fitText(this.note, cx, y + h * 0.82, width - 5, min(11 * m.k, h * 0.24));
+            fitText(this.note, cx, y + h * 0.84, width - 5, min(11 * m.k, h * 0.24));
         } else {
             const line = y + (this.note ? h * 0.33 : h / 2 + 1);
             const words = layout !== 'row' ? this.label : this.iconLast ? `${this.label} [${this.icon}]` : `[${this.icon}] ${this.label}`;
@@ -6129,6 +6139,19 @@ function plantProgress(plant) {
     return min(plant.stage === 'harvest' ? 100 : 99, floor(plant.age / total * 100));
 }
 
+// How far each stat is from where it should be, by care action: over 1 is urgent, over SOON is worth
+// watching. The limits match the tags shown on the plant.
+const SOON = 0.8;
+function plantLack(plant) {
+    const n = plant.nutrients;
+    return {
+        water: (100 - plant.water) / 80,
+        nitrogen: (100 - n.nitrogen) / 70, phosphorus: (100 - n.phosphorus) / 70, potassium: (100 - n.potassium) / 70,
+        pesticide: plant.pests / 40,
+        warm: plant.location === 'outdoor' ? plant.frostDamage / FROST.warnDamage : 0
+    };
+}
+
 // The one thing a plant needs most: { action, title, detail, level: 'ready' | 'urgent' | 'soon' | 'fine' }
 function plantNeed(plant) {
     if (plant.stage === 'harvest') {
@@ -6136,22 +6159,22 @@ function plantNeed(plant) {
             detail: plant.gender === 'female' ? `${plant.yield}g, ${floor(plant.health)}% quality` : 'Gives seeds' };
     }
     const n = plant.nutrients;
-    // lack is over 1 when urgent; the limits match the tags shown on the plant.
+    const lack = plantLack(plant);
     // cost is the health lost, as calculateHealth() weighs it: it ranks the urgent ones.
     const wants = [
-        { action: 'water', title: 'Needs water', soon: 'Water soon', detail: `Water ${floor(plant.water)}%`, lack: (100 - plant.water) / 80, cost: 100 - plant.water },
-        { action: 'pesticide', title: 'Treat pests', soon: 'Watch for pests', detail: `Pests ${floor(plant.pests)}%`, lack: plant.pests / 40, cost: plant.pests },
+        { action: 'water', title: 'Needs water', soon: 'Water soon', detail: `Water ${floor(plant.water)}%`, lack: lack.water, cost: 100 - plant.water },
+        { action: 'pesticide', title: 'Treat pests', soon: 'Watch for pests', detail: `Pests ${floor(plant.pests)}%`, lack: lack.pesticide, cost: plant.pests },
         ...[['nitrogen', 'N'], ['phosphorus', 'P'], ['potassium', 'K']].map(([name, letter]) => ({
-            action: name, title: `Needs feed ${letter}`, soon: `Feed ${letter} soon`, detail: `${CARE_NAMES[name]} ${floor(n[name])}%`, lack: (100 - n[name]) / 70, cost: (100 - n[name]) / 3
+            action: name, title: `Needs feed ${letter}`, soon: `Feed ${letter} soon`, detail: `${CARE_NAMES[name]} ${floor(n[name])}%`, lack: lack[name], cost: (100 - n[name]) / 3
         }))
     ];
     if (plant.location === 'outdoor') {
-        wants.push({ action: 'warm', title: 'Warm it up', soon: 'Frost is biting', detail: `Frost damage ${floor(plant.frostDamage)}%`, lack: plant.frostDamage / FROST.warnDamage, cost: plant.frostDamage });
+        wants.push({ action: 'warm', title: 'Warm it up', soon: 'Frost is biting', detail: `Frost damage ${floor(plant.frostDamage)}%`, lack: lack.warm, cost: plant.frostDamage });
     }
     const urgent = wants.filter(w => w.lack > 1);
     const worst = urgent.length ? urgent.reduce((a, b) => b.cost > a.cost ? b : a) : wants.reduce((a, b) => b.lack > a.lack ? b : a);
     if (urgent.length) return { ...worst, level: 'urgent' };
-    if (worst.lack > 0.8) return { ...worst, title: worst.soon, level: 'soon' };
+    if (worst.lack > SOON) return { ...worst, title: worst.soon, level: 'soon' };
     return { action: null, level: 'fine', title: 'Doing fine', detail: 'Nothing needed now' };
 }
 
@@ -6163,11 +6186,12 @@ function plantPanel(r) {
     const inner = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
     const compact = m.portrait || r.h < 200 * m.k;
     const full = !compact && r.h >= 280 * m.k;
+    const low = !compact && r.h < 225 * m.k; // A phone on its side: the heading makes room for the stats
     const tabW = 58 * m.k;
     const toggle = full ? null : compact ? { x: inner.x + inner.w - tabW, y: inner.y, w: tabW, h: m.btn }
         : { x: inner.x, y: inner.y + inner.h - m.btn, w: inner.w, h: m.btn };
-    const head = { x: inner.x, y: inner.y, w: inner.w - (compact ? tabW + gap : 0), h: (compact ? 44 : 50) * m.k };
-    const top = head.y + head.h + gap;
+    const head = { x: inner.x, y: inner.y, w: inner.w - (compact ? tabW + gap : 0), h: (compact ? 44 : low ? 42 : 50) * m.k };
+    const top = head.y + head.h + (compact || low ? 4 * m.k : gap);
     const bottom = toggle && !compact ? toggle.y - gap : inner.y + inner.h;
     return { compact, full, toggle, head, body: { x: inner.x, y: top, w: inner.w, h: bottom - top } };
 }
@@ -6238,63 +6262,167 @@ function drawPlantNeed(plant, r) {
     const m = metrics();
     const change = recentChange(plant);
     const need = plantNeed(plant);
-    const title = change ? `[check] ${CARE_NAMES[change.id]}` : `[${careIcon(need.action)}] ${need.title}`;
+    const icon = careIcon(change ? change.id : need.action); // The same one as on its button
+    let title = change ? CARE_NAMES[change.id] : need.title;
     const detail = change ? `${floor(change.before)}% → ${floor(change.after)}%` : need.detail;
-    const tint = change || need.level === 'fine' ? UI.mint : need.level === 'urgent' ? UI.warn : UI.amber;
+    const urgent = !change && need.level === 'urgent';
+    const tint = change || need.level === 'fine' ? UI.mint : urgent ? UI.warn : UI.amber;
+    const ink = urgent ? [44, 16, 6] : tint; // Urgent is the only one set dark on light
+    const slim = r.h < 36 * m.k;
     push();
-    fill(...UI.bg);
+    fill(...(urgent ? UI.warn : UI.bg));
     stroke(...tint);
     strokeWeight(change || need.level !== 'fine' ? 2 : 1);
     rect(r.x + 1, r.y, r.w - 2, r.h, 8);
     noStroke();
-    textAlign(CENTER, CENTER);
+    textAlign(LEFT, CENTER);
     textStyle(BOLD);
-    fill(...tint);
-    if (r.h < 36 * m.k) fitText(`${title}${change ? ' ' : ' • '}${detail}`, r.x + r.w / 2, r.y + r.h / 2, r.w - 14, min(14 * m.k, r.h * 0.6));
-    else {
-        fitText(title, r.x + r.w / 2, r.y + r.h * 0.33, r.w - 14, 16 * m.k);
-        textStyle(change ? BOLD : NORMAL);
-        fill(...UI.ink);
-        fitText(detail, r.x + r.w / 2, r.y + r.h * 0.71, r.w - 14, 13 * m.k);
+
+    // The icon has its place first, and the words fit in what is left
+    const size = min((slim ? 19 : 30) * m.k, r.h * 0.74);
+    const gap = 6 * m.k;
+    const room = r.w - 16 - size - gap;
+    let titleSize = slim ? min(14 * m.k, r.h * 0.6) : 16 * m.k;
+    const detailSize = 13 * m.k;
+    if (slim) {
+        const both = `${title}${change ? ' ' : ' • '}${detail}`;
+        textSize(11);
+        // Too much for one readable line: the value is with its stat anyway
+        if (change || need.level === 'ready' || wordsWidth(both) <= room) title = both;
+    }
+    textSize(titleSize);
+    const titleW = wordsWidth(title);
+    textSize(detailSize);
+    const wordsW = min(room, max(titleW, slim ? 0 : wordsWidth(detail)));
+    const left = r.x + (r.w - size - gap - wordsW) / 2;
+    const x = left + size + gap;
+    fill(...ink);
+    drawMenuIcon(icon, left + size / 2, r.y + r.h / 2, size);
+    fitText(title, x, r.y + r.h * (slim ? 0.5 : 0.32), wordsW + 1, titleSize);
+    if (!slim) {
+        textStyle(change || urgent ? BOLD : NORMAL);
+        fill(...(urgent ? ink : UI.ink));
+        fitText(detail, x, r.y + r.h * 0.71, wordsW + 1, detailSize);
     }
     pop();
 }
 
 // Secondary measurements, in as many columns as the height calls for
-function drawPlantStats(plant, r) {
-    const m = metrics();
+// What a plant lives on, and everything else that is measured. id is the care action that changes it.
+function plantStats(plant) {
     const percent = v => `${floor(v)}%`;
-    const change = recentChange(plant);
-    const stats = [
-        ['Water', percent(plant.water), 'water'], ['Light', percent(plant.light)],
-        ['Feed N', percent(plant.nutrients.nitrogen), 'nitrogen'], ['Pests', percent(plant.pests), 'pesticide'],
-        ['Feed P', percent(plant.nutrients.phosphorus), 'phosphorus'], ['Age', `${floor(plant.age / 30)}d`],
-        ['Feed K', percent(plant.nutrients.potassium), 'potassium'], ['Height', `${floor(plant.height)}cm`]
+    const n = plant.nutrients;
+    const vitals = [
+        { id: 'water', icon: 'water', name: 'Water', value: percent(plant.water) },
+        { id: 'nitrogen', icon: 'nitrogen', name: 'Feed N', value: percent(n.nitrogen) },
+        { id: 'phosphorus', icon: 'phosphorus', name: 'Feed P', value: percent(n.phosphorus) },
+        { id: 'potassium', icon: 'potassium', name: 'Feed K', value: percent(n.potassium) }
+    ];
+    const others = [
+        { icon: 'light', name: 'Light', value: percent(plant.light), low: plant.light < 70 }, // Costs health below this
+        { id: 'pesticide', icon: 'pests', name: 'Pests', value: percent(plant.pests), over: true }
     ];
     if (plant.location === 'outdoor') {
-        stats.push(['Frost', `${floor(plant.frostExposure)}/${FROST.minExposure}`], ['Damage', percent(plant.frostDamage), 'warm'],
-            ['Resist', percent(frostResistance(plant.strain) * 100)]);
+        others.push({ icon: 'frost', name: 'Frost', value: `${floor(plant.frostExposure)}/${FROST.minExposure}` },
+            { id: 'warm', icon: 'frost', name: 'Damage', value: percent(plant.frostDamage), over: true },
+            { icon: 'resist', name: 'Resist', value: percent(frostResistance(plant.strain) * 100) });
     }
-    let cols = 2;
-    while (cols < 4 && ceil(stats.length / cols) * 12 * m.k > r.h + 1) cols++;
-    const lineH = min(21 * m.k, r.h / ceil(stats.length / cols));
-    const between = 12 * m.k;
-    const w = (r.w - between * (cols - 1)) / cols;
-    textStyle(BOLD);
-    textSize(10); // One size for them all, set by the longest
-    const size = min(13 * m.k, lineH * 0.85, ...stats.map(([label, value]) => (w - 6) / wordsWidth(label + value) * 10));
-    stats.forEach(([label, value, id], i) => {
-        const x = r.x + (i % cols) * (w + between);
-        const y = r.y + lineH * (floor(i / cols) + 0.5);
-        if (change && change.id === id) { // The value just changed
-            push();
-            noStroke();
-            fill(...UI.mint, 70);
-            rect(x - 4, y - lineH / 2, w + 8, lineH, 4);
-            pop();
+    others.push({ icon: 'height', name: 'Height', value: `${floor(plant.height)}cm` }, { icon: 'recent', name: 'Age', value: `${floor(plant.age / 30)}d` });
+
+    const lack = plantLack(plant);
+    const change = recentChange(plant);
+    for (let stat of [...vitals, ...others]) {
+        const by = lack[stat.id] || 0;
+        if (change && change.id === stat.id) {
+            const diff = floor(change.after) - floor(change.before);
+            stat.level = 'changed';
+            stat.word = `${diff < 0 ? '−' : '+'}${abs(diff)}`;
+        } else if (by > 1) {
+            stat.level = 'critical';
+            stat.word = 'CRIT';
+        } else if (by > SOON || stat.low) {
+            stat.level = 'low';
+            stat.word = stat.over ? 'HIGH' : 'LOW';
         }
-        drawStat(label, value, x, y, w, size);
+    }
+    return { vitals, others };
+}
+
+// Stats in a grid: icon, name, a word for its state, value. The icon and the widest state word have
+// their places first, so that nothing moves when a state comes and goes; names go if there is no
+// room left for them, as the icon and its letter still say which stat it is.
+function drawPlantStats(stats, r, cols, boxed = false) {
+    const m = metrics();
+    const rows = ceil(stats.length / cols);
+    const between = (boxed ? 5 : 10) * m.k;
+    const gapY = boxed ? 4 * m.k : 0;
+    const w = (r.w - between * (cols - 1)) / cols;
+    const h = min((boxed ? 28 : 22) * m.k, (r.h - gapY * (rows - 1)) / rows);
+    const narrow = w < 100 * m.k;
+    const inset = boxed ? 4 * m.k : 0;
+    const gap = (narrow ? 3 : 4) * m.k;
+    const icon = min((narrow ? 17 : boxed ? 20 : 17) * m.k, h - (boxed ? 3 : 1));
+    push();
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textSize(10); // Widths at size 10 are scaled to the size they are set in
+    const room = w - inset * 2 - icon - gap;
+    const chipSize = narrow ? 9 * m.k : constrain(h * 0.5, 9, 11 * m.k);
+    const chipW = max(textWidth('CRIT'), textWidth('HIGH')) / 10 * chipSize + (narrow ? 4 : 6) * m.k;
+    const valueW = textWidth('100%') / 10;
+    const pairW = max(...stats.map(stat => textWidth(stat.name + stat.value))) / 10;
+    const wanted = min((boxed ? 15 : 13) * m.k, h * 0.8);
+    // Everything on one line; or names with a state word in their place; or no names at all
+    const all = (room - chipW - gap * 2) / pairW;
+    const some = (room - gap) / pairW;
+    const mode = all >= 11 ? 'all' : !boxed ? 'swap' : 'none';
+    const size = max(9, min(wanted, (mode === 'all' ? all : mode === 'swap' ? some : (room - chipW - gap) / valueW) * 0.97));
+
+    stats.forEach((stat, i) => {
+        const x = r.x + (i % cols) * (w + between);
+        const y = r.y + floor(i / cols) * (h + gapY);
+        const mid = y + h / 2;
+        const tint = { changed: UI.mint, critical: UI.warn, low: UI.amber }[stat.level];
+        if (boxed || tint) {
+            const out = boxed ? 0 : 3; // Rows without boxes get one while something is up
+            fill(...(stat.level === 'changed' ? [24, 74, 54] : UI.bg));
+            if (tint) stroke(...tint);
+            else stroke(...UI.edge);
+            strokeWeight(stat.level === 'changed' || stat.level === 'critical' ? 2 : 1);
+            rect(x - out, y + 0.5, w + out * 2, h - 1, 5);
+        }
+        noStroke();
+        drawMenuIcon(stat.icon, x + inset + icon / 2, mid, icon, tint || UI.amber);
+        let left = x + inset + icon + gap;
+        const right = x + w - inset;
+        textAlign(LEFT, CENTER);
+        if (mode === 'all' || (mode === 'swap' && !stat.word)) {
+            textStyle(NORMAL);
+            fill(...UI.soft);
+            textSize(size);
+            text(stat.name, left, mid);
+        }
+        textStyle(BOLD);
+        textAlign(RIGHT, CENTER);
+        fill(...UI.ink);
+        fitText(stat.value, right, mid, right - left, size);
+        if (!stat.word) return;
+        const chipX = mode === 'all' ? right - max(valueW * size, textWidth(stat.value)) - gap - chipW : left;
+        const solid = stat.level !== 'low';
+        if (solid) fill(...tint);
+        else {
+            noFill();
+            stroke(...tint);
+            strokeWeight(1);
+        }
+        rect(chipX, mid - chipSize * 0.68, chipW, chipSize * 1.36, 3);
+        noStroke();
+        fill(...(solid ? [20, 20, 12] : tint));
+        textAlign(CENTER, CENTER);
+        fitText(stat.word, chipX + chipW / 2, mid + 0.5, chipW - 2, chipSize);
     });
+    pop();
+    return rows * h + gapY * (rows - 1); // The height it took
 }
 
 // Regions of the growing screen: HUD on top, controls at the bottom, and between them
@@ -6319,7 +6447,7 @@ function growingLayout() {
     // The panel's place is kept free even when it is closed, so selecting never moves a plant
     let details, plantArea;
     if (m.portrait) {
-        details = { x: m.pad, y: field.y + m.pad, w: width - m.pad * 2, h: min(116 * m.k, field.h * 0.34) };
+        details = { x: m.pad, y: field.y + m.pad, w: width - m.pad * 2, h: min(140 * m.k, field.h * 0.34) };
         const top = details.y + details.h;
         plantArea = { x: 0, y: top, w: width, h: field.y + field.h - top };
     } else {
@@ -6584,7 +6712,7 @@ function setupGrowingButtons(g) {
 
     const { toggle } = plantPanel(g.details);
     if (plant && toggle) {
-        buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '[status] Status' : '[details] Details', () => {
+        buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '[status] Status' : '[details] Stats', () => {
             playButtonSFX();
             plantTab = plantTab === 'stats' ? 'status' : 'stats';
         }, 'quiet', 'plant-tab'));
@@ -6629,7 +6757,7 @@ function setupGrowingButtons(g) {
         feed('[nitrogen] Feed N', 'nitrogen'),
         feed('[phosphorus] Feed P', 'phosphorus'),
         feed('[potassium] Feed K', 'potassium'),
-        care('pesticide', '[spray] Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
+        care('pesticide', '[pests] Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
             plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
                 plant.treatPests();
                 actionDone('spray');
@@ -6638,7 +6766,7 @@ function setupGrowingButtons(g) {
     ];
     if (growLocation === 'outdoor') {
         const frosted = plant && (plant.frostExposure > 0 || plant.frostDamage > 0);
-        const warm = action('warm', '[warm] Warm', !plant || frosted ? 'Free' : 'No frost',
+        const warm = action('warm', '[frost] Warm', !plant || frosted ? 'Free' : 'No frost',
             !plant ? 'Select a plant first' : !frosted ? `${plant.strain}: no frost to treat` : null, () => {
                 const before = plant.frostDamage;
                 plant.warm();
@@ -6735,23 +6863,31 @@ function drawPlantDetails(plant, r) {
     const stage = plant.stage === 'harvest' ? `[ready] Ready${head.w < 160 * m.k ? '' : ' to harvest'}` : `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
     fitText(stage + (plant.stage === 'harvest' ? '' : ` • ${plantProgress(plant)}%`), x, head.y + head.h * 0.82, textW, 13 * m.k);
 
-    // Health, then the most urgent need. Details take the place of health when space is tight.
-    const gap = 5 * m.k;
-    const healthH = compact ? 15 * m.k : 32 * m.k;
-    if (stats && compact) drawPlantStats(plant, body);
-    else {
-        const slim = compact || stats;
-        const needH = slim ? min(30 * m.k, body.h * 0.6) : full ? 48 * m.k : min(64 * m.k, body.h - healthH - gap);
+    // Health, the most urgent need, and water and feed. Where there is no room for the other stats
+    // they have a tab, which keeps the need line so that care still shows what it did.
+    const gap = (compact ? 4 : 5) * m.k;
+    const { vitals, others } = plantStats(plant);
+    const line = min(27 * m.k, body.h * 0.4); // Height of the need as one line
+    const end = body.y + body.h;
+    if (stats) {
+        drawPlantStats(others, { ...body, h: body.h - line - gap }, constrain(floor(body.w / (84 * m.k)), 2, 4));
+        drawPlantNeed(plant, { ...body, y: end - line, h: line });
+    } else if (full) {
         let y = body.y;
-        if (stats) {
-            drawPlantStats(plant, { x: body.x, y, w: body.w, h: body.h - needH - gap });
-            y = body.y + body.h - needH;
-        } else {
-            drawPlantHealth(plant, { x: body.x, y, w: body.w, h: min(healthH, body.h - needH - gap) }, compact);
-            y += min(healthH, body.h - needH - gap) + gap;
-        }
-        drawPlantNeed(plant, { x: body.x, y, w: body.w, h: needH });
-        if (full) drawPlantStats(plant, { x: body.x, y: y + needH + gap, w: body.w, h: body.y + body.h - y - needH - gap });
+        drawPlantHealth(plant, { ...body, y, h: 30 * m.k }, false);
+        y += 30 * m.k + gap;
+        drawPlantNeed(plant, { ...body, y, h: 46 * m.k });
+        y += 46 * m.k + gap;
+        y += drawPlantStats(vitals, { ...body, y, h: 54 * m.k }, 2, true) + gap;
+        drawPlantStats(others, { ...body, y, h: end - y }, 2);
+    } else {
+        // Health gives way first when the panel is very low
+        const rows = body.w >= 300 * m.k ? 1 : 2;
+        const vitalsH = min((rows * 24 + (rows - 1) * 4) * m.k, (body.h - line - gap) * (compact ? 1 : 0.72));
+        const healthH = body.h - line - vitalsH - gap * 2;
+        if (healthH >= 11 * m.k) drawPlantHealth(plant, { ...body, h: min(healthH, 16 * m.k) }, true);
+        drawPlantNeed(plant, { ...body, y: end - line, h: line });
+        drawPlantStats(vitals, { ...body, y: end - line - gap - vitalsH, h: vitalsH }, 4 / rows, true);
     }
     pop();
 }
@@ -6916,7 +7052,7 @@ const SUPPLIES = [
     { name: 'Nitrogen', icon: 'nitrogen', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'nitrogen'] },
     { name: 'Phosphorus', icon: 'phosphorus', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'phosphorus'] },
     { name: 'Potassium', icon: 'potassium', pack: 20, unit: 'units', cost: 30, stock: inv => [inv.nutrients, 'potassium'] },
-    { name: 'Pest spray', icon: 'spray', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
+    { name: 'Pest spray', icon: 'pests', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
 ];
 
 // Each is bought once and lasts the whole game. place: where it does its work, or null for both places
