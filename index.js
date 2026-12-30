@@ -1225,7 +1225,7 @@ const SKY = {
     dawn: { top: [118, 134, 204], low: [255, 196, 158], light: [255, 228, 214] },
     day: { top: [87, 167, 230], low: [175, 216, 242], light: [255, 255, 255] },
     dusk: { top: [104, 66, 132], low: [255, 146, 78], light: [255, 206, 172] },
-    night: { top: [12, 18, 52], low: [84, 108, 172], light: [128, 144, 204] }
+    night: { top: [10, 15, 45], low: [70, 92, 154], light: [150, 166, 218] }
 };
 
 function mixRgb(a, b, t) {
@@ -1364,11 +1364,11 @@ function rgbCss(c, alpha = 1) {
     return `rgba(${round(c[0])}, ${round(c[1])}, ${round(c[2])}, ${alpha})`;
 }
 
-// Where the sun or moon is in a scene of height H. They cross left to right on one arc, inside
-// the part of the sky the plant panel leaves free, and set behind the hills.
-function skyPlace(H, x, lift) {
+// Where the sun or moon is in the scene. They cross left to right on one arc, inside the part
+// of the sky the plant panel leaves free, and set behind the hills.
+function skyPlace(p, x, lift) {
     const g = growingLayout();
-    const rise = H - 160;
+    const rise = p.horizon - p.far * 0.3;
     const peak = min(max(55, g.plantArea.y - g.field.y + 45), rise * 0.6);
     return [g.plantArea.x + g.plantArea.w / 2 + x * (g.plantArea.w / 2 - 45), rise - lift * (rise - peak)];
 }
@@ -1386,7 +1386,7 @@ function drawSceneLight(field) {
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgbCss(light);
     if (sky.moonAlpha > 0) { // The moon and the sky close to it keep their own brightness
-        const [x, y] = skyPlace(field.h + 40, sky.moonX, sky.moonLift);
+        const [x, y] = skyPlace(landPlan(), sky.moonX, sky.moonLift);
         const moonlit = ctx.createRadialGradient(x, field.y + y, 18, x, field.y + y, 170);
         const near = mixRgb(light, [238, 243, 255], sky.moonAlpha * (1 - (shownCover || 0) * 0.6));
         moonlit.addColorStop(0, rgbCss(near));
@@ -1561,14 +1561,20 @@ function fogStrip() {
     return fogCanvas;
 }
 
+// Low mist that comes before sunrise and lifts with the sun
+function dawnMist(sky) {
+    if (cos(dayNightCycle) <= 0) return 0;
+    return smooth01((sky.height + 0.5) / 0.4) * (1 - smooth01((sky.height - 0.15) / 0.45));
+}
+
 // bands: [centre y, height, width scale, pixels a second, strength]
-function drawFog(bands) {
-    if (!air || growLocation !== 'outdoor' || air.fog <= 0) return;
+function drawFog(bands, level = air ? air.fog : 0) {
+    if (growLocation !== 'outdoor' || level <= 0) return;
     const ctx = drawingContext;
     ctx.save();
     for (let [y, h, wide, speed, strength] of bands) {
         const w = FOG_STRIP.w * wide;
-        ctx.globalAlpha = air.fog * strength;
+        ctx.globalAlpha = level * strength;
         for (let x = airTime * speed % w - w; x < width; x += w) ctx.drawImage(fogStrip(), x, y - h / 2, w, h);
     }
     ctx.restore();
@@ -1581,208 +1587,464 @@ function drawNearWeather(field) {
     drawPrecipitation(field, 'near');
 }
 
-// The dusting frost leaves on the land, painted once per window size and faded as a whole
-let dustCanvas = null;
-let dustKey = '';
+// === LAND ===
+// Three depths, each measured from the ground the trays stand on: far hills, trees and farm
+// buildings; the fields, hedges and fence between; and the bed in front. In field coordinates.
+function landPlan() {
+    const g = growingLayout();
+    const m = metrics();
+    const slots = max(trayCount(), plants.length);
+    const h = g.field.h;
+    const feet = h - 44 * m.k; // Where layoutPlants stands every pot, whatever its size
+    const bed = feet - max(12, 18 * m.k); // The bed's far edge, just behind the pots
+    const mid = constrain(min(h * 0.21, width * 0.24), 36, 130);
+    const far = constrain(min(h * 0.21, width * 0.24), 34, 140);
+    const horizon = bed - mid;
+    const slotW = g.plantArea.w / slots;
+    return {
+        h: h + 40, // The land runs on under the controls
+        feet, bed, mid, far, horizon, slots, slotW, k: m.k,
+        verge: bed - mid * 0.2, // Grass between the crops and the bed
+        centre: g.plantArea.w / 2,
+        // Buildings stand in the gaps between trays
+        barnX: slotW * (slots > 2 ? 1 : 0.06), millX: slotW * (slots > 2 ? slots - 1 : 1.94)
+    };
+}
 
-function dustLayer(H) {
+const landKey = p => [width, p.h, p.k, p.slots, p.slotW].join();
+
+// Painted canvases, kept until their key changes. Each spans the window, from top to bottom.
+const landLayers = {};
+
+function drawLandLayer(name, key, top, bottom, paint) {
     const scale = pixelDensity();
-    const key = [width, H, scale].join();
-    if (key === dustKey) return dustCanvas;
-    dustKey = key;
-    dustCanvas = dustCanvas || document.createElement('canvas');
-    dustCanvas.width = ceil(width * scale); // Also clears it
-    dustCanvas.height = ceil(LAND_H * scale);
-    const ctx = dustCanvas.getContext('2d');
-    ctx.scale(scale, scale);
-    ctx.translate(0, LAND_H - H);
-    paintDust(ctx, H);
-    return dustCanvas;
-}
-
-function paintDust(ctx, H) {
-    const horizon = H - 100;
-    const snow = a => `rgba(244, 249, 255, ${a})`;
-    ctx.fillStyle = snow(0.5);
-    paintHill(ctx, horizon, FAR_HILL);
-    ctx.fillStyle = snow(0.42);
-    paintHill(ctx, horizon, NEAR_HILL);
-
-    // Along the fence rails and post tops, and over the grass
-    ctx.fillStyle = snow(0.95);
-    ctx.fillRect(0, H - 142, width, 3);
-    ctx.fillRect(0, H - 122, width, 3);
-    for (let x = 0; x < width; x += 100) ctx.fillRect(x - 1, H - 163, 10, 4);
-    ctx.fillStyle = snow(0.62);
-    ctx.beginPath();
-    ctx.moveTo(0, H - 95);
-    for (let x = 0; x <= width + 12; x += 12) ctx.lineTo(x, H - 113 - fxNoise(31, x) * 6);
-    ctx.lineTo(width + 12, H - 95);
-    ctx.fill();
-
-    // A thin veil on the soil, thickest by the grass, with fine grains; it still reads as soil
-    const veil = ctx.createLinearGradient(0, H - 100, 0, H - 40);
-    veil.addColorStop(0, snow(0.6));
-    veil.addColorStop(0.35, snow(0.24));
-    veil.addColorStop(1, snow(0.1));
-    ctx.fillStyle = veil;
-    ctx.fillRect(0, H - 100, width, 100);
-    ctx.fillStyle = snow(0.6);
-    ctx.beginPath();
-    for (let i = 0; i < width / 3; i++) {
-        const x = fxNoise(32, i) * width, y = H - 96 + pow(fxNoise(33, i), 1.6) * 56, w = 1 + fxNoise(34, i) * 2.4;
-        ctx.moveTo(x + w, y);
-        ctx.ellipse(x, y, w, w * 0.5, 0, 0, TWO_PI);
+    top = floor(top * scale) / scale; // On whole pixels, which copy faster and stay sharp
+    const layer = landLayers[name] = landLayers[name] || { canvas: document.createElement('canvas'), key: '' };
+    key = [key, scale].join();
+    if (layer.key !== key) {
+        layer.key = key;
+        layer.canvas.width = ceil(width * scale); // Also clears it
+        layer.canvas.height = ceil((bottom - top) * scale);
+        const ctx = layer.canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.translate(0, -top);
+        paint(ctx);
     }
-    ctx.fill();
+    drawingContext.drawImage(layer.canvas, 0, top, layer.canvas.width / scale, layer.canvas.height / scale);
 }
 
-// The land only changes with the season and the window, so it is painted once and reused.
-// While one season gives way to the next it is repainted in small steps.
-const LAND_H = 220; // Tall enough for the highest hill
+// The land's colours change with the season, in small steps while one gives way to the next
 const LAND_STEPS = 24;
-let landCanvas = null;
-let landKey = '';
-
-function landLayer(H) {
+function landSeason() {
     const into = gameTime % (DAY_TICKS * SEASON_DAYS);
     const blending = gameTime >= DAY_TICKS * SEASON_DAYS && into < DAY_TICKS / 2;
-    const step = blending ? floor(into / (DAY_TICKS / 2) * LAND_STEPS) : LAND_STEPS;
-    const scale = pixelDensity();
-    const key = [width, H, scale, seasonIndex(), step].join();
-    if (key === landKey) return landCanvas;
-    landKey = key;
-    landCanvas = landCanvas || document.createElement('canvas');
-    landCanvas.width = ceil(width * scale); // Also clears it
-    landCanvas.height = ceil(LAND_H * scale);
-    const ctx = landCanvas.getContext('2d');
-    ctx.scale(scale, scale);
-    ctx.translate(0, LAND_H - H);
-    paintLand(ctx, H, seasonPalette());
-    return landCanvas;
+    return [seasonIndex(), blending ? floor(into / (DAY_TICKS / 2) * LAND_STEPS) : LAND_STEPS].join();
 }
 
-const FAR_HILL = { step: 25, crest: x => sin(x * 0.01 + 1) * 40 + 60 };
-const NEAR_HILL = { step: 20, crest: x => sin(x * 0.015 + 3) * 30 + 40 };
+// The same land under the dusting that frost leaves
+function dustedPalette() {
+    const land = seasonPalette();
+    const winter = SEASONS[3];
+    const dusted = { ...land, snow: max(land.snow, 0.75), tree: mixRgb(land.tree || [190, 200, 212], [240, 246, 252], 0.45) };
+    for (let key of ['farHill', 'nearHill', 'grass']) dusted[key] = mixRgb(land[key], winter[key], 0.62);
+    return dusted;
+}
 
-function paintHill(ctx, horizon, { step, crest }) {
+function discs(ctx, spots) {
     ctx.beginPath();
-    ctx.moveTo(0, horizon);
-    for (let x = 0; x < width + step; x += step) ctx.lineTo(x, horizon - crest(x));
-    ctx.lineTo(width + step, horizon);
+    for (let [x, y, r, squash = 1] of spots) {
+        ctx.moveTo(x + r, y);
+        ctx.ellipse(x, y, r, r * squash, 0, 0, TWO_PI);
+    }
     ctx.fill();
 }
 
-function paintLand(ctx, H, land) {
-    const horizon = H - 100;
-    const disc = (x, y, r) => {
+// Hills, back to front: height above the horizon as a share of the far depth
+const HILLS = [x => 0.72 + 0.24 * sin(x * 0.0062 + 0.6), x => 0.46 + 0.22 * sin(x * 0.0085 + 3.4), x => 0.22 + 0.12 * sin(x * 0.011 + 1.2)];
+
+function hillPath(ctx, p, hill, closed = true) {
+    const stretch = 90 / p.far + 0.25; // Broader where the land is drawn larger
+    ctx.beginPath();
+    for (let x = 0; x <= width + 12; x += 12) ctx.lineTo(x, p.horizon - p.far * HILLS[hill](x * stretch));
+    if (!closed) return;
+    ctx.lineTo(width + 12, p.horizon + 2);
+    ctx.lineTo(0, p.horizon + 2);
+}
+
+const hillTop = (p, hill, x) => p.horizon - p.far * HILLS[hill](x * (90 / p.far + 0.25));
+
+// Groups of trees along the foot of the hills: [x, y, radius, squash]
+function treeLine(p) {
+    const trees = [];
+    const step = p.far * 0.13;
+    for (let i = 0; i * step < width + step; i++) {
+        const x = i * step;
+        const wood = 0.55 + 0.45 * sin(x * 0.7 / p.far + 2) + fxNoise(41, i) * 0.3; // Thick, then thin
+        const r = p.far * (0.07 + 0.07 * max(0, wood));
+        trees.push([x + (fxNoise(42, i) - 0.5) * step * 0.6, hillTop(p, 2, x) - r * 0.35, r, 1.25]);
+    }
+    return trees;
+}
+
+// One hedge along the far side of the field, and two shorter ones that part it
+function hedges(p) {
+    const row = (from, to, y, r, seed) => {
+        const spots = [];
+        for (let i = 0; from + i * r * 1.1 < to; i++) spots.push([from + i * r * 1.1, y - r * (0.5 + fxNoise(seed, i) * 0.25), r * (0.85 + fxNoise(seed + 1, i) * 0.4), 0.85]);
+        return spots;
+    };
+    const y = p.horizon + p.mid * 0.3;
+    return [row(0, width + 20, p.horizon + p.mid * 0.05, p.mid * 0.085, 43),
+        row(0, p.slotW * 0.75, y, p.mid * 0.12, 45), row(p.centre * 2 - p.slotW * 0.7, width + 20, y, p.mid * 0.12, 47)];
+}
+
+function fence(p) {
+    const gap = max(34, p.mid * 0.85);
+    const posts = [];
+    for (let x = gap * 0.4; x < width; x += gap) posts.push(x);
+    return { posts, foot: p.verge + p.mid * 0.09, tall: p.mid * 0.46, w: max(3, p.mid * 0.055), rail: max(2, p.mid * 0.035) };
+}
+
+function barnPath(ctx, p) {
+    const s = p.far * 0.3, x = p.barnX, y = p.horizon + 1;
+    ctx.beginPath();
+    [[-1, 0], [-1, -0.95], [-0.66, -1.5], [0, -1.85], [0.66, -1.5], [1, -0.95], [1, 0]].forEach(([dx, dy]) => ctx.lineTo(x + dx * s * 0.8, y + dy * s));
+    ctx.closePath();
+}
+
+// Tower and cap; the sails are strokes
+function millPath(ctx, p) {
+    const s = p.far * 0.3, x = p.millX, y = hillTop(p, 1, x) + s * 0.5;
+    ctx.beginPath();
+    [[-0.42, 0], [-0.24, -1.9], [-0.27, -1.95], [0, -2.35], [0.27, -1.95], [0.24, -1.9], [0.42, 0]].forEach(([dx, dy]) => ctx.lineTo(x + dx * s, y + dy * s));
+    ctx.closePath();
+    return { x, y: y - s * 1.95, s };
+}
+
+function paintFarLand(ctx, p, land) {
+    const pale = [206, 222, 236];
+    [mixRgb(land.farHill, pale, 0.5), mixRgb(land.farHill, pale, 0.2), mixRgb(land.nearHill, pale, 0.04)].forEach((c, hill) => {
+        if (hill === 2) paintMill(ctx, p, land); // On the middle hill, its foot behind the near one
+        ctx.fillStyle = rgbCss(c);
+        hillPath(ctx, p, hill);
+        ctx.fill();
+    });
+
+    // Trees in two shades: every third in the season's colour
+    const bare = [140, 144, 156];
+    const green = mixRgb(land.farHill, land.nearHill, 0.5).map(v => v * 0.72);
+    const leaves = [mixRgb(green, land.tree || bare, 0.3), mixRgb(land.tree || bare, land.farHill, 0.2).map(v => v * 0.92)];
+    const trees = treeLine(p);
+    leaves.forEach((leaf, k) => {
+        ctx.fillStyle = rgbCss(mixRgb(bare.map(v => v * (k ? 0.9 : 0.75)), leaf, land.treeAlpha));
+        discs(ctx, trees.filter((_, i) => i % 3 === 0 === (k === 1)));
+    });
+
+    // Barn: plain shapes that hold up at any size
+    const s = p.far * 0.3, y = p.horizon + 1;
+    ctx.fillStyle = rgbCss(mixRgb([150, 62, 48], land.farHill, 0.15));
+    barnPath(ctx, p);
+    ctx.fill();
+    ctx.strokeStyle = land.snow > 0.5 ? 'rgb(240, 246, 252)' : 'rgb(84, 52, 50)';
+    ctx.lineWidth = max(1.6, s * 0.16);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    [[-0.92, -0.95], [-0.56, -1.5], [0, -1.85], [0.56, -1.5], [0.92, -0.95]].forEach(([dx, dy]) => ctx.lineTo(p.barnX + dx * s, y + dy * s));
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(236, 214, 184)';
+    ctx.fillRect(p.barnX - s * 0.3, y - s * 0.78, s * 0.6, s * 0.78);
+    ctx.fillRect(p.barnX - s * 0.13, y - s * 1.38, s * 0.26, s * 0.26);
+    ctx.fillStyle = 'rgb(98, 48, 40)';
+    ctx.fillRect(p.barnX - s * 0.22, y - s * 0.7, s * 0.44, s * 0.7);
+}
+
+function paintMill(ctx, p, land) {
+    ctx.fillStyle = rgbCss(mixRgb([232, 222, 204], land.farHill, 0.15));
+    const hub = millPath(ctx, p);
+    ctx.fill();
+    ctx.strokeStyle = 'rgb(96, 76, 70)';
+    ctx.fillStyle = 'rgba(250, 244, 230, 0.85)';
+    for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.translate(hub.x, hub.y);
+        ctx.rotate(0.45 + i * HALF_PI);
+        ctx.fillRect(hub.s * 0.3, 0, hub.s * 0.95, hub.s * 0.24);
+        ctx.lineWidth = max(1, hub.s * 0.07);
         ctx.beginPath();
-        ctx.arc(x, y, r, 0, TWO_PI);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(hub.s * 1.25, 0);
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+function grassBlades(ctx, x, y, tall, count, seed) {
+    for (let i = 0; i < count; i++) {
+        const at = x + (i - (count - 1) / 2) * tall * 0.16;
+        const lean = (i - (count - 1) / 2) * tall * 0.13 + (fxNoise(seed, i) - 0.5) * tall * 0.3;
+        const up = tall * (0.65 + fxNoise(seed + 1, i) * 0.4);
+        ctx.moveTo(at, y);
+        ctx.quadraticCurveTo(at + lean * 0.2, y - up * 0.6, at + lean, y - up);
+    }
+}
+
+// The bed's edge wanders a little, but never as far as the pots
+const bedEdge = (p, x) => p.bed + (sin(x * 0.05) + sin(x * 0.021 + 2)) * 1.6 * p.k;
+
+function paintNearLand(ctx, p, land) {
+    const shade = (c, by) => rgbCss(c.map(v => min(255, v * by)));
+    const soil = mixRgb(land.soil, [225, 232, 240], land.snow * 0.06).map(v => v * 0.84); // Darker than the pots
+    const crop = mixRgb(mixRgb(land.grass, land.nearHill, 0.55), [214, 214, 170], 0.14); // Quieter than the plants in front
+
+    // Cultivated rows, drawing together with distance
+    const ground = ctx.createLinearGradient(0, p.horizon, 0, p.verge);
+    ground.addColorStop(0, rgbCss(mixRgb(soil, crop, 0.55)));
+    ground.addColorStop(1, rgbCss(mixRgb(soil, [190, 146, 100], 0.4)));
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, p.horizon, width, p.bed - p.horizon + 4);
+    const gap = p.mid * 0.62, near = 0.34;
+    const rowX = (i, t) => p.centre + (i + 0.5) * gap * (near + (1 - near) * t);
+    const rowY = t => p.horizon + (p.verge - p.horizon) * t;
+    const rows = ceil(width / (gap * near));
+    for (let part of [0, 1]) {
+        ctx.fillStyle = part ? shade(crop, 1.06) : shade(crop, 0.8);
+        ctx.beginPath();
+        for (let i = -rows; i <= rows; i++) {
+            const lift = part ? 0 : gap * 0.05;
+            const w = t => gap * (near + (1 - near) * t) * (part ? 0.2 : 0.27);
+            if (rowX(i, 0) < -gap || rowX(i, 0) > width + gap) continue;
+            ctx.moveTo(rowX(i, 0) - w(0), rowY(0) + lift);
+            // Scalloped sides: one plant after another
+            for (let side of [-1, 1]) {
+                for (let n = 0; n <= 14; n++) {
+                    const t = pow((side < 0 ? n : 14 - n) / 14, 1.5);
+                    ctx.lineTo(rowX(i, t) + side * w(t) * (n % 2 ? 1.12 : 0.74), rowY(t) + lift);
+                }
+            }
+            ctx.closePath();
+        }
+        ctx.fill();
+    }
+
+    const hedge = mixRgb(land.snow > 0.5 ? [150, 164, 172] : land.farHill, land.grass, 0.25);
+    hedges(p).forEach(spots => {
+        ctx.fillStyle = shade(hedge, 0.56);
+        discs(ctx, spots.map(([x, y, r, q]) => [x, y + r * 0.3, r, q]));
+        ctx.fillStyle = shade(hedge, land.snow > 0.5 ? 1.25 : 0.8);
+        discs(ctx, spots.map(([x, y, r, q]) => [x, y - r * 0.12, r * 0.8, q]));
+    });
+
+    // Grass verge
+    ctx.fillStyle = rgbCss(land.grass);
+    ctx.beginPath();
+    ctx.moveTo(0, p.bed);
+    for (let x = 0; x <= width + 10; x += 10) ctx.lineTo(x, p.verge - sin(x * 0.03) * p.mid * 0.02);
+    for (let x = width + 10; x >= -10; x -= 10) ctx.lineTo(x, bedEdge(p, x));
+    ctx.fill();
+
+    // Fence
+    const f = fence(p);
+    const wood = [190, 148, 106];
+    ctx.fillStyle = shade(wood, 0.78);
+    for (let up of [0.46, 0.86]) ctx.fillRect(0, f.foot - f.tall * up, width, f.rail);
+    ctx.fillStyle = rgbCss(wood);
+    for (let x of f.posts) ctx.fillRect(x - f.w / 2, f.foot - f.tall, f.w, f.tall);
+    if (land.snow > 0) {
+        ctx.fillStyle = `rgba(245, 250, 255, ${land.snow})`;
+        for (let up of [0.46, 0.86]) ctx.fillRect(0, f.foot - f.tall * up - 1, width, f.rail * 0.6);
+        for (let x of f.posts) ctx.fillRect(x - f.w * 0.65, f.foot - f.tall - 2, f.w * 1.3, 3);
+    }
+
+    // The bed: a crumbled lip catching the light, then dark soil the labels read well on
+    const edge = (drop, colour) => {
+        ctx.fillStyle = colour;
+        ctx.beginPath();
+        ctx.moveTo(-10, p.h);
+        for (let x = -10; x <= width + 10; x += 10) ctx.lineTo(x, bedEdge(p, x) + drop);
+        ctx.lineTo(width + 10, p.h);
         ctx.fill();
     };
-
-    ctx.fillStyle = rgbCss(land.farHill);
-    paintHill(ctx, horizon, FAR_HILL);
-    ctx.fillStyle = rgbCss(land.nearHill);
-    paintHill(ctx, horizon, NEAR_HILL);
-
-    // Trees along the fence, bare in winter
-    const trees = ceil(width / 150);
-    ctx.strokeStyle = rgbCss(land.snow > 0.5 ? [120, 108, 104] : [92, 66, 46]);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    const spots = [];
-    for (let i = 0; i < trees; i++) spots.push([(i + 0.2 + fxNoise(3, i) * 0.6) * width / trees, H - 112, 34 + fxNoise(4, i) * 16]);
-    for (let [x, y, tall] of spots) {
-        ctx.moveTo(x, y);
-        ctx.lineTo(x, y - tall);
-        for (let side of [-1, 1]) {
-            ctx.moveTo(x, y - tall * 0.5);
-            ctx.lineTo(x + side * tall * 0.28, y - tall * 0.95);
+    edge(0, shade(soil, 0.5));
+    edge(2 * p.k, shade(mixRgb(soil, [214, 160, 104], 0.3), 1.12));
+    edge(5.5 * p.k, rgbCss(soil));
+    const depth = ctx.createLinearGradient(0, p.bed, 0, p.h - 40);
+    depth.addColorStop(0, rgbCss(soil.map(v => v * 0.6), 0));
+    depth.addColorStop(1, rgbCss(soil.map(v => v * 0.6), 0.75));
+    edge(5.5 * p.k, depth);
+    const clods = by => {
+        const spots = [];
+        for (let i = by; i < width / 12; i += 2) {
+            const t = fxNoise(6, i);
+            spots.push([fxNoise(5, i) * width, p.bed + (9 + t * 58) * p.k, (1.5 + t * 3.5) * p.k * (0.6 + fxNoise(7, i) * 0.6), 0.42]);
         }
-    }
-    ctx.stroke();
-    if (land.treeAlpha > 0) {
-        ctx.fillStyle = rgbCss(land.tree, land.treeAlpha);
-        for (let [x, y, tall] of spots) {
-            disc(x, y - tall, tall * 0.36);
-            disc(x - tall * 0.27, y - tall * 0.78, tall * 0.28);
-            disc(x + tall * 0.27, y - tall * 0.78, tall * 0.28);
-        }
-    }
+        return spots;
+    };
+    ctx.fillStyle = land.snow > 0.5 ? 'rgba(240, 246, 252, 0.3)' : shade(soil, 1.22);
+    discs(ctx, clods(0));
+    ctx.fillStyle = shade(soil, 0.66);
+    discs(ctx, clods(1));
 
-    // Field, furrows and soil texture
-    const soil = mixRgb(land.soil, [225, 232, 240], land.snow * 0.06);
-    ctx.fillStyle = rgbCss(soil);
-    ctx.fillRect(0, H - 100, width, 100);
-    ctx.strokeStyle = rgbCss(land.soil.map(v => v * 0.75));
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let x = 0; x < width; x += 40) {
-        ctx.moveTo(x, H - 95);
-        ctx.lineTo(width * (0.3 + 0.4 * x / width), H - 140);
-    }
-    ctx.stroke();
-    ctx.fillStyle = land.snow > 0.5 ? 'rgba(240, 246, 252, 0.16)' : rgbCss(land.soil.map(v => v * 0.8), 0.5);
-    ctx.beginPath();
-    for (let i = 0; i < 30; i++) {
-        const x = fxNoise(5, i) * width, y = H - 92 + fxNoise(6, i) * 88, w = 3 + fxNoise(7, i) * 6;
-        ctx.moveTo(x + w, y);
-        ctx.ellipse(x, y, w, w * 0.45, 0, 0, TWO_PI);
-    }
-    ctx.fill();
-
-    // Grass edge, or a snow bank
-    ctx.fillStyle = rgbCss(land.grass);
-    ctx.fillRect(0, H - 110, width, 15);
-    [0.78, 0.92, 1.05].forEach((shade, k) => {
-        ctx.strokeStyle = rgbCss(land.grass.map(v => min(255, v * shade)));
-        ctx.lineWidth = 1.6;
+    // Grass: short along the edge, and a few taller tufts between the trays and at the ends
+    const tall = 1 - land.snow * 0.35;
+    const tufts = [];
+    for (let i = 0; i <= p.slots; i++) tufts.push([p.slotW * i, i % p.slots ? 0.7 : 1.15, i]);
+    for (let x = p.slotW * (p.slots + 1), i = 20; x < width + p.slotW; x += p.slotW, i++) tufts.push([x, 0.9, i]);
+    ctx.lineCap = 'round';
+    [0.7, 0.92, 1.16].forEach((by, n) => {
+        ctx.strokeStyle = shade(land.grass, by);
+        ctx.lineWidth = 1.5 * p.k;
         ctx.beginPath();
-        for (let i = k; i < width / 8; i += 3) {
-            const tall = (10 + fxNoise(8, i) * 8) * (1 - land.snow * 0.5);
-            const lean = fxNoise(9, i) * 6 - 3;
-            ctx.moveTo(i * 8, H - 109);
-            ctx.quadraticCurveTo(i * 8 + lean * 0.3, H - 110 - tall * 0.6, i * 8 + lean, H - 110 - tall);
-        }
+        for (let i = n; i * 9 < width; i += 3) grassBlades(ctx, i * 9, bedEdge(p, i * 9) + 2, (6 + fxNoise(8, i) * 4) * p.k * tall, 2, i);
+        ctx.stroke();
+        ctx.lineWidth = 2.1 * p.k;
+        ctx.beginPath();
+        for (let [x, size, i] of tufts) grassBlades(ctx, x + (n - 1) * 5 * p.k, bedEdge(p, x) + 5 * p.k, 22 * p.k * size * tall, 5 - n, 60 + i * 3 + n);
         ctx.stroke();
     });
 
-    // Fence
-    ctx.fillStyle = 'rgb(120, 80, 50)';
-    for (let x = 0; x < width; x += 100) ctx.fillRect(x, H - 160, 8, 50);
-    ctx.fillStyle = 'rgb(110, 75, 45)';
-    ctx.fillRect(0, H - 140, width, 6);
-    ctx.fillRect(0, H - 120, width, 6);
-    if (land.snow > 0) {
-        ctx.fillStyle = `rgba(245, 250, 255, ${land.snow})`;
-        ctx.fillRect(0, H - 142, width, 3);
-        ctx.fillRect(0, H - 122, width, 3);
-        for (let x = 0; x < width; x += 100) ctx.fillRect(x - 1, H - 163, 10, 4);
-    }
-
-    // Blossom, fallen leaves or snow clumps along the grass
-    land.litter.forEach((c, k) => {
+    // Blossom, fallen leaves or snow clumps in the grass
+    land.litter.forEach((c, n) => {
         ctx.fillStyle = rgbCss(c);
-        ctx.beginPath();
-        for (let i = k; i < 24; i += 3) {
-            const x = fxNoise(10, i) * width, y = H - 98 - fxNoise(11, i) * 16;
-            ctx.moveTo(x + 3.5, y);
-            ctx.ellipse(x, y, 3.5, 2.6, 0, 0, TWO_PI);
-        }
-        ctx.fill();
+        const spots = [];
+        for (let i = n; i < width / 26; i += 3) spots.push([fxNoise(10, i) * width, lerp(p.verge + 3, p.bed - 1, fxNoise(11, i)), 2.1 * p.k, 0.8]);
+        discs(ctx, spots);
     });
 }
 
-// H is the scene's height; the ground meets the control panel. Everything is placed by fixed
-// noise, so nothing flickers, and shapes of one colour share a path to stay cheap on phones.
-function drawOutdoorScene(H) {
+// Low sun or moon: light along the edges that face it, and the shadows the fence throws.
+// side: -1 lit from the left, 1 from the right.
+const EDGE_LIGHT = {
+    dawn: { side: -1, rgb: [255, 206, 140], reach: 1.5 },
+    dusk: { side: 1, rgb: [255, 168, 92], reach: 3 },
+    moon: { side: -1, rgb: [206, 224, 255], reach: 1.2 }
+};
+
+function paintEdgeLight(ctx, p, kind, bare) {
+    const { side, rgb, reach } = EDGE_LIGHT[kind];
+    const lit = rgbCss(rgb, 0.85);
+    // What stands in front takes away the light on what is behind it
+    const hide = paint => {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = '#000';
+        paint();
+        ctx.globalCompositeOperation = 'source-over';
+    };
+    const crowns = (spots, line) => {
+        for (let [x, y, r, q] of spots) {
+            hide(() => discs(ctx, [[x, y, r, q]]));
+            ctx.lineWidth = line;
+            ctx.beginPath();
+            ctx.ellipse(x, y, max(1, r - line / 2), max(1, r * q - line / 2), 0, side < 0 ? PI * 1.02 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 1.98);
+            ctx.stroke();
+        }
+    };
+    ctx.strokeStyle = lit;
+    for (let hill of [0, 1, 2]) {
+        if (hill === 2) {
+            hide(() => { millPath(ctx, p); ctx.fill(); });
+            const { x, y, s } = millPath(ctx, p);
+            ctx.lineWidth = max(1.2, s * 0.1);
+            ctx.beginPath();
+            ctx.moveTo(x + side * s * 0.36, y + s * 1.9);
+            ctx.lineTo(x + side * s * 0.22, y);
+            ctx.stroke();
+        }
+        hide(() => { hillPath(ctx, p, hill); ctx.fill(); });
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = 0.6;
+        hillPath(ctx, p, hill, false);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+    ctx.globalAlpha = bare || kind === 'moon' ? 0.4 : 0.7;
+    const trees = treeLine(p);
+    crowns(trees.filter((_, i) => i % 3), 1.2); // Painted in this order
+    crowns(trees.filter((_, i) => i % 3 === 0), 1.2);
+    ctx.globalAlpha = 1;
+    hide(() => { barnPath(ctx, p); ctx.fill(); });
+    const s = p.far * 0.3;
+    ctx.lineWidth = max(1.4, s * 0.13);
+    ctx.beginPath();
+    [[0.8, 0], [0.8, -0.95], [0.53, -1.5], [0, -1.85]].forEach(([dx, dy]) => ctx.lineTo(p.barnX + side * dx * s, p.horizon + dy * s));
+    ctx.stroke();
+    ctx.globalAlpha = 0.4;
+    hedges(p).forEach(spots => crowns(spots.map(([x, y, r, q]) => [x, y - r * 0.12, r * 0.8, q]), 1.3));
+    ctx.globalAlpha = 1;
+
+    // Shadows fall toward the viewer and away from the light
+    const f = fence(p);
+    const wood = f.w * 0.55;
+    ctx.fillStyle = kind === 'moon' ? 'rgba(8, 14, 40, 0.3)' : 'rgba(40, 14, 34, 0.34)';
+    ctx.beginPath();
+    for (let x of f.posts) {
+        const dx = -side * f.tall * reach, dy = f.tall * (0.2 + reach * 0.12);
+        ctx.moveTo(x - wood, f.foot);
+        ctx.lineTo(x + wood, f.foot);
+        ctx.lineTo(x + wood + dx, f.foot + dy);
+        ctx.lineTo(x - wood + dx, f.foot + dy);
+        ctx.closePath();
+    }
+    ctx.fill();
+    ctx.fillStyle = lit;
+    for (let up of [0.46, 0.86]) ctx.fillRect(0, f.foot - f.tall * up, width, max(1, f.rail * 0.4));
+    for (let x of f.posts) ctx.fillRect(x + side * f.w / 2 - (side > 0 ? f.w * 0.35 : 0), f.foot - f.tall, f.w * 0.35, f.tall);
+
+    // The lip of the bed
+    ctx.strokeStyle = rgbCss(rgb, 0.5);
+    ctx.lineWidth = 1.5 * p.k;
+    ctx.beginPath();
+    for (let x = 0; x <= width + 10; x += 10) ctx.lineTo(x, bedEdge(p, x) + 3 * p.k);
+    ctx.stroke();
+}
+
+// Which edge light shows at this moment, and how strongly. They change over while both are out.
+function edgeLight(sky) {
+    const h = sky.height;
+    const clear = 1 - (shownCover || 0) * 0.75;
+    if (h < -0.28) return ['moon', smooth01((-h - 0.28) / 0.35) * clear];
+    return [cos(dayNightCycle) > 0 ? 'dawn' : 'dusk', smooth01((h + 0.28) / 0.25) * (1 - smooth01((h - 0.15) / 0.5)) * clear];
+}
+
+// Each pot's shadow on the bed: short at midday, long when the sun or moon is low
+function drawPlantShadows(g) {
+    const sky = skyState();
+    const sun = sky.height > 0;
+    const up = abs(sky.height);
+    const strength = smooth01(up / 0.12) * (sun ? 0.42 : 0.3) * (1 - (shownCover || 0) * 0.7);
+    if (strength <= 0) return;
+    const away = -(sun ? sky.sunX : sky.moonX);
+    const long = 1 + (1 - smooth01(up / 0.8)) * (sun && away < 0 ? 4 : 2.6);
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(g.field.x, g.field.y, g.field.w, g.field.h);
+    ctx.clip();
+    ctx.fillStyle = sun ? `rgba(30, 12, 22, ${strength})` : `rgba(4, 8, 30, ${strength})`;
+    for (let plant of plants) {
+        const size = plant.viewScale;
+        const r = min(plant.width, 14 + plant.width * 0.4) * size;
+        const y = plant.y + 23 * size;
+        const dx = away * r * long, dy = 5 * size + r * 0.1 * long;
+        ctx.beginPath();
+        ctx.moveTo(plant.x - r, y);
+        ctx.quadraticCurveTo(plant.x - r + dx * 0.6, y + dy * 1.6, plant.x + dx, y + dy * 1.6);
+        ctx.quadraticCurveTo(plant.x + r + dx * 0.9, y + dy * 1.2, plant.x + r, y);
+        ctx.closePath();
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+// Everything is placed by fixed noise, so nothing flickers. Only the sky, clouds, haze and weather
+// are drawn anew each frame.
+function drawOutdoorScene() {
+    const p = landPlan();
     const ctx = drawingContext;
     const sky = skyState();
     const cover = shownCover === null ? skyCover() : shownCover;
     const tint = seasonPalette().sky;
     const drift = reducedMotion.matches ? 0 : gameTime;
-    const horizon = H - 100;
+    const horizon = p.horizon;
     ctx.save();
 
     // Sky, greyer under cloud
@@ -1808,6 +2070,7 @@ function drawOutdoorScene(H) {
 
     // Sun and moon, veiled by cloud
     const veil = 1 - cover * 0.6;
+    const size = constrain(horizon / 220, 0.6, 1); // Of the sun, moon and clouds, so a low sky keeps its room
     const glow = (x, y, r, c, alpha) => {
         const g = ctx.createRadialGradient(x, y, 0, x, y, r);
         for (let t of [0, 0.35, 1]) g.addColorStop(t, rgbCss(c, alpha * pow(1 - t, 2)));
@@ -1815,38 +2078,38 @@ function drawOutdoorScene(H) {
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
     };
     if (sky.moonAlpha > 0) {
-        const [x, y] = skyPlace(H, sky.moonX, sky.moonLift);
+        const [x, y] = skyPlace(p, sky.moonX, sky.moonLift);
         ctx.globalAlpha = sky.moonAlpha * veil;
         glow(x, y, max(180, width * 0.3), [150, 180, 255], 0.5);
         ctx.fillStyle = 'rgba(200, 212, 255, 0.16)';
-        disc(x, y, 38);
+        disc(x, y, 38 * size);
         ctx.fillStyle = '#e6e8f6';
-        disc(x, y, 22);
+        disc(x, y, 22 * size);
         ctx.fillStyle = 'rgba(176, 180, 206, 0.7)';
-        disc(x - 8, y - 5, 6);
-        disc(x + 6, y + 3, 4);
-        disc(x - 3, y + 10, 3);
+        disc(x - 8 * size, y - 5 * size, 6 * size);
+        disc(x + 6 * size, y + 3 * size, 4 * size);
+        disc(x - 3 * size, y + 10 * size, 3 * size);
     }
     if (sky.sunAlpha > 0) {
-        const [x, y] = skyPlace(H, sky.sunX, sky.sunLift);
+        const [x, y] = skyPlace(p, sky.sunX, sky.sunLift);
         const high = smooth01(sky.height / 0.6);
         const warm = mixRgb([255, 140, 70], [255, 248, 190], high);
         ctx.globalAlpha = sky.sunAlpha * veil;
         glow(x, y, max(200, width * 0.35), warm, 0.75 - 0.4 * high);
         ctx.fillStyle = rgbCss(warm, 0.22);
-        disc(x, y, 52);
+        disc(x, y, 52 * size);
         ctx.fillStyle = rgbCss(warm, 0.4);
-        disc(x, y, 40);
+        disc(x, y, 40 * size);
         ctx.fillStyle = rgbCss(mixRgb(warm, [255, 255, 235], 0.5));
-        disc(x, y, 28);
+        disc(x, y, 28 * size);
         ctx.globalAlpha *= 1 - smooth01(cover / 0.6); // No rays through cloud
         ctx.strokeStyle = rgbCss(warm, 0.5);
         ctx.lineWidth = 2;
         ctx.beginPath();
         for (let i = 0; i < 12; i++) {
             const a = i / 12 * TWO_PI + drift * 0.01;
-            ctx.moveTo(x + cos(a) * 35, y + sin(a) * 35);
-            ctx.lineTo(x + cos(a) * 50, y + sin(a) * 50);
+            ctx.moveTo(x + cos(a) * 35 * size, y + sin(a) * 35 * size);
+            ctx.lineTo(x + cos(a) * 50 * size, y + sin(a) * 50 * size);
         }
         ctx.stroke();
     }
@@ -1857,26 +2120,55 @@ function drawOutdoorScene(H) {
         ctx.globalAlpha = constrain(3 + cover * 5 - i, 0, 1); // Later clouds fade in with cover
         if (!ctx.globalAlpha) break;
         const x = (i * 0.37 % 1 * (width + 200) + drift * 0.4) % (width + 200) - 100;
-        const y = 45 + sin(i * 2.5) * min(32, horizon * 0.12);
+        const y = 45 * size + sin(i * 2.5) * min(32, horizon * 0.12);
         ctx.beginPath();
         for (let [dx, dy, w, h] of [[0, 0, 45, 22], [-32, 8, 34, 18], [32, 8, 34, 18], [-14, -9, 28, 18], [16, -7, 28, 17]]) {
-            ctx.moveTo(x + dx + w, y + dy);
-            ctx.ellipse(x + dx, y + dy, w, h, 0, 0, TWO_PI);
+            ctx.moveTo(x + (dx + w) * size, y + dy * size);
+            ctx.ellipse(x + dx * size, y + dy * size, w * size, h * size, 0, 0, TWO_PI);
         }
         ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    ctx.drawImage(landLayer(H), 0, H - LAND_H, width, LAND_H);
+    // Far land, softened by the colour of the air in front of it
+    const land = [landKey(p), landSeason()].join();
+    const farTop = horizon - p.far * 1.35, nearTop = horizon - p.mid * 0.2;
+    drawLandLayer('far', land, farTop, horizon + 2, c => paintFarLand(c, p, seasonPalette()));
     if (air && air.dust > 0) {
         ctx.globalAlpha = air.dust;
-        ctx.drawImage(dustLayer(H), 0, H - LAND_H, width, LAND_H);
+        drawLandLayer('farDust', land, farTop, horizon + 2, c => paintFarLand(c, p, dustedPalette()));
+        ctx.globalAlpha = 1;
+    }
+    const haze = ctx.createLinearGradient(0, horizon - p.far, 0, horizon);
+    const distance = mixRgb(low, top, 0.55 * sky.stars); // Hills stay darker than the sky at night
+    haze.addColorStop(0, rgbCss(distance, 0.4 * sky.stars));
+    haze.addColorStop(1, rgbCss(distance, 0.22 + 0.2 * sky.stars + 0.2 * (1 - smooth01(abs(sky.height) / 0.6)) + cover * 0.12));
+    ctx.fillStyle = haze;
+    hillPath(ctx, p, 0);
+    ctx.fill();
+
+    // Fields, fence and bed
+    drawLandLayer('near', land, nearTop, p.h, c => paintNearLand(c, p, seasonPalette()));
+    if (air && air.dust > 0) {
+        ctx.globalAlpha = air.dust;
+        drawLandLayer('nearDust', land, nearTop, p.h, c => paintNearLand(c, p, dustedPalette()));
+        ctx.globalAlpha = 1;
+    }
+    const [kind, strength] = edgeLight(sky);
+    if (strength > 0.01) {
+        const bare = seasonPalette().treeAlpha < 0.5;
+        ctx.globalAlpha = strength;
+        drawLandLayer('light', [landKey(p), kind, bare].join(), farTop, p.feet, c => paintEdgeLight(c, p, kind, bare));
+        ctx.globalAlpha = 1;
     }
     ctx.restore();
 
-    // Weather behind the plants. The scene runs 40 below the field, under the controls.
-    drawFog([[H - 172, 92, 1, 5, 0.8], [H - 118, 70, 0.8, 9, 0.9]]);
-    drawPrecipitation({ x: 0, y: 0, w: width, h: H - 40 }, 'far');
+    // Every dawn has a little mist lying in the fields. Humid ones have fog as well.
+    drawFog([[horizon - p.far * 0.05, p.mid * 0.9, 1.2, 4, 0.75], [horizon + p.mid * 0.45, p.mid * 0.6, 0.9, 7, 0.6]], dawnMist(sky));
+
+    // Weather behind the plants
+    drawFog([[horizon - p.far * 0.2, max(80, p.far * 0.9), 1, 5, 0.8], [p.verge, max(60, p.mid * 0.8), 0.8, 9, 0.9]]);
+    drawPrecipitation({ x: 0, y: 0, w: width, h: p.h - 40 }, 'far');
 }
 
 // === FROST+ RULES ===
@@ -6608,6 +6900,7 @@ function drawGrowingScreen() {
         for (let i = 0; i < frameTicks; i++) for (let plant of plants) plant.update();
     }
     layoutPlants(g.plantArea);
+    if (growLocation === 'outdoor') drawPlantShadows(g);
     // Near weather passes in front of every plant but the selected one
     for (let plant of plants) if (plant !== selectedPlant) plant.display(false);
     if (growLocation === 'outdoor') drawNearWeather(g.field);
@@ -6750,7 +7043,7 @@ function drawScenery(H) {
             ellipse(width / 2, hY, width * 0.8, 40);
         }
     } else {
-        drawOutdoorScene(H);
+        drawOutdoorScene();
     }
 }
 

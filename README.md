@@ -61,7 +61,8 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - Four seasons, **10 in-game days each**, in the order spring, summer, autumn, winter
 - The top bar shows the current phase and season
 - Seasons change the scenery only: weather, frost, growth and prices are the same all year
-- **Dawn fog** gathers on humid days that are not frosty. It is scenery only
+- The field has a barn, a windmill, hedges and crop rows behind it. Low sun and moonlight edge them, and shadows lengthen toward dusk
+- A little mist lies in the fields at every dawn. **Dawn fog** gathers on humid days that are not frosty. It is scenery only
 
 ## ❄️ Frost Genetics System
 
