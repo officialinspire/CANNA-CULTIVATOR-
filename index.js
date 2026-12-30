@@ -28,8 +28,6 @@ let timeSpeed = 0.25; // Slowed down even more for relaxed gameplay (was 0.3)
 let gamePaused = false;
 let previousGameState = null;
 let savedGameplayState = null; // Stores the actual gameplay state when entering pause/settings
-let selectedParentPlant1 = null; // For hybridization
-let selectedParentPlant2 = null; // For hybridization
 
 // === AUDIO SYSTEM ===
 const AUDIO_DEFAULTS = {
@@ -57,7 +55,8 @@ const newWeather = () => ({
 let weather = newWeather();
 
 // === STRAIN DATABASE ===
-// 36 unique cannabis strains with breeding system
+// 37 strains. parents and needs are the recipe: hints, the Genetics Lab and the cross itself all read
+// them through RECIPE_NEEDS. Several strains may share a pair of parents.
 const strainDatabase = {
     // === STARTER STRAINS (Always unlocked) ===
     'Northern Lights': {
@@ -72,8 +71,7 @@ const strainDatabase = {
         unlocked: true,
         leafShape: 'wide',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Starter strain - Always available'
+        needs: {}
     },
     'Sour Diesel': {
         color: [255, 255, 100],
@@ -87,8 +85,7 @@ const strainDatabase = {
         unlocked: true,
         leafShape: 'narrow',
         budDensity: 'loose',
-        specialRequirement: null,
-        hint: 'Starter strain - Always available'
+        needs: {}
     },
     'Purple Haze': {
         color: [200, 120, 255],
@@ -102,8 +99,7 @@ const strainDatabase = {
         unlocked: true,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Starter strain - Always available'
+        needs: {}
     },
 
     // === TIER 1: Basic Crosses (Unlocked by breeding starters) ===
@@ -119,8 +115,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Northern Lights + Sour Diesel'
+        needs: {}
     },
     'Blue Dream': {
         color: [150, 180, 255],
@@ -134,8 +129,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Cross Purple Haze + Northern Lights'
+        needs: {}
     },
     'Green Crack': {
         color: [100, 255, 100],
@@ -149,8 +143,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'loose',
-        specialRequirement: null,
-        hint: 'Cross Sour Diesel + Northern Lights'
+        needs: {}
     },
     'Granddaddy Purple': {
         color: [180, 100, 220],
@@ -164,8 +157,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Purple Haze with itself (same strain breeding)'
+        needs: {}
     },
 
     // === TIER 2: Advanced Crosses ===
@@ -181,8 +173,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross White Widow + Green Crack indoors'
+        needs: { place: 'indoor' }
     },
     'Girl Scout Cookies': {
         color: [190, 160, 220],
@@ -196,8 +187,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross OG Kush + Granddaddy Purple'
+        needs: {}
     },
     'Jack Herer': {
         color: [160, 240, 130],
@@ -211,8 +201,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Cross Northern Lights + Green Crack'
+        needs: {}
     },
     'AK-47': {
         color: [200, 240, 180],
@@ -226,8 +215,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Cross Sour Diesel + White Widow'
+        needs: {}
     },
 
     // === TIER 3: Expert Level ===
@@ -243,8 +231,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'very dense',
-        specialRequirement: null,
-        hint: 'Cross Girl Scout Cookies + OG Kush'
+        needs: {}
     },
     'Gelato': {
         color: [220, 180, 255],
@@ -258,8 +245,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Girl Scout Cookies + Blue Dream'
+        needs: {}
     },
     'Zkittlez': {
         color: [255, 150, 200],
@@ -273,8 +259,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Granddaddy Purple + Blue Dream'
+        needs: {}
     },
     'Wedding Cake': {
         color: [240, 220, 255],
@@ -288,8 +273,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross Girl Scout Cookies + White Widow indoors'
+        needs: { place: 'indoor' }
     },
 
     // === SPECIAL STRAINS (Unique requirements) ===
@@ -305,8 +289,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'medium',
-        specialRequirement: 'frost',
-        hint: 'Cross White Widow + Blue Dream, harvest during frost'
+        needs: { frost: true }
     },
     'Durban Poison': {
         color: [120, 255, 150],
@@ -320,8 +303,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'loose',
-        specialRequirement: 'outdoor',
-        hint: 'Cross Sour Diesel + Green Crack outdoors'
+        needs: { place: 'outdoor' }
     },
     'Chemdog': {
         color: [170, 220, 150],
@@ -335,8 +317,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross OG Kush + Sour Diesel'
+        needs: {}
     },
     'Strawberry Cough': {
         color: [255, 180, 180],
@@ -350,8 +331,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Cross Green Crack + Blue Dream'
+        needs: {}
     },
 
     // === TIER 4: Master Crosses ===
@@ -367,8 +347,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross Zkittlez + Gelato indoors with perfect conditions'
+        needs: { place: 'indoor' }
     },
     'Sunset Sherbet': {
         color: [255, 170, 150],
@@ -382,8 +361,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Girl Scout Cookies + Zkittlez'
+        needs: {}
     },
     'Pineapple Express': {
         color: [255, 240, 100],
@@ -397,8 +375,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'medium',
-        specialRequirement: 'outdoor',
-        hint: 'Cross Jack Herer + Green Crack outdoors'
+        needs: { place: 'outdoor' }
     },
     'Tangie': {
         color: [255, 200, 100],
@@ -412,8 +389,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'narrow',
         budDensity: 'loose',
-        specialRequirement: null,
-        hint: 'Cross Sour Diesel + Jack Herer'
+        needs: {}
     },
     'Do-Si-Dos': {
         color: [210, 180, 240],
@@ -427,8 +403,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: null,
-        hint: 'Cross Girl Scout Cookies + OG Kush'
+        needs: {}
     },
     'MAC (Miracle Alien Cookies)': {
         color: [200, 220, 255],
@@ -442,8 +417,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross Wedding Cake + Gorilla Glue #4 indoors'
+        needs: { place: 'indoor' }
     },
     'Mimosa': {
         color: [255, 220, 150],
@@ -457,8 +431,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'medium',
-        specialRequirement: null,
-        hint: 'Cross Tangie + Purple Haze'
+        needs: {}
     },
     'Gelatti': {
         color: [230, 190, 255],
@@ -472,8 +445,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: null,
-        hint: 'Cross Gelato + Do-Si-Dos'
+        needs: {}
     },
 
     // === ULTRA RARE (Legendary Tier) ===
@@ -489,8 +461,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross OG Kush + Chemdog indoors with expert care'
+        needs: { place: 'indoor' }
     },
     'Bruce Banner': {
         color: [140, 255, 120],
@@ -504,8 +475,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: null,
-        hint: 'Cross OG Kush + Strawberry Cough with high nutrients'
+        needs: {}
     },
     'White Truffle': {
         color: [245, 240, 255],
@@ -519,8 +489,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'very dense',
-        specialRequirement: 'frost',
-        hint: 'Cross Gorilla Glue #4 + Wedding Cake, harvest in frost'
+        needs: { frost: true }
     },
     'Forbidden Fruit': {
         color: [200, 100, 180],
@@ -534,8 +503,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Granddaddy Purple + Zkittlez'
+        needs: {}
     },
     'Biscotti': {
         color: [210, 200, 230],
@@ -549,8 +517,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: null,
-        hint: 'Cross Gelato + Girl Scout Cookies'
+        needs: {}
     },
     'London Pound Cake': {
         color: [240, 210, 255],
@@ -564,8 +531,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross Sunset Sherbet + Wedding Cake indoors'
+        needs: { place: 'indoor' }
     },
     'Apple Fritter': {
         color: [220, 180, 160],
@@ -579,8 +545,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Do-Si-Dos + Sour Diesel'
+        needs: {}
     },
     'Ice Cream Cake': {
         color: [230, 220, 245],
@@ -594,8 +559,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'very dense',
-        specialRequirement: 'indoor',
-        hint: 'Cross Wedding Cake + Gelato indoors'
+        needs: { place: 'indoor' }
     },
     'Pink Rozay': {
         color: [255, 180, 220],
@@ -609,8 +573,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'medium',
         budDensity: 'dense',
-        specialRequirement: null,
-        hint: 'Cross Zkittlez + Sunset Sherbet'
+        needs: {}
     },
 
     // === THE ULTIMATE STRAIN ===
@@ -626,8 +589,7 @@ const strainDatabase = {
         unlocked: false,
         leafShape: 'wide',
         budDensity: 'crystalline',
-        specialRequirement: 'perfect',
-        hint: 'The ultimate strain. Cross Runtz + White Truffle under perfect conditions (100% health, indoor, frost harvest)'
+        needs: { place: 'indoor', health: 95, frostPlus: 'White Truffle' }
     }
 };
 
@@ -3748,7 +3710,8 @@ function applySave(save, raw, message) {
     const credited = earnAchievements(save.player.achievements, save.player, null);
     player = save.player;
     plants = grown;
-    selectedPlant = selectedParentPlant1 = selectedParentPlant2 = null;
+    selectedPlant = null;
+    clearLab();
     gameTime = save.gameTime;
     dayNightCycle = save.dayNightCycle;
     growLocation = save.growLocation;
@@ -4316,6 +4279,7 @@ function drawFooter(grid, page, key, back, main) {
     const add = c => button(c.share, (x, w) => {
         const btn = new Button(x, f.y, w, f.h, c.label, c.action, c.look, c.id);
         if (c.enabled === false) btn.enabled = false;
+        btn.dimmed = !!c.dimmed;
         buttons.push(btn);
     });
 
@@ -4635,7 +4599,7 @@ function drawStrainCard(r, o) {
         fitText('🔒 Locked', r.x + r.w / 2, r.y + nameH / 2 + 2, body.w, 14 * m.k);
         textStyle(NORMAL);
         fill(...UI.soft);
-        fitParagraph(data.hint || 'Unlock by breeding', body, 13 * m.k);
+        fitParagraph(recipeHint(o.name), body, 13 * m.k);
         pop();
         return;
     }
@@ -5186,7 +5150,7 @@ function drawTransition() {
 const REPEAT_MS = 300; // Presses closer together than this are repeats
 const REPEAT_REACH = 40; // As are taps this close together
 const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
-const ONE_AT_A_TIME = /^(buy|sell)-\d+$|^harvest$/; // Ids of controls that spend or use something up
+const ONE_AT_A_TIME = /^(buy|sell|slot|parent)-\d+$|^harvest$/; // Ids of controls that spend or use something up, or swap the view
 let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
 
 // by: the press that was just accepted. limit: how long repeats can go on stretching the guard.
@@ -5735,6 +5699,36 @@ function startGrowing(location) {
     addNotification(`🌱 Started growing ${selectedStrain} ${location}!`, 'success');
     recordAchievement({ planted: 1 });
     if (hasSavedGame() && !ownsSlot()) addNotification('Your other save is safe. Use Save game to keep this one instead.', 'info');
+}
+
+// Go on with the same run in the other place. Everything the player owns comes along; plants cannot,
+// so the trays must be empty.
+function requestMove() {
+    if (plants.length) {
+        addNotification(`Empty every tray first: ${plants.length} plant${plants.length > 1 ? 's' : ''} left to harvest`, 'error');
+        return;
+    }
+    const to = growLocation === 'indoor' ? 'outdoor' : 'indoor';
+    const { seeds } = player.inventory;
+    openModal({
+        title: `Move ${to}s?`,
+        text: `Your cash, supplies, seeds, harvest and strains come with you. ${to === 'indoor' ? 'Weather cannot reach plants indoors.' : 'Outdoors, plants face the weather.'}`,
+        rows: [['Cash', `$${player.money.toLocaleString('en-US')}`], ['Seeds', `${seeds.length}`], ['Harvest in stock', `${player.harvestedWeed.length}`]],
+        confirm: `Move ${to}s`, run: () => moveTo(to), focusAfter: 'escape'
+    });
+}
+
+function moveTo(location) {
+    if (plants.length || location === growLocation) return;
+    growLocation = location;
+    weather = newWeather(); // What was happening outdoors stays there
+    resetSkyCues();
+    selectedPlant = null;
+    clearLab();
+    gamePaused = false;
+    gameState = 'growing';
+    addNotification(`Now growing ${location}s. Plant a seed to begin!`, 'success');
+    recordAchievement(); // Saves the run
 }
 
 // === GROWING SCREEN ===
@@ -6402,7 +6396,7 @@ function drawPlantDetails(plant, r) {
 
 function harvestPlant(plant) {
     actionDone('snip');
-    // FROST+ (see FROST above) passes on through this harvest's seeds. Breeding rules ignore it.
+    // FROST+ (see FROST above) passes on through this harvest's seeds. Seeds from a cross start without it.
     const frostPlus = plant.isFrostPlus();
     const mark = frostPlus ? { frostPlus: true } : {};
     const label = (frostPlus ? 'FROST+ ' : '') + plant.strain;
@@ -6740,12 +6734,13 @@ function drawPauseMenu() {
             gameState = 'strainList';
         }],
         ['achievements', '🏆 Achievements', 'secondary', () => openAchievements('paused')],
-        ['hybridize', '🔬 Hybridize', 'secondary', () => {
+        ['hybridize', '🔬 Genetics Lab', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
             gameState = 'hybridization';
             gamePaused = false; // Allow game to continue while in hybridization
         }],
+        ['move', growLocation === 'indoor' ? '🌞 Move outdoors' : '🏠 Move indoors', 'secondary', requestMove, plants.length > 0],
         ['settings', '⚙️ Settings', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
@@ -6758,14 +6753,16 @@ function drawPauseMenu() {
     const cols = m.short ? 2 : 1;
     const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
     const rows = ceil(entries.length / cols);
-    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 : 470 + (entries.length - 7) * 54) * m.k);
+    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 + max(0, rows - 4) * 52 : 470 + (entries.length - 7) * 54) * m.k);
     const area = drawHeader('Paused', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
-    buttons = entries.map(([id, label, look, action], i) => {
+    buttons = entries.map(([id, label, look, action, dimmed], i) => {
         const cell = wide && i > 0 ? i + 1 : i;
-        return new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
+        const btn = new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
             wide && i === 0 ? area.w : w, h, label, action, look, id);
+        btn.dimmed = !!dimmed;
+        return btn;
     });
     pop();
 }
@@ -6910,165 +6907,352 @@ function drawStrainListMenu() {
     pop();
 }
 
-// === HYBRIDIZATION SCREEN ===
+// === RECIPES ===
+// What a recipe can ask for beyond its two parents. hint: its part of the one-line recipe. text: the
+// requirement. lack: what is wrong now, or null when it is met. parents: the plants chosen, 0 to 2.
+const RECIPE_NEEDS = {
+    place: {
+        hint: place => `${place}s`,
+        text: place => `Growing ${place}s`,
+        lack: place => growLocation === place ? null : `you are ${growLocation}s`
+    },
+    frost: {
+        hint: () => 'outdoors during a frost',
+        text: () => 'Outdoors during a frost',
+        lack: () => growLocation !== 'outdoor' ? 'you are indoors' : weather.current !== 'frost' ? 'no frost right now' : null
+    },
+    health: {
+        hint: least => `with both at ${least}% health or more`,
+        text: least => `Both parents at ${least}% health or more`,
+        lack: (least, parents) => {
+            const weak = parents.filter(p => p.health < least);
+            if (weak.length) return weak.map(p => `${p.strain} is at ${floor(p.health)}%`).join(', ');
+            return parents.length < 2 ? 'choose both parents' : null;
+        }
+    },
+    frostPlus: {
+        hint: () => '', // Told with the parent's name
+        text: strain => `${strain} is FROST+`,
+        lack: (strain, parents) => {
+            const found = parents.filter(p => p.strain === strain);
+            if (found.some(p => p.isFrostPlus())) return null;
+            return found.length ? 'this one is not' : 'not chosen yet';
+        }
+    }
+};
+
+function recipeHint(name) {
+    const { parents, needs } = strainDatabase[name];
+    if (!parents) return 'Starter strain - Always available';
+    const [a, b] = parents.map(strain => (needs.frostPlus === strain ? 'FROST+ ' : '') + strain);
+    const rest = Object.keys(needs).map(key => RECIPE_NEEDS[key].hint(needs[key])).filter(Boolean);
+    return [a === b ? `Cross ${a} with itself` : `Cross ${a} + ${b}`, ...rest].join(' ');
+}
+
+// The parents a recipe still wants beside these plants, or null if one of them has no part in it
+function parentsLeft(name, parents) {
+    const left = [...(strainDatabase[name].parents || [])];
+    for (let { strain } of parents) {
+        const at = left.indexOf(strain);
+        if (at === -1) return null;
+        left.splice(at, 1);
+    }
+    return left;
+}
+
+// Every strain these one or two plants could be parents of
+function recipesWith(parents) {
+    return parents.length ? Object.keys(strainDatabase).filter(name => parentsLeft(name, parents)) : [];
+}
+
+// Everything a recipe asks for: [{ text, lack }], with lack null where it is met
+function recipeChecks(name, parents) {
+    const { parents: pair, needs } = strainDatabase[name];
+    const chosen = parents.map(p => p.strain);
+    return [
+        ...pair.map(strain => {
+            const at = chosen.indexOf(strain);
+            if (at !== -1) chosen.splice(at, 1);
+            return { text: `${strain} parent`, lack: at === -1 ? 'not chosen yet' : null };
+        }),
+        ...Object.keys(needs).map(key => ({ text: RECIPE_NEEDS[key].text(needs[key]), lack: RECIPE_NEEDS[key].lack(needs[key], parents) }))
+    ];
+}
+
+const breedable = plant => plants.includes(plant) && plant.stage === 'harvest';
+
+// Why this cross cannot be made now, or null if it can
+function crossTrouble(parents, target) {
+    if (parents.length !== 2 || parents[0] === parents[1]) return 'Choose two parent plants first';
+    if (!parents.every(breedable)) return 'A parent plant is no longer available';
+    if (!recipesWith(parents).length) return `No known strain from ${parents[0].strain} × ${parents[1].strain}`;
+    if (!target) return 'Choose which strain to breed';
+    if (!recipesWith(parents).includes(target)) return `These parents cannot make ${target}`;
+    const failed = recipeChecks(target, parents).find(check => check.lack);
+    if (!failed) return null;
+    const { place, frost } = strainDatabase[target].needs;
+    const move = (place && place !== growLocation) || (frost && growLocation !== 'outdoor');
+    return `${failed.text}: ${failed.lack}${move ? '. Empty every tray, then move from the pause menu' : ''}`;
+}
+
+// === GENETICS LAB ===
+let labParents = [null, null]; // Plants in the two slots
+let labTarget = null; // The strain to breed
+let labSlot = null; // The slot a plant is being chosen for, or null on the main view
+
+function clearLab() {
+    labParents = [null, null];
+    labTarget = labSlot = null;
+}
+
+const parentsChosen = () => labParents.filter(Boolean);
+
+// Choices outlast a visit, so that a player can go and wait for frost. Drop any that no longer stand.
+function tidyLab() {
+    labParents = labParents.map(plant => plant && breedable(plant) ? plant : null);
+    const recipes = recipesWith(parentsChosen());
+    if (!recipes.includes(labTarget)) labTarget = null;
+    if (labParents[0] && labParents[1] && recipes.length === 1) labTarget = recipes[0];
+}
+
 function drawHybridizationScreen() {
     push();
     drawMenuBackdrop();
     buttons = [];
-
-    const m = metrics();
-    // Filter only harvest-stage plants for breeding
-    const breedable = plants.filter(p => p.stage === 'harvest');
-    const parents = [selectedParentPlant1, selectedParentPlant2];
-    const measure = drawHeader('', ' ');
-    const area = { ...measure, h: measure.h - m.btn - m.gap };
-    const back = { label: '← Back', action: () => {
-        playButtonSFX();
-        selectedParentPlant1 = null;
-        selectedParentPlant2 = null;
-        gameState = 'growing';
-    } };
-
-    if (breedable.length < 2) {
-        drawHeader('Hybridization lab', 'Cross-breed two plants to create new strains');
-        textFont(UI_FONT);
-        fill(...UI.ink);
-        fitParagraph('You need at least 2 plants at harvest stage to hybridize!', area, 18 * m.k);
-        drawFooter(null, 0, 'hybrid', back);
-        pop();
-        return;
-    }
-
-    const grid = gridLayout(area, breedable.length, 150 * m.k, 140 * m.k, 240 * m.k, 280 * m.k);
-    const { page, items } = pageOf('hybrid', breedable.length, grid);
-    const bothPicked = parents[0] && parents[1];
-    drawHeader('Hybridization lab', bothPicked ? `${parents[0].strain} × ${parents[1].strain}` :
-        'Select two plants to cross-breed');
-
     textFont(UI_FONT);
-    for (let { index, cell: r } of items) {
-        const plant = breedable[index];
-        const slot = parents.indexOf(plant);
-        const picked = slot !== -1;
-        drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
-
-        const btnY = r.y + r.h - m.btn - 6;
-        fill(...(picked ? UI.mint : UI.ink));
-        drawCardName(plant.strain, { x: r.x + 6, y: r.y + 3, w: r.w - 12, h: 23 * m.k });
-
-        const top = r.y + 26 * m.k;
-        const bodyH = btnY - top - 4;
-        const swatch = min(bodyH * 0.6, 50 * m.k);
-        drawStrainBadge(plant.strain, r.x + 10 + swatch / 2, top + bodyH / 2, swatch);
-        const textX = r.x + swatch + 18;
-        textAlign(LEFT, CENTER);
-        fill(...UI.ink);
-        const lines = [`${plant.gender === 'female' ? '♀' : '♂'} ${plant.gender}`, `Health: ${floor(plant.health)}%`, `Potency: ${floor(frostPotency(plant.potency, plant.isFrostPlus()))}%`];
-        if (picked) lines.push(`✓ Parent ${slot + 1}`);
-        lines.forEach((line, i) => fitText(line, textX, top + bodyH * (i + 0.5) / lines.length,
-            r.x + r.w - textX - 6, min(13 * m.k, bodyH / lines.length * 0.85)));
-
-        const btn = new Button(r.x + 8, btnY, r.w - 16, m.btn, picked ? '✓ Selected' : 'Select', () => {
-            playButtonSFX();
-            if (slot === 0) selectedParentPlant1 = null;
-            else if (slot === 1) selectedParentPlant2 = null;
-            else if (!selectedParentPlant1) selectedParentPlant1 = plant;
-            else if (!selectedParentPlant2) selectedParentPlant2 = plant;
-            else addNotification('❌ Two parents already selected!', 'error');
-        }, 'secondary', 'parent-' + index);
-        btn.selected = picked;
-        buttons.push(btn);
-    }
-
-    drawFooter(grid, page, 'hybrid', back, {
-        id: 'cross', label: '🧬 Cross-breed', enabled: !!bothPicked, action: () => {
-            playButtonSFX();
-            performHybridization(selectedParentPlant1, selectedParentPlant2);
-        }
-    });
+    tidyLab();
+    if (labSlot === null) drawLab();
+    else drawParentPicker();
     pop();
 }
 
-// Perform hybridization
-function performHybridization(parent1, parent2) {
-    // Find matching strain in database
-    let newStrain = null;
+function drawLab() {
+    const m = metrics();
+    const area = drawHeader('Genetics Lab', growLocation === 'indoor' ? '🏠 Growing indoors' : `🌞 Outdoors • ${WEATHER_LABELS[weather.current]}`);
+    area.h -= m.btn + m.gap;
 
-    for (let strainName in strainDatabase) {
-        let strain = strainDatabase[strainName];
-        if (strain.parents) {
-            // Check if parents match (order doesn't matter)
-            if ((strain.parents[0] === parent1.strain && strain.parents[1] === parent2.strain) ||
-                (strain.parents[0] === parent2.strain && strain.parents[1] === parent1.strain)) {
+    // Parents on the left with recipes beside them, or above them in portrait
+    const slots = m.portrait ? { w: (area.w - m.gap) / 2, h: min(area.h * 0.32, 180 * m.k) }
+        : { w: min(area.w * 0.34, 270 * m.k), h: min((area.h - m.gap) / 2, 230 * m.k) };
+    labParents.forEach((plant, i) => drawParentSlot({
+        x: area.x + (m.portrait ? i * (slots.w + m.gap) : 0), y: area.y + (m.portrait ? 0 : i * (slots.h + m.gap)), ...slots
+    }, i));
+    const list = m.portrait ? { x: area.x, y: area.y + slots.h + m.gap, w: area.w, h: area.h - slots.h - m.gap }
+        : { x: area.x + slots.w + m.gap, y: area.y, w: area.w - slots.w - m.gap, h: area.h };
 
-                // Check special requirements
-                let reqMet = true;
-                if (strain.specialRequirement === 'indoor' && growLocation !== 'indoor') {
-                    addNotification('❌ This cross requires indoor growing!', 'error');
-                    reqMet = false;
-                }
-                if (strain.specialRequirement === 'outdoor' && growLocation !== 'outdoor') {
-                    addNotification('❌ This cross requires outdoor growing!', 'error');
-                    reqMet = false;
-                }
-                if (strain.specialRequirement === 'frost' && weather.current !== 'frost') {
-                    addNotification('❌ This cross requires frost conditions!', 'error');
-                    reqMet = false;
-                }
-                if (strain.specialRequirement === 'perfect') {
-                    if (parent1.health < 100 || parent2.health < 100) {
-                        addNotification('❌ Both parents must be at 100% health!', 'error');
-                        reqMet = false;
-                    }
-                    if (growLocation !== 'indoor') {
-                        addNotification('❌ Must be grown indoors!', 'error');
-                        reqMet = false;
-                    }
-                    if (weather.current !== 'frost') {
-                        addNotification('❌ Requires frost harvest!', 'error');
-                        reqMet = false;
-                    }
-                }
-
-                if (reqMet) {
-                    newStrain = strainName;
-                    break;
-                }
-            }
-        }
-    }
-
-    if (newStrain) {
-        // Success! Unlock new strain
-        if (!player.unlockedStrains.includes(newStrain)) {
-            player.unlockedStrains.push(newStrain);
-            addNotification(`🎉 Unlocked new strain: ${newStrain}!`, 'success');
-        }
-
-        // Generate hybrid seeds
-        let seedCount = floor(random(2, 6));
-        let quality = (parent1.health + parent2.health) / 200; // Average quality
-
-        for (let i = 0; i < seedCount; i++) {
-            player.inventory.seeds.push({
-                strain: newStrain,
-                gender: null,
-                quality: quality
-            });
-        }
-
-        addNotification(`🌰 Created ${seedCount} ${newStrain} seeds!`, 'success');
-
-        // Remove parent plants
-        plants = plants.filter(p => p !== parent1 && p !== parent2);
-        selectedParentPlant1 = null;
-        selectedParentPlant2 = null;
-
-        gameState = 'growing';
-        recordAchievement({ hybrids: 1 });
+    const parents = parentsChosen();
+    const recipes = recipesWith(parents);
+    let grid = null, page = 0;
+    if (recipes.length) {
+        grid = gridLayout(list, recipes.length, 185 * m.k, 126 * m.k, 440 * m.k, 330 * m.k);
+        let items;
+        ({ page, items } = pageOf('recipes', recipes.length, grid));
+        for (let { index, cell } of items) drawRecipeCard(cell, recipes[index], parents);
     } else {
-        addNotification('❌ No known strain from this cross! Try different combinations.', 'error');
+        const ready = plants.filter(breedable).length;
+        fill(...UI.ink);
+        fitParagraph(parents.length === 2 ? `No known strain comes from ${parents[0].strain} × ${parents[1].strain}. Try another pair.`
+            : parents.length ? `No recipe uses ${parents[0].strain}.`
+            : ready < 2 ? `Two plants must be ready to harvest before they can be crossed. Ready now: ${ready}.`
+            : 'Choose a parent to see every strain it can make.', { ...list, x: list.x + m.pad, w: list.w - m.pad * 2 }, 17 * m.k);
     }
+
+    const trouble = crossTrouble(parents, labTarget);
+    drawFooter(grid, page, 'recipes', { label: '← Back', action: () => {
+        playButtonSFX();
+        gameState = 'growing';
+    } }, {
+        id: 'cross', label: parents.length === 2 && recipes.length && !labTarget ? 'Pick a strain' : '🧬 Cross-breed', dimmed: !!trouble, action: requestCross
+    });
+}
+
+function drawParentSlot(r, i) {
+    const m = metrics();
+    const plant = labParents[i];
+    if (plant) drawParentCard(r, plant, `Parent ${i + 1}`, true);
+    else {
+        push();
+        fill(...UI.bg, 225);
+        rect(r.x, r.y, r.w, r.h, 10);
+        drawingContext.setLineDash([7, 5]);
+        noFill();
+        stroke(...UI.amber);
+        strokeWeight(2);
+        rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
+        drawingContext.setLineDash([]);
+        noStroke();
+        textAlign(CENTER, CENTER);
+        textStyle(BOLD);
+        fill(...UI.ink);
+        fitText(`Parent ${i + 1}`, r.x + r.w / 2, r.y + r.h * 0.38, r.w - 16, 16 * m.k);
+        fill(...UI.amber);
+        fitText('+ Choose a plant', r.x + r.w / 2, r.y + r.h * 0.62, r.w - 16, 14 * m.k);
+        pop();
+    }
+    const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
+        playButtonSFX();
+        labSlot = i;
+        pageAnchors.parents = 0;
+    }, 'quiet', 'slot-' + i);
+    btn.ghost = true;
+    buttons.push(btn);
+}
+
+// A plant as a parent: art, sex, health and FROST+. note: the line in its corner
+function drawParentCard(r, plant, note, picked) {
+    const m = metrics();
+    const inset = 7 * m.k, nameH = 25 * m.k;
+    const frosty = plant.isFrostPlus();
+    push();
+    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 3 : 1.5);
+    fill(...(picked ? UI.mint : UI.ink));
+    drawCardName(plant.strain, { x: r.x + inset, y: r.y + 2, w: r.w - inset * 2, h: nameH });
+    const body = { x: r.x + inset, y: r.y + nameH + 3, w: r.w - inset * 2, h: r.h - nameH - 9 };
+    const tall = body.h >= 60 * m.k;
+    const artW = tall ? min(body.h * 0.53, body.w * 0.37) : min(body.h, body.w * 0.36);
+    if (tall) drawStrainPortrait(plant.strain, { ...body, w: artW });
+    else drawStrainBadge(plant.strain, body.x + artW / 2, body.y + body.h / 2, artW);
+
+    const x = body.x + artW + inset, w = r.x + r.w - inset - x;
+    const lines = [note, plant.gender === 'female' ? '♀ Female' : '♂ Male', `Health: ${floor(plant.health)}%`];
+    const lineH = min(body.h / (lines.length + (frosty ? 1 : 0)), 22 * m.k);
+    let y = body.y + (body.h - lineH * (lines.length + (frosty ? 1 : 0))) / 2 + lineH / 2;
+    textAlign(LEFT, CENTER);
+    lines.forEach((line, i) => {
+        textStyle(i ? NORMAL : BOLD);
+        fill(...(i ? UI.ink : UI.soft));
+        fitText(line, x, y, w, min(14 * m.k, lineH * 0.88));
+        y += lineH;
+    });
+    if (frosty) drawFrostPlusTag(x + min(w, 74 * m.k) / 2, y, min(w, 74 * m.k), min(lineH, 17 * m.k));
+    pop();
+}
+
+// One strain the parents could make, and each thing it asks for. Tapping it makes it the target.
+function drawRecipeCard(r, name, parents) {
+    const m = metrics();
+    const picked = labTarget === name;
+    const checks = recipeChecks(name, parents);
+    const met = checks.filter(check => !check.lack).length;
+    const inset = 8 * m.k, nameH = 25 * m.k, footH = 19 * m.k;
+    push();
+    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
+    fill(...strainDatabase[name].color);
+    rect(r.x + inset, r.y + nameH, r.w - inset * 2, 2, 1);
+    fill(...(picked ? UI.mint : UI.ink));
+    drawCardName((picked ? '✓ ' : '') + name, { x: r.x + inset, y: r.y + 1, w: r.w - inset * 2, h: nameH - 2 });
+
+    const body = { x: r.x + inset, y: r.y + nameH + 6, w: r.w - inset * 2, h: r.h - nameH - footH - 10 };
+    const tall = body.h >= 90 * m.k && body.w >= 230 * m.k;
+    const artW = tall ? min(body.h * 0.53, body.w * 0.3) : min(body.h * 0.8, body.w * 0.22, 54 * m.k);
+    if (tall) drawStrainPortrait(name, { ...body, w: artW });
+    else drawStrainBadge(name, body.x + artW / 2, body.y + body.h / 2, artW);
+
+    const x = body.x + artW + inset, w = r.x + r.w - inset - x;
+    const rowH = min(body.h / checks.length, 44 * m.k);
+    const mark = 15 * m.k;
+    let y = body.y + (body.h - rowH * checks.length) / 2;
+    for (let { text: need, lack } of checks) {
+        textStyle(BOLD);
+        textAlign(LEFT, CENTER);
+        fill(...(lack ? UI.warn : UI.mint));
+        textSize(14 * m.k);
+        text(lack ? '✗' : '✓', x, y + rowH / 2);
+        textStyle(NORMAL);
+        fill(...(lack ? UI.warn : UI.ink));
+        fitParagraph(lack ? `${need}: ${lack}` : need, { x: x + mark, y, w: w - mark, h: rowH - 2 }, 13 * m.k, 9, LEFT);
+        y += rowH;
+    }
+
+    const ready = met === checks.length;
+    textStyle(BOLD);
+    textAlign(CENTER, CENTER);
+    fill(...(ready ? UI.mint : UI.amber));
+    fitText(`${player.unlockedStrains.includes(name) ? 'In your collection' : 'New strain'} • ${ready ? 'Ready' : `${met} of ${checks.length} met`}`,
+        r.x + r.w / 2, r.y + r.h - footH / 2 - 2, r.w - inset * 2, 12.5 * m.k);
+    pop();
+
+    const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
+        playButtonSFX();
+        labTarget = name;
+    }, 'quiet', 'recipe-' + name);
+    btn.ghost = true;
+    buttons.push(btn);
+}
+
+function drawParentPicker() {
+    const m = metrics();
+    const ready = plants.filter(breedable);
+    const area = drawHeader(`Choose parent ${labSlot + 1}`, 'Plants ready to harvest');
+    area.h -= m.btn + m.gap;
+    const done = { label: '← Back', action: () => {
+        playButtonSFX();
+        labSlot = null;
+    } };
+    if (!ready.length) {
+        fill(...UI.ink);
+        fitParagraph('No plants are ready to harvest yet.', area, 18 * m.k);
+        drawFooter(null, 0, 'parents', done);
+        return;
+    }
+    const grid = gridLayout(area, ready.length, 150 * m.k, 130 * m.k, 260 * m.k, 260 * m.k);
+    const { page, items } = pageOf('parents', ready.length, grid);
+    for (let { index, cell: r } of items) {
+        const plant = ready[index];
+        const at = labParents.indexOf(plant);
+        drawParentCard({ ...r, h: r.h - m.btn - 6 }, plant, at === -1 ? 'Ready' : `Parent ${at + 1}`, at !== -1);
+        const btn = new Button(r.x, r.y + r.h - m.btn, r.w, m.btn, at === labSlot ? 'Remove' : at === -1 ? 'Choose' : `✓ Parent ${at + 1}`, () => {
+            playButtonSFX();
+            labParents[labSlot] = at === labSlot ? null : plant;
+            labSlot = null;
+        }, at === labSlot ? 'quiet' : 'primary', 'parent-' + plants.indexOf(plant));
+        btn.enabled = at === -1 || at === labSlot;
+        buttons.push(btn);
+    }
+    drawFooter(grid, page, 'parents', done);
+}
+
+const HYBRID_SEEDS = [2, 5]; // Fewest and most from one cross
+
+// Say what the cross will cost before making it
+function requestCross() {
+    const parents = parentsChosen(), target = labTarget;
+    const trouble = crossTrouble(parents, target);
+    if (trouble) {
+        addNotification(trouble, 'error');
+        return;
+    }
+    const about = p => `${p.strain} ${p.gender === 'female' ? '♀' : '♂'}${p.isFrostPlus() ? ' FROST+' : ''} • ${floor(p.health)}%`;
+    openModal({
+        title: `Breed ${target}?`,
+        text: 'This uses up both parent plants. They cannot be harvested afterwards.',
+        rows: [['Uses up', about(parents[0])], ['Uses up', about(parents[1])], ['You get', `${HYBRID_SEEDS.join(' to ')} seeds`]],
+        confirm: 'Cross-breed', run: () => performHybridization(parents, target), focusAfter: 'escape'
+    });
+}
+
+// Make the cross, if everything it was confirmed on still holds. Otherwise nothing changes.
+function performHybridization(parents, target) {
+    const trouble = crossTrouble(parents, target);
+    if (trouble) {
+        addNotification(`${trouble}. Nothing was used.`, 'error');
+        return false;
+    }
+    plants = plants.filter(plant => !parents.includes(plant));
+    if (parents.includes(selectedPlant)) selectedPlant = null;
+    clearLab();
+
+    const count = floor(random(HYBRID_SEEDS[0], HYBRID_SEEDS[1] + 1));
+    const quality = (parents[0].health + parents[1].health) / 200;
+    for (let i = 0; i < count; i++) player.inventory.seeds.push({ strain: target, gender: null, quality });
+    if (!player.unlockedStrains.includes(target)) {
+        player.unlockedStrains.push(target);
+        addNotification(`🎉 Unlocked new strain: ${target}!`, 'success', target);
+    }
+    addNotification(`🌰 Created ${count} ${target} seeds!`, 'success', target);
+    gameState = 'growing';
+    recordAchievement({ hybrids: 1 });
+    return true;
 }
 
 // === POINTER AND KEYBOARD INPUT ===

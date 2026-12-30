@@ -132,6 +132,20 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 An action that would do nothing, such as watering a full plant, is refused and costs nothing.
 On very narrow screens, **More** pages through the care buttons.
 
+### Genetics Lab (pause menu):
+- Put two harvest-stage plants in the parent slots. One is enough to see every strain it can make.
+- Each strain's card lists what it needs, what is met (✓) and what is missing (✗)
+- Some pairs can make more than one strain: tap the one you want
+- **Cross-breed** shows which two plants will be used up before you confirm. Cancelling, or a cross that is no longer possible, uses nothing
+- A cross gives 2 to 5 seeds and adds the strain to your collection. All 37 strains can be bred from the three starters
+
+**Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
+
+**CANNA GOLD** needs Runtz and a FROST+ White Truffle, both at 95% health or more, indoors:
+1. Outdoors, let a White Truffle earn FROST+ in a frost, then harvest it for FROST+ seeds
+2. Empty the trays and move indoors
+3. Grow a FROST+ White Truffle seed and a Runtz to harvest stage, keep both healthy, and cross them
+
 ## 📊 Game Balance
 
 ### Time System:
@@ -315,7 +329,7 @@ Future features in development:
 - Electricity costs for lighting
 - More weather types (storms, heatwaves)
 - Seasons that affect growing
-- Strain hybridization system
+- Genetics Lab with 34 strains to breed
 - Cloud save functionality
 - Multiplayer trading
 - Photo mode
