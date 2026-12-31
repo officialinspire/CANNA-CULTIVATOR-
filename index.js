@@ -763,7 +763,7 @@ function fxSeed(plant) {
 
 // Where light comes from: x is -1 (left) to 1 (right). Outdoors it follows the drawn sun or moon.
 function plantLight(location) {
-    if (location === 'indoor') return { x: 0.5, strength: 1, rgb: '255, 245, 255' };
+    if (location === 'indoor') return { x: 0.5, strength: 1, rgb: player.inventory.lights.power >= 150 ? '255, 240, 246' : '255, 226, 176', lamp: true };
     const sky = skyState();
     const day = max(0, sky.height);
     if (sky.height > 0) return { x: sky.sunX, strength: 0.25 + 0.75 * day, rgb: rgbCss(mixRgb([255, 190, 130], [255, 248, 205], day)).slice(5, -4) };
@@ -1419,6 +1419,14 @@ function skyState() {
     return sky;
 }
 
+// The sky overhead and at the horizon, in this season's tint and greyer under cloud
+function skyTones(sky, cover) {
+    const tint = seasonPalette().sky;
+    const grey = mixRgb([150, 160, 172], sky.light, 0.3).map((v, i) => v * sky.light[i] / 255);
+    const [top, low] = [sky.top, sky.low].map(c => mixRgb(c.map((v, i) => v * tint[i] / 255), grey, cover * 0.85));
+    return { top, low };
+}
+
 // View-only: cloud cover eases to the weather's value, and cues remember what was last shown
 let shownCover = null;
 let shownSeason = null;
@@ -1506,7 +1514,7 @@ function skyPlace(p, x, lift) {
 
 // Soft light over the scenery and plants. Labels and controls are drawn after it.
 function drawSceneLight(field) {
-    if (growLocation !== 'outdoor') return; // Grow lamps light the indoor room
+    if (growLocation !== 'outdoor') return drawCanopyLight(field); // Grow lamps light the plants indoors
     // Cloud softens and cools the light at any hour
     const veil = mixRgb([255, 255, 255], [204, 212, 226], shownCover || 0);
     const sky = skyState();
@@ -2409,7 +2417,6 @@ function drawOutdoorScene() {
     const ctx = drawingContext;
     const sky = skyState();
     const cover = shownCover === null ? skyCover() : shownCover;
-    const tint = seasonPalette().sky;
     const drift = reducedMotion.matches ? 0 : gameTime;
     const horizon = p.horizon;
     ctx.save();
@@ -2417,9 +2424,7 @@ function drawOutdoorScene() {
     ctx.rect(0, 0, width, p.h); // Clouds stay out of the top bar
     ctx.clip();
 
-    // Sky, greyer under cloud
-    const grey = mixRgb([150, 160, 172], sky.light, 0.3).map((v, i) => v * sky.light[i] / 255);
-    const [top, low] = [sky.top, sky.low].map(c => mixRgb(c.map((v, i) => v * tint[i] / 255), grey, cover * 0.85));
+    const { top, low } = skyTones(sky, cover);
     const gradient = ctx.createLinearGradient(0, 0, 0, horizon);
     for (let t of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(t, rgbCss(mixRgb(top, low, t * t)));
     ctx.fillStyle = gradient;
@@ -2577,6 +2582,640 @@ function drawOutdoorScene() {
     // Weather behind the plants
     drawFog([[horizon - p.far * 0.2, max(80, p.far * 0.9), 1, 5, 0.8], [p.verge, max(60, p.mid * 0.8), 0.8, 9, 0.9]]);
     drawPrecipitation({ x: 0, y: 0, w: width, h: p.h - 40 }, 'far');
+}
+
+// === GROW WORKSHOP ===
+// The indoor scene: a grow room in a converted timber barn. From back to front: the view through the
+// window, the room, the evening dark, the lamps and their light, then the plants. Everything but the
+// view is painted once and kept. Quiet, dark wood behind the plants, so that they stand out.
+//
+// Measured like landPlan(), in field coordinates: the bench under the pots' feet, a tray and its lamp
+// in every slot, and the window between the drawers and the beam.
+function workshopPlan() {
+    const g = growingLayout();
+    const m = metrics();
+    const k = m.k;
+    const slots = max(trayCount(), plants.length);
+    const area = g.plantArea.w;
+    const feet = g.field.h - 44 * k; // Where layoutPlants stands every pot
+    const top = g.plantArea.y - g.field.y; // In portrait the details panel is above this
+    const beam = m.portrait ? max(26 * k, top - 5 * k) : constrain(g.field.h * 0.07, 9 * k, 60 * k);
+    const beamFoot = beam + 9 * k;
+    const bench = feet - 20 * k; // Its far edge
+    const drawerH = constrain((bench - beamFoot) * 0.15, 18 * k, 62 * k);
+    const drawers = bench - drawerH;
+    const ww = min(area * 0.42, 440 * k);
+    const sill = drawers - 9 * k;
+    const wh = min(sill - beamFoot - 9 * k, ww * (m.portrait ? 1.1 : 0.72));
+    return {
+        k, w: width, h: g.field.h + 40, area, slots, slotW: area / slots, feet, beam, beamFoot, bench, drawers, drawerH,
+        front: feet + 7 * k, // The bench's near edge. Labels are on the dark boards below it.
+        lamp: max(beamFoot + 17 * k, feet - 300 * k), // The lamps' lower edge
+        led: player.inventory.lights.power >= 150,
+        window: { x: (area - ww) / 2, y: sill - wh, w: ww, h: wh }
+    };
+}
+
+const workshopKey = p => [p.w, p.h, p.k, p.area, p.slots, p.beam].join();
+const toned = (c, by) => rgbCss(c.map(v => min(255, v * by)));
+
+const WOOD = { wall: [78, 54, 36], beam: [104, 70, 42], bench: [164, 112, 66], apron: [50, 33, 23] };
+const DEEP_GREEN = [40, 66, 50];
+const BRASS = [214, 160, 78];
+const STEEL = [146, 150, 146];
+
+// The grower's window looks out on the land of outdoor mode, a little further off
+function windowPlan(p) {
+    const { x, y, w, h } = p.window;
+    const v = { horizon: y + h * 0.68, far: h * 0.44, barnX: x + w * 0.2, foot: y + h };
+    // The mill stands where the near hill comes up furthest over its foot
+    const climb = at => hillTop(v, 1, at) - hillTop(v, 2, at);
+    v.millX = [0.64, 0.69, 0.74, 0.79, 0.84].map(t => x + w * t).reduce((a, b) => climb(b) > climb(a) ? b : a);
+    return v;
+}
+
+function drawWindowView(p) {
+    const ctx = drawingContext;
+    const { x, y, w, h } = p.window;
+    const v = windowPlan(p);
+    const sky = skyState();
+    const cover = shownCover || 0;
+    const { top, low } = skyTones(sky, cover);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    const gradient = ctx.createLinearGradient(0, y, 0, v.horizon);
+    for (let t of [0, 0.5, 1]) gradient.addColorStop(t, rgbCss(mixRgb(top, low, t * t)));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x, y, w, h);
+
+    if (sky.stars > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * sky.stars})`;
+        for (let i = 0; i < 22; i++) ctx.fillRect(x + fxNoise(81, i) * w, y + fxNoise(82, i) * h * 0.6, 1.4, 1.4);
+    }
+    const size = constrain(h * 0.075, 5, 20);
+    const orb = (across, lift, alpha, colour, halo) => {
+        if (alpha <= 0) return;
+        const ox = x + w * (0.5 + across * 0.44), oy = v.horizon - v.far * 0.6 - lift * h * 0.26;
+        ctx.globalAlpha = alpha * (1 - cover * 0.6);
+        for (let [r, a] of [[2.6, 0.14], [1.7, 0.25], [1, 1]]) {
+            ctx.fillStyle = rgbCss(r > 1 ? halo : colour, a);
+            discs(ctx, [[ox, oy, size * r]]);
+        }
+        ctx.globalAlpha = 1;
+    };
+    orb(sky.moonX, sky.moonLift, sky.moonAlpha, [232, 234, 246], [170, 190, 255]);
+    orb(sky.sunX, sky.sunLift, sky.sunAlpha, mixRgb([255, 196, 116], [255, 252, 218], smooth01(sky.height / 0.6)), [255, 226, 150]);
+
+    ctx.fillStyle = rgbCss(mixRgb([255, 255, 255], low, 0.25), 0.4 + cover * 0.3);
+    discs(ctx, [[0.2, 0.2, 0.13], [0.27, 0.16, 0.1], [0.71, 0.33, 0.12], [0.63, 0.37, 0.1]].map(([cx, cy, r]) => [x + cx * w, y + cy * h, r * w, 0.24]));
+
+    // The land is painted for daylight and takes the colour of the hour, as it does outdoors
+    const scale = pixelDensity();
+    const land = landCanvas('view', [workshopKey(p), landSeason()].join(), w, h, c => {
+        c.translate(-x, -y);
+        paintWindowLand(c, p, v, seasonPalette());
+    });
+    ctx.drawImage(land, x, y, land.width / scale, land.height / scale);
+    if (min(...sky.light) < 253) {
+        const dark = 1 - 0.45 * (1 - smooth01((sky.height + 0.5) / 0.7));
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = rgbCss(sky.light.map(c => c * dark));
+        ctx.beginPath();
+        hillPath(ctx, v, 0, false);
+        ctx.lineTo(width + 12, v.foot);
+        ctx.lineTo(0, v.foot);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function paintWindowLand(ctx, p, v, land) {
+    paintFarLand(ctx, v, land);
+    const field = ctx.createLinearGradient(0, v.horizon, 0, v.foot);
+    field.addColorStop(0, rgbCss(mixRgb(land.nearHill, land.grass, 0.5)));
+    field.addColorStop(1, toned(land.grass, 0.72));
+    ctx.fillStyle = field;
+    ctx.fillRect(p.window.x, v.horizon, p.window.w, v.foot - v.horizon + 1);
+    ctx.strokeStyle = toned(land.soil, 1.1); // Crop rows, drawing together with distance
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = max(1, p.window.h * 0.018);
+    ctx.beginPath();
+    const cx = p.window.x + p.window.w / 2;
+    for (let i = -9; i <= 9; i++) {
+        ctx.moveTo(cx + i * p.window.w * 0.09, v.horizon + 1);
+        ctx.lineTo(cx + i * p.window.w * 0.2, v.foot);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = toned(hedgeColour(land), 0.6);
+    for (let i = 0; i < 26; i++) discs(ctx, [[p.window.x + i / 25 * p.window.w, v.horizon + 1, v.far * (0.05 + fxNoise(83, i) * 0.04), 0.8]]);
+}
+
+// A board or beam with grain along it
+function paintTimber(ctx, x, y, w, h, colour, seed) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = rgbCss(colour);
+    ctx.fillRect(x, y, w, h);
+    const along = w > h;
+    const long = along ? w : h, wide = along ? h : w;
+    const lines = max(2, round(wide / 5));
+    ctx.lineWidth = 1;
+    for (let i = 0; i < lines; i++) {
+        ctx.strokeStyle = fxNoise(seed, i) < 0.5 ? 'rgba(24, 12, 6, 0.24)' : 'rgba(255, 214, 160, 0.07)';
+        const at = (i + fxNoise(seed + 1, i)) / lines * wide, wave = 1.5 * fxNoise(seed + 2, i);
+        ctx.beginPath();
+        for (let n = 0; n <= 8; n++) {
+            const l = long * n / 8, a = at + sin(n * 1.7 + i) * wave;
+            if (along) ctx.lineTo(x + l, y + a);
+            else ctx.lineTo(x + a, y + l);
+        }
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// The walls, roof and furniture. The window's panes are left clear for the view behind.
+function paintWorkshop(ctx, p) {
+    const { k, beam, beamFoot, bench, drawers, drawerH, area, w } = p;
+
+    // Upright boards, each a little different
+    const board = 27 * k;
+    for (let i = 0; i * board < w; i++) {
+        paintTimber(ctx, i * board, 0, board, bench + 2, WOOD.wall.map(v => v * (0.8 + fxNoise(71, i) * 0.26)), 200 + i * 5);
+        ctx.fillStyle = 'rgba(18, 10, 6, 0.7)';
+        ctx.fillRect(i * board, 0, max(1, 1.3 * k), bench);
+    }
+
+    // The roof: dark boards, with rafters running up into them from the beam
+    const roof = ctx.createLinearGradient(0, 0, 0, beam);
+    roof.addColorStop(0, 'rgb(28, 19, 14)');
+    roof.addColorStop(1, 'rgb(46, 31, 21)');
+    ctx.fillStyle = roof;
+    ctx.fillRect(0, 0, w, beam);
+    const span = max(74 * k, area / 6);
+    const middle = area / 2;
+    for (let i = -ceil(w / span); i <= ceil(w / span); i++) {
+        const foot = middle + (i + 0.5) * span;
+        if (foot < -span || foot > w + span) continue;
+        const lean = (middle - foot) * min(0.5, beam / 260); // They draw together towards the ridge
+        const half = 5.5 * k;
+        for (let [shift, colour] of [[2.5 * k, 'rgba(10, 6, 4, 0.55)'], [0, toned(WOOD.beam, 0.8)], [-half * 0.55, toned(WOOD.beam, 1.04)]]) {
+            const wide = shift < 0 ? half * 0.35 : half;
+            ctx.fillStyle = colour;
+            ctx.beginPath();
+            ctx.moveTo(foot + shift - wide, beam + 2);
+            ctx.lineTo(foot + shift + wide, beam + 2);
+            ctx.lineTo(foot + shift + lean + wide * 0.75, -2);
+            ctx.lineTo(foot + shift + lean - wide * 0.75, -2);
+            ctx.fill();
+        }
+    }
+
+    // Posts and their curved braces, and the beam they carry
+    const post = 11 * k;
+    const posts = area < w ? [0, area - post / 2, w - post] : [0, w - post];
+    posts.forEach((x, i) => {
+        paintTimber(ctx, x, beam, post, bench - beam, WOOD.beam.map(v => v * 0.86), 400 + i * 7);
+        ctx.fillStyle = 'rgba(12, 7, 4, 0.4)';
+        ctx.fillRect(x + post, beam, 3 * k, bench - beam);
+        const reach = min(30 * k, (drawers - beamFoot) * 0.4);
+        ctx.strokeStyle = toned(WOOD.beam, 0.82);
+        ctx.lineWidth = 6 * k;
+        ctx.beginPath();
+        for (let side of [-1, 1]) {
+            ctx.moveTo(x + post / 2, beamFoot + reach);
+            ctx.quadraticCurveTo(x + post / 2 + side * reach * 0.3, beamFoot + reach * 0.3, x + post / 2 + side * reach, beamFoot);
+        }
+        ctx.stroke();
+    });
+    ctx.fillStyle = 'rgba(10, 6, 4, 0.42)';
+    ctx.fillRect(0, beamFoot, w, 5 * k);
+    paintTimber(ctx, 0, beam, w, beamFoot - beam, WOOD.beam, 440);
+    ctx.fillStyle = 'rgba(255, 214, 156, 0.28)';
+    ctx.fillRect(0, beam, w, max(1, k));
+
+    paintWindowFrame(ctx, p);
+
+    // Tools on a rail either side of the window, and over the end of the bench
+    const { window: win } = p;
+    const rail = beamFoot + max(9 * k, (win.y - beamFoot) * 0.6);
+    const room = drawers - rail;
+    const long = min(room * 0.72, 74 * k);
+    const side = (x1, x2, tools, seed) => {
+        const wide = x2 - x1;
+        if (wide < 30 * k || long < 18 * k) return;
+        ctx.fillStyle = 'rgba(12, 7, 4, 0.4)';
+        ctx.fillRect(x1, rail + 3 * k, wide, 2.5 * k);
+        ctx.fillStyle = toned(WOOD.beam, 1.05);
+        ctx.fillRect(x1, rail, wide, 3.5 * k);
+        const count = min(tools.length, max(2, floor(wide / (25 * k))));
+        for (let i = 0; i < count; i++) paintTool(ctx, tools[(i + seed) % tools.length], x1 + wide * (i + 0.5) / count, rail + 1.5 * k, long * (0.88 + fxNoise(72, i + seed) * 0.12));
+    };
+    side(post + 7 * k, win.x - 15 * k, ['trowel', 'twine', 'fork', 'shears'], 0);
+    side(win.x + win.w + 15 * k, area - (area < w ? post : post + 7 * k), ['shears', 'trowel', 'twine', 'fork'], 0);
+
+    // Seed drawers along the back of the bench. At its free end they stand higher.
+    paintDrawers(ctx, 0, w, drawers, drawerH, p, 0);
+    if (area < w) {
+        const x1 = area + post, x2 = w - post - 4 * k;
+        const stack = max(1, min(3, floor((drawers - rail) * 0.45 / drawerH)));
+        for (let i = 1; i <= stack; i++) paintDrawers(ctx, x1, x2, drawers - drawerH * i, drawerH, p, i * 40);
+        const shelf = drawers - drawerH * stack;
+        ctx.fillStyle = toned(WOOD.beam, 1.1);
+        ctx.fillRect(x1 - 3 * k, shelf - 3 * k, x2 - x1 + 6 * k, 4 * k);
+        paintJars(ctx, x1, x2, shelf - 3 * k, k);
+        const above = shelf - 22 * k - rail;
+        if (above > 24 * k) {
+            ctx.fillStyle = toned(WOOD.beam, 1.05);
+            ctx.fillRect(x1 + 6 * k, rail, x2 - x1 - 12 * k, 3.5 * k);
+            ['fork', 'can', 'shears', 'trowel', 'twine'].forEach((tool, i) => paintTool(ctx, tool, x1 + (x2 - x1) * (i + 0.5) / 5, rail + 1.5 * k, min(above * 0.9, 80 * k)));
+        }
+    }
+
+    paintBench(ctx, p);
+    for (let i = 0; i < p.slots; i++) paintTray(ctx, p, i);
+
+    // Corners fall away into shade, which keeps the eye on the bench
+    const shade = ctx.createRadialGradient(area / 2, bench, area * 0.25, area / 2, bench, max(area, bench) * 0.85);
+    shade.addColorStop(0, 'rgba(12, 7, 5, 0)');
+    shade.addColorStop(1, 'rgba(12, 7, 5, 0.5)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, w, bench);
+
+    ctx.clearRect(win.x, win.y, win.w, win.h);
+    paintGlazing(ctx, win, k);
+}
+
+function paintWindowFrame(ctx, { window: { x, y, w, h }, k }) {
+    const t = 6 * k;
+    ctx.fillStyle = 'rgba(10, 6, 4, 0.45)';
+    ctx.fillRect(x - t + 3 * k, y - t + 4 * k, w + t * 2, h + t * 2);
+    ctx.fillStyle = toned(DEEP_GREEN, 1.25);
+    ctx.fillRect(x - t, y - t, w + t * 2, h + t * 2);
+    ctx.fillStyle = toned(DEEP_GREEN, 1.75);
+    ctx.fillRect(x - t, y - t, w + t * 2, 1.5 * k);
+    ctx.fillStyle = toned(WOOD.bench, 0.86); // Sill
+    ctx.fillRect(x - t * 1.7, y + h + t * 0.4, w + t * 3.4, t * 0.9);
+}
+
+function paintGlazing(ctx, { x, y, w, h }, k) {
+    const bar = 3 * k;
+    ctx.fillStyle = toned(DEEP_GREEN, 1.25);
+    for (let i = 1; i < 4; i++) ctx.fillRect(x + w * i / 4 - bar / 2, y, bar, h);
+    ctx.fillRect(x, y + h * 0.42, w, bar);
+    ctx.fillStyle = 'rgba(8, 14, 10, 0.4)';
+    ctx.fillRect(x, y, w, 2 * k);
+    ctx.fillRect(x, y, 2 * k, h);
+}
+
+function paintDrawers(ctx, x1, x2, y, h, p, seed) {
+    const { k } = p;
+    ctx.fillStyle = toned(DEEP_GREEN, 0.42);
+    ctx.fillRect(x1, y, x2 - x1, h);
+    const count = max(1, round((x2 - x1) / (h * 1.75)));
+    const w = (x2 - x1) / count, gap = 1.5 * k;
+    for (let i = 0; i < count; i++) {
+        const x = x1 + i * w;
+        const worn = 0.82 + fxNoise(73, i + seed) * 0.28;
+        ctx.fillStyle = toned(DEEP_GREEN, worn);
+        ctx.fillRect(x + gap, y + gap, w - gap * 2, h - gap * 2);
+        ctx.fillStyle = toned(DEEP_GREEN, worn * 1.45);
+        ctx.fillRect(x + gap, y + gap, w - gap * 2, max(1, k));
+        // A paper label in its brass holder, and a knob
+        ctx.fillStyle = 'rgb(176, 156, 116)';
+        ctx.fillRect(x + w / 2 - h * 0.24, y + h * 0.24, h * 0.48, h * 0.24);
+        ctx.fillStyle = toned(BRASS, 0.85);
+        discs(ctx, [[x + w / 2, y + h * 0.7, h * 0.085]]);
+    }
+}
+
+function paintJars(ctx, x1, x2, foot, k) {
+    const count = floor((x2 - x1) / (24 * k));
+    for (let i = 0; i < count; i++) {
+        const kind = floor(fxNoise(74, i) * 3);
+        const x = x1 + (i + 0.5) * (x2 - x1) / count, w = (12 + fxNoise(75, i) * 4) * k, h = (11 + fxNoise(76, i) * 6) * k;
+        ctx.fillStyle = [toned([150, 84, 52], 0.9), toned([126, 146, 122], 0.8), toned([190, 134, 66], 0.8)][kind];
+        if (kind) {
+            ctx.fillRect(x - w / 2, foot - h, w, h);
+            ctx.fillStyle = 'rgba(255, 240, 210, 0.28)';
+            ctx.fillRect(x - w * 0.34, foot - h * 0.9, w * 0.14, h * 0.75);
+            ctx.fillStyle = toned(BRASS, 0.7);
+            ctx.fillRect(x - w * 0.42, foot - h - 2.5 * k, w * 0.84, 3 * k);
+        } else { // Stacked clay pots
+            ctx.beginPath();
+            [[-0.5, -1], [0.5, -1], [0.36, 0], [-0.36, 0]].forEach(([dx, dy]) => ctx.lineTo(x + dx * w, foot + dy * h));
+            ctx.fill();
+            ctx.fillRect(x - w * 0.58, foot - h, w * 1.16, h * 0.28);
+        }
+    }
+}
+
+// One tool of height 1, hanging from its hook at (0, 0)
+function paintTool(ctx, kind, x, y, size) {
+    ctx.save();
+    for (let shadow of [true, false]) {
+        ctx.save();
+        ctx.translate(x + (shadow ? size * 0.05 : 0), y + (shadow ? size * 0.04 : 0));
+        ctx.scale(size, size);
+        const paint = colour => { ctx.fillStyle = ctx.strokeStyle = shadow ? 'rgba(10, 6, 4, 0.4)' : colour; };
+        const handle = toned([176, 108, 56], 0.95), metal = toned(STEEL, 0.9);
+        ctx.lineCap = 'round';
+        const line = (width, ...points) => {
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            points.forEach(([px, py]) => ctx.lineTo(px, py));
+            ctx.stroke();
+        };
+        if (kind === 'trowel' || kind === 'fork') {
+            paint(handle);
+            line(0.11, [0, 0.07], [0, 0.36]);
+            paint(metal);
+            line(0.045, [0, 0.4], [0, 0.56]);
+            if (kind === 'trowel') {
+                ctx.beginPath();
+                ctx.moveTo(-0.12, 0.55);
+                ctx.quadraticCurveTo(-0.15, 0.82, 0, 1);
+                ctx.quadraticCurveTo(0.15, 0.82, 0.12, 0.55);
+                ctx.fill();
+            } else {
+                line(0.05, [-0.13, 0.95], [-0.13, 0.62], [0.13, 0.62], [0.13, 0.95]);
+                line(0.05, [0, 0.58], [0, 0.98]);
+            }
+        } else if (kind === 'shears') {
+            paint(toned([190, 84, 46], 0.95));
+            for (let side of [-1, 1]) {
+                ctx.lineWidth = 0.055;
+                ctx.beginPath();
+                ctx.ellipse(side * 0.1, 0.17, 0.075, 0.15, side * 0.15, 0, TWO_PI);
+                ctx.stroke();
+            }
+            paint(metal);
+            line(0.07, [-0.07, 0.33], [0.05, 0.88]);
+            line(0.07, [0.07, 0.33], [-0.05, 0.88]);
+        } else if (kind === 'twine') {
+            paint(toned([196, 156, 96], 0.9));
+            for (let r of [0.19, 0.14, 0.09]) {
+                ctx.lineWidth = 0.05;
+                ctx.beginPath();
+                ctx.ellipse(0, 0.28, r, r * 1.25, 0, 0, TWO_PI);
+                ctx.stroke();
+            }
+            line(0.03, [0.1, 0.46], [0.13, 0.7]);
+        } else { // A watering can by its handle
+            paint(toned([92, 126, 104], 0.95));
+            ctx.lineWidth = 0.05;
+            ctx.beginPath();
+            ctx.ellipse(0, 0.2, 0.16, 0.18, 0, PI, TWO_PI);
+            ctx.stroke();
+            ctx.fillRect(-0.2, 0.22, 0.4, 0.4);
+            line(0.07, [0.18, 0.52], [0.42, 0.24]);
+            line(0.1, [0.38, 0.19], [0.47, 0.29]);
+        }
+        ctx.restore();
+    }
+    ctx.restore();
+}
+
+function paintBench(ctx, p) {
+    const { k, w, h, bench, front } = p;
+    ctx.fillStyle = 'rgba(10, 6, 4, 0.5)';
+    ctx.fillRect(0, bench - 3 * k, w, 4 * k);
+    const planks = 3;
+    for (let i = 0; i < planks; i++) { // Wider as they come nearer
+        const y1 = lerp(bench, front, pow(i / planks, 1.3)), y2 = lerp(bench, front, pow((i + 1) / planks, 1.3));
+        paintTimber(ctx, 0, y1, w, y2 - y1 + 0.5, WOOD.bench.map(v => v * (0.74 + i * 0.09)), 460 + i * 9);
+        ctx.fillStyle = 'rgba(40, 22, 10, 0.55)';
+        ctx.fillRect(0, y1, w, max(1, 0.8 * k));
+    }
+    // Years of use: rings left by pots, spilt soil and scratches
+    for (let i = 0; i < w / (34 * k); i++) {
+        const x = fxNoise(77, i) * w, y = lerp(bench + 4 * k, front - 3 * k, fxNoise(78, i));
+        if (i % 3 === 0) {
+            ctx.strokeStyle = 'rgba(58, 32, 16, 0.34)';
+            ctx.lineWidth = 1.4 * k;
+            ctx.beginPath();
+            ctx.ellipse(x, y, 13 * k, 3.4 * k, 0, 0.4, TWO_PI);
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = i % 3 === 1 ? 'rgba(46, 27, 16, 0.6)' : 'rgba(255, 220, 166, 0.2)';
+            discs(ctx, [[x, y, 2.4 * k, 0.45], [x + 5 * k, y + k, 1.3 * k, 0.5], [x - 4 * k, y + 0.5 * k, 1 * k, 0.5]]);
+        }
+    }
+    // Worn front edge, then dark boards that the labels read well on
+    const edge = 4 * k;
+    paintTimber(ctx, 0, front, w, edge, WOOD.bench.map(v => v * 1.08), 490);
+    ctx.fillStyle = 'rgba(255, 222, 170, 0.35)';
+    ctx.fillRect(0, front, w, max(1, k));
+    paintTimber(ctx, 0, front + edge, w, h - front - edge, WOOD.apron, 495);
+    const under = ctx.createLinearGradient(0, front + edge, 0, front + edge + 14 * k);
+    under.addColorStop(0, 'rgba(8, 5, 3, 0.7)');
+    under.addColorStop(1, 'rgba(8, 5, 3, 0.1)');
+    ctx.fillStyle = under;
+    ctx.fillRect(0, front + edge, w, h - front - edge);
+}
+
+// A shallow tray for each slot. The fifth is new: bright copper beside the old green tin.
+function paintTray(ctx, p, i) {
+    const { k, slotW, feet } = p;
+    const isNew = i >= BASE_TRAYS;
+    const metal = isNew ? [206, 122, 66] : [74, 104, 84];
+    const x = slotW * (i + 0.5), half = min(slotW * 0.46, 66 * k);
+    const back = feet - 13 * k, lip = feet + 0.5 * k, inset = 6 * k;
+    const shape = (dx, y1, y2, colour) => {
+        ctx.fillStyle = colour;
+        ctx.beginPath();
+        ctx.moveTo(x - half + inset + dx, y1);
+        ctx.lineTo(x + half - inset - dx, y1);
+        ctx.lineTo(x + half - dx, y2);
+        ctx.lineTo(x - half + dx, y2);
+        ctx.fill();
+    };
+    ctx.fillStyle = 'rgba(28, 14, 7, 0.5)';
+    discs(ctx, [[x, feet + 4 * k, half * 1.06, 4.5 * k / (half * 1.06)]]);
+    shape(0, back, lip, toned(metal, 1.05));
+    shape(3 * k, back + 2.5 * k, lip - 0.5 * k, toned(metal, 0.42));
+    ctx.fillStyle = 'rgba(66, 42, 26, 0.75)'; // Loose soil inside
+    discs(ctx, [[x, feet - 5 * k, half * 0.74, 4 * k / (half * 0.74)]]);
+    ctx.fillStyle = toned(metal, 0.86);
+    ctx.fillRect(x - half, lip, half * 2, 5.5 * k);
+    ctx.fillStyle = toned(metal, isNew ? 1.6 : 1.5);
+    ctx.fillRect(x - half, lip, half * 2, 1.3 * k);
+    ctx.fillStyle = toned(BRASS, isNew ? 1.15 : 0.8);
+    for (let side of [-1, 1]) discs(ctx, [[x + side * (half - 5 * k), lip + 3.4 * k, 1.4 * k]]);
+}
+
+// --- Lamps ---
+// The starter lamps are old enamel shades with amber bulbs, one over each tray, and each lights its own.
+// Better lights are two long LED bars, whose cleaner light runs together over the whole bench.
+const LAMP_LIGHT = { shade: [255, 194, 112], led: [255, 238, 214] };
+const lampBars = p => [0, 1].map(i => ({ x: p.area * (0.25 + i * 0.5), half: p.area * 0.225 }));
+
+function paintLamps(ctx, p) {
+    const { k, lamp, beamFoot, slotW } = p;
+    const cord = (x, foot) => {
+        ctx.strokeStyle = 'rgb(24, 18, 14)';
+        ctx.lineWidth = 1.6 * k;
+        ctx.beginPath();
+        ctx.moveTo(x, beamFoot - 3 * k);
+        ctx.lineTo(x, foot);
+        ctx.stroke();
+    };
+    if (p.led) {
+        for (let { x, half } of lampBars(p)) {
+            const h = 7 * k, y = lamp - h - 3 * k;
+            for (let side of [-1, 1]) cord(x + side * half * 0.72, y);
+            ctx.fillStyle = 'rgb(66, 74, 74)'; // Cooling fins
+            for (let fx = x - half + 5 * k; fx < x + half - 4 * k; fx += 5 * k) ctx.fillRect(fx, y - 3 * k, 2.4 * k, 4 * k);
+            const metal = ctx.createLinearGradient(0, y, 0, y + h);
+            metal.addColorStop(0, 'rgb(226, 232, 228)');
+            metal.addColorStop(1, 'rgb(128, 138, 136)');
+            ctx.fillStyle = metal;
+            ctx.fillRect(x - half, y, half * 2, h);
+            ctx.fillStyle = 'rgb(255, 250, 244)'; // Diodes: mostly white, some rose
+            ctx.fillRect(x - half + 3 * k, y + h, half * 2 - 6 * k, 3 * k);
+            ctx.fillStyle = 'rgb(255, 150, 176)';
+            for (let dx = x - half + 8 * k, i = 0; dx < x + half - 6 * k; dx += 6 * k, i++) if (i % 3 === 1) ctx.fillRect(dx, y + h, 3 * k, 3 * k);
+            ctx.fillStyle = 'rgb(120, 240, 160)';
+            discs(ctx, [[x + half - 5 * k, y + h * 0.5, 1.3 * k]]);
+        }
+        return;
+    }
+    const half = min(slotW * 0.24, 23 * k), h = 13 * k;
+    for (let i = 0; i < p.slots; i++) {
+        const x = slotW * (i + 0.5), y = lamp - h;
+        cord(x, y);
+        ctx.fillStyle = toned(BRASS, 0.8);
+        ctx.fillRect(x - 3.5 * k, y - 3 * k, 7 * k, 5 * k);
+        ctx.fillStyle = 'rgb(255, 224, 150)'; // The bulb, showing under the rim
+        discs(ctx, [[x, lamp - 0.5 * k, 5.5 * k, 0.75]]);
+        const enamel = ctx.createLinearGradient(x - half, 0, x + half, 0);
+        [[0, 0.95], [0.3, 1.9], [0.6, 1.25], [1, 0.7]].forEach(([t, by]) => enamel.addColorStop(t, toned(DEEP_GREEN, by)));
+        ctx.fillStyle = enamel;
+        ctx.beginPath();
+        ctx.moveTo(x - half, lamp);
+        ctx.quadraticCurveTo(x - half * 0.8, y + h * 0.15, x - 4 * k, y);
+        ctx.lineTo(x + 4 * k, y);
+        ctx.quadraticCurveTo(x + half * 0.8, y + h * 0.15, x + half, lamp);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(255, 206, 122)';
+        ctx.fillRect(x - half, lamp - 1.2 * k, half * 2, 1.8 * k);
+    }
+}
+
+// One soft round of light, squashed to fit
+function softPool(ctx, x, y, rx, ry, colour, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (let t of [0, 0.25, 0.5, 0.75, 1]) g.addColorStop(t, rgbCss(colour, alpha * sq(cos(t * HALF_PI))));
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+}
+
+// Light in the air under each lamp and pooled on the bench. Little of it shows against the window.
+function paintLampLight(ctx, p) {
+    const { slotW, lamp, feet, k } = p;
+    const drop = feet - lamp;
+    if (p.led) {
+        for (let { x, half } of lampBars(p)) {
+            softPool(ctx, x, lamp, half * 1.4, 22 * k, LAMP_LIGHT.led, 0.4);
+            softPool(ctx, x, lamp + drop * 0.5, half * 1.7, drop * 0.85, LAMP_LIGHT.led, 0.2);
+            softPool(ctx, x, feet - 8 * k, half * 1.75, 34 * k, LAMP_LIGHT.led, 0.42);
+        }
+    } else for (let i = 0; i < p.slots; i++) {
+        const x = slotW * (i + 0.5);
+        softPool(ctx, x, lamp + k, min(slotW * 0.5, 46 * k), 20 * k, LAMP_LIGHT.shade, 0.6);
+        softPool(ctx, x, lamp + drop * 0.45, min(slotW * 0.52, 92 * k), drop * 0.72, LAMP_LIGHT.shade, 0.26);
+        softPool(ctx, x, feet - 4 * k, min(slotW * 0.56, 84 * k), 17 * k, LAMP_LIGHT.shade, 0.6);
+    }
+    const { x, y, w, h } = p.window;
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(x, y, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+}
+
+// The same light where it falls on the plants, laid over them
+function paintCanopyLight(ctx, p) {
+    const { slotW, lamp, feet } = p;
+    const y = lamp + (feet - lamp) * 0.3, ry = (feet - lamp) * 0.75;
+    if (p.led) for (let { x, half } of lampBars(p)) softPool(ctx, x, y, half * 1.8, ry, LAMP_LIGHT.led, 0.55);
+    else for (let i = 0; i < p.slots; i++) softPool(ctx, slotW * (i + 0.5), y, slotW * 0.55, ry, LAMP_LIGHT.shade, 0.5);
+}
+
+// The room at this hour, with a clear window. Daylight moves slowly, so it is put together again
+// about four times a second from parts that are painted once, and copied whole in between.
+const ROOM_STEPS = 100; // In a day
+function paintRoom(ctx, p, sky) {
+    const scale = pixelDensity();
+    const { x, y, w, h } = p.window;
+    const key = workshopKey(p);
+    const part = (name, layerKey, paint) => {
+        const art = landCanvas(name, layerKey, width, p.h, paint);
+        ctx.drawImage(art, 0, 0, art.width / scale, art.height / scale);
+    };
+    part('workshop', key, c => paintWorkshop(c, p));
+
+    // What comes in at the window: bright by day, warm at either end of it, and a little from the moon.
+    // The far side of the glass keeps its own light.
+    const day = smooth01((sky.height + 0.3) / 0.75);
+    ctx.beginPath();
+    ctx.rect(0, 0, width, p.h);
+    ctx.rect(x, y, w, h);
+    ctx.fillStyle = rgbCss([8, 9, 26], 0.46 * (1 - day));
+    ctx.fill('evenodd');
+    ctx.globalCompositeOperation = 'screen';
+    const slant = -(sky.height > 0 ? sky.sunX : sky.moonX) * w * 0.25;
+    softPool(ctx, x + w / 2 + slant * 0.4, y + h * 0.6, w * 1.05, h * 1.15, sky.light.map((v, i) => (v + sky.low[i]) / 2), 0.1 + 0.2 * day);
+    softPool(ctx, x + w / 2 + slant, p.bench + 9 * p.k, w * 0.75, 18 * p.k, sky.light, 0.06 + 0.24 * day);
+
+    const lamps = [key, p.led].join();
+    ctx.globalAlpha = 1 - 0.3 * day; // The lamps stand out more as the day goes
+    part('lampLight', lamps, c => paintLampLight(c, p));
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    part('lamps', lamps, c => paintLamps(c, p));
+}
+
+function drawWorkshop() {
+    const p = workshopPlan();
+    const sky = skyState();
+    drawWindowView(p);
+    const hour = [floor(dayNightCycle / TWO_PI * ROOM_STEPS), reducedMotion.matches].join();
+    drawLandLayer('room', [workshopKey(p), p.led, hour].join(), 0, p.h, c => paintRoom(c, p, sky));
+}
+
+// The lamps are overhead, so each pot's shadow lies close about its foot
+function drawPotShadows() {
+    const ctx = drawingContext;
+    const shadow = landCanvas('potShadow', '', 64, 64, c => softPool(c, 32, 32, 32, 32, [18, 8, 4], 0.95));
+    for (let plant of plants) {
+        const size = plant.viewScale;
+        const r = min(plant.width, 14 + plant.width * 0.4) * size * 1.7;
+        ctx.drawImage(shadow, plant.x - r, plant.y + 21 * size - r * 0.24, r * 2, r * 0.48);
+    }
+}
+
+function drawCanopyLight(field) {
+    const p = workshopPlan();
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.translate(0, field.y);
+    ctx.globalCompositeOperation = 'soft-light';
+    drawLandLayer('canopyLight', [workshopKey(p), p.led].join(), p.beamFoot, p.feet - 2 * p.k, c => paintCanopyLight(c, p));
+    ctx.restore();
+}
+
+function drawScenery() {
+    if (growLocation === 'indoor') drawWorkshop();
+    else drawOutdoorScene();
 }
 
 // === FROST+ RULES ===
@@ -2974,6 +3613,7 @@ class Plant {
         this.drawStem(view);
         leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
         for (let flower of flowers) this.drawFlower(flower, view);
+        if (light.lamp) this.drawLampSheen(view);
         this.drawSurfaceFx(view);
         this.drawPests(view);
         this.drawParticles(view);
@@ -3181,6 +3821,27 @@ class Plant {
             ctx.scale(size, size);
             paintRimed(cues.rime, frost => ctx.drawImage(spriteFor(frost), -COLA_BOX.x, -COLA_BOX.y, COLA_BOX.size, COLA_BOX.size));
         }
+        ctx.restore();
+    }
+
+    // Lamplight catching the upper leaves, along one side of the middle rib
+    drawLampSheen(view) {
+        const ctx = drawingContext;
+        const { shape, bend, light, lit } = view;
+        ctx.save();
+        ctx.strokeStyle = `rgba(${light.rgb}, 0.42)`;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = max(1.1 / this.viewScale, this.width * 0.022);
+        ctx.beginPath();
+        shape.leaves.forEach((leaf, i) => {
+            if (leaf.back || leaf.size < 6 || leaf.y > shape.top * 0.3) return;
+            const turn = this.leafTurn(leaf, i, view);
+            const at = along => [leaf.x + bend(leaf.y) + sin(turn) * leaf.size * along + cos(turn) * lit * leaf.size * 0.05,
+                leaf.y - cos(turn) * leaf.size * along + sin(turn) * lit * leaf.size * 0.05];
+            ctx.moveTo(...at(0.3));
+            ctx.lineTo(...at(0.72));
+        });
+        ctx.stroke();
         ctx.restore();
     }
 
@@ -7532,7 +8193,7 @@ function drawGrowingScreen() {
     // Scenery is drawn in field coordinates, its ground meeting the control panel
     push();
     translate(0, g.field.y);
-    drawScenery(g.field.h + 40);
+    drawScenery();
     pop();
 
     // This is also the backdrop of the pause menu, where plants must hold still
@@ -7541,6 +8202,7 @@ function drawGrowingScreen() {
     }
     layoutPlants(g.plantArea);
     if (growLocation === 'outdoor') drawPlantShadows(g);
+    else drawPotShadows();
     // Near weather passes in front of every plant but the selected one
     for (let plant of plants) if (plant !== selectedPlant) plant.display(false);
     if (growLocation === 'outdoor') drawNearWeather(g.field);
@@ -7561,130 +8223,6 @@ function drawGrowingScreen() {
     // Messages have the top bar to themselves, clear of plants and controls
     toastZone = { ...g.alerts, max: seasonCardTime > 0 ? 0 : 1 };
     drawSeasonCard(g.alerts);
-}
-
-// H is the scenery height; the ground occupies its last ~100px.
-function drawScenery(H) {
-    // Background gradient based on location
-    if (growLocation === 'indoor') {
-        // Indoor warehouse grow facility - professional commercial setup
-        // Dark background for warehouse atmosphere
-        let bgColor = lerpColor(color(30, 32, 35), color(40, 42, 45), sin(gameTime * 0.01) * 0.5 + 0.5);
-        noStroke();
-        fill(bgColor);
-        rect(0, 0, width, H);
-
-        // Back wall - industrial warehouse concrete/cinder block
-        noStroke();
-        fill(60, 62, 65);
-        rect(0, 0, width, H - 120);
-
-        // Cinder block texture pattern on back wall
-        stroke(45, 47, 50);
-        strokeWeight(2);
-        let blockWidth = 80;
-        let blockHeight = 40;
-        for (let y = 0; y < H - 120; y += blockHeight) {
-            for (let x = 0; x < width; x += blockWidth) {
-                let offsetX = (y / blockHeight) % 2 === 0 ? 0 : blockWidth / 2;
-                rect(x + offsetX, y, blockWidth, blockHeight);
-            }
-        }
-
-        // Industrial warehouse shelving/racks on sides
-        noStroke();
-        // Left rack structure
-        fill(70, 70, 75);
-        rect(10, H - 400, 15, 280); // Vertical support
-        rect(10, H - 400, 80, 12); // Top shelf
-        rect(10, H - 300, 80, 12); // Mid shelf
-        rect(10, H - 200, 80, 12); // Bottom shelf
-
-        // Right rack structure
-        rect(width - 25, H - 400, 15, 280); // Vertical support
-        rect(width - 90, H - 400, 80, 12); // Top shelf
-        rect(width - 90, H - 300, 80, 12); // Mid shelf
-        rect(width - 90, H - 200, 80, 12); // Bottom shelf
-
-        // Metal rack highlights
-        fill(90, 90, 95);
-        rect(12, H - 402, 11, 3); // Left highlights
-        rect(width - 23, H - 402, 11, 3); // Right highlights
-
-        // Floor - polished concrete warehouse floor
-        fill(55, 57, 60);
-        rect(0, H - 120, width, 120);
-
-        // Concrete floor expansion joints
-        stroke(40, 42, 45);
-        strokeWeight(3);
-        for (let x = 0; x < width; x += 120) {
-            line(x, H - 120, x, H);
-        }
-        for (let y = H - 120; y < H; y += 100) {
-            line(0, y, width, y);
-        }
-
-        // Floor shine/reflection effect
-        noStroke();
-        fill(70, 72, 75, 60);
-        ellipse(width / 2, H - 80, width * 0.6, 40);
-
-        // Warehouse pipes and ductwork along ceiling
-        fill(80, 82, 85);
-        rect(width * 0.15, 15, width * 0.7, 10, 5); // Main duct
-        rect(width * 0.25, 15, 8, 40); // Vertical pipe
-        rect(width * 0.75, 15, 8, 40); // Vertical pipe
-
-        // Professional LED grow lights with realistic glow
-        noStroke();
-        for (let i = 0; i < 3; i++) {
-            let lx = width / 4 + i * width / 4;
-            let ly = 30;
-
-            // Light fixture body
-            fill(80, 80, 90);
-            rect(lx - 45, ly - 12, 90, 24, 4);
-            fill(60, 60, 70);
-            rect(lx - 42, ly - 10, 84, 20, 3);
-
-            // LED panels
-            fill(220, 180, 255);
-            for (let led = 0; led < 6; led++) {
-                let ledX = lx - 35 + led * 14;
-                rect(ledX, ly - 6, 10, 12, 2);
-            }
-
-            // Powerful LED light beam effect
-            fill(255, 230, 255, 40);
-            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx + 100, H - 140);
-            triangle(lx - 50, ly + 12, lx + 50, ly + 12, lx - 100, H - 140);
-
-            // Concentrated light cone
-            fill(255, 220, 255, 60);
-            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx + 60, H - 140);
-            triangle(lx - 35, ly + 12, lx + 35, ly + 12, lx - 60, H - 140);
-
-            // Bright center beam
-            fill(255, 240, 255, 80);
-            triangle(lx - 25, ly + 12, lx + 25, ly + 12, lx, H - 140);
-
-            // Glow around light
-            fill(255, 200, 255, 80);
-            ellipse(lx, ly, 100, 40);
-            fill(255, 220, 255, 50);
-            ellipse(lx, ly, 130, 50);
-        }
-
-        // Atmospheric haze from humidity
-        fill(200, 220, 255, 15);
-        for (let i = 0; i < 5; i++) {
-            let hY = H - 140 + i * 30;
-            ellipse(width / 2, hY, width * 0.8, 40);
-        }
-    } else {
-        drawOutdoorScene();
-    }
 }
 
 function drawTopUI(g) {

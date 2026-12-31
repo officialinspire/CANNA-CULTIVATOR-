@@ -33,20 +33,12 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 
 ## 💡 Indoor Growing Enhancements
 
-### Dynamic Lighting System
-- **3 realistic grow lights** mounted on ceiling
-- Purple/pink LED glow effects
-- **Light cones** that illuminate the growing area
-- Ambient floor lighting based on power level
-- **Toggle ON/OFF** with 💡 button
-- When OFF: Room goes dark with warning message
-- **Affects growth**: Plants need light to thrive!
-
-### Realistic Environment
-- 3D perspective room with walls and floor
-- Checkered floor tiles
-- Dark atmospheric aesthetic
-- Professional grow room appearance
+### The Grow Workshop
+- Indoor plants grow on a potting bench inside a **converted timber barn**, with rafters, seed drawers and hanging tools
+- Each tray has its own place on the bench. The **fifth tray** is copper, and joins the row when you buy it
+- **Starter lamps**: a warm enamel lamp over each tray
+- **Better lights**: two long LED fixtures that light the whole bench
+- The **window** looks out on the same hills as the outdoor field, and follows the season, dawn, day, dusk and night. The lamps keep the plants easy to see after dark
 
 ## 🌾 Outdoor Field Improvements
 
@@ -321,13 +313,8 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 ## 🐛 Known Issues & Fixes
 
 **Plants not growing?**
-- Check if lights are ON (indoor)
 - Ensure adequate water/nutrients
 - Verify health is above 50%
-
-**Can't see in indoor mode?**
-- Press 💡 button to turn lights ON
-- This is intentional - plants need light!
 
 **Weather not changing?**
 - Weather only affects outdoor grows
