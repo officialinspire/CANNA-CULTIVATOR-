@@ -257,7 +257,7 @@ On very narrow screens, **More** pages through the care buttons.
 
 **Save game** in the pause menu writes to the one save slot in your browser. **Continue** on the title shows the day, money and plants it holds. Saving over a different game, or leaving with unsaved progress, asks first.
 
-Once a game holds the slot it also saves itself, quietly, after planting, harvesting, buying, selling, breeding or earning an achievement, and when you pause or leave the page. A new game takes an empty slot by itself. If another game is saved there, that one stays untouched until you choose **Save game** and confirm.
+Once a game holds the slot it also saves itself, quietly, after planting, harvesting, buying, selling, breeding, clearing a plant of pests or earning an achievement, and when you pause or leave the page. A new game takes an empty slot by itself. If another game is saved there, that one stays untouched until you choose **Save game** and confirm.
 
 If the game is open in two tabs, only the tab that saved last keeps saving. The other tells you, and asks before replacing the newer save.
 
@@ -305,6 +305,16 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 | Bumper Crop | Harvest 2,500g in total |
 | Full Power | Upgrade lights to 150% |
 | Four Seasons | Play through 40 days, a full year |
+| Clean Leaves | Spray a plant until it has no pests |
+| Top Dollar | Sell to a buyer paying over the base price |
+| Special Delivery | Fill a buyer's whole order |
+| Winter Garden | Harvest 5 different strains as FROST+ |
+| Gold Standard | Breed CANNA GOLD |
+| Living Library | Discover every strain (37 in all) |
+| Room to Grow | Buy the fifth tray |
+| Full House | Harvest a plant while all 5 trays are in use |
+
+**All**, **Earned** and **In Progress** sort them, with the nearest to done first in the last. Older saves are credited only with what they prove: strains, FROST+ strains, the fifth tray, orders in the journal and orders partly sold to.
 
 ## 🐛 Known Issues & Fixes
 
