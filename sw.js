@@ -6,22 +6,27 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = 'cae893adaa';
+const VERSION = 'a701bb2231';
 const PACK = {
     'assets/audio/achievement.mp3': ['ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
+    'assets/audio/chirp.mp3': ['75624c569a5fb9c4d1fe559ba281586f0db027861066ef0ded19be04842a1404', 3988],
     'assets/audio/click.mp3': ['60731c4906841d2b01d259dc4338d1ee3212586c374bee6c12849677995413fb', 1167],
     'assets/audio/close.mp3': ['6e0c29707f88fc5db4c6d566e0bbd0969ccb41c1bfff524fc5d0b36729be07c7', 1481],
     'assets/audio/confirm.mp3': ['d4b264f667f1288ddb9c88292b573fb6c6a7e481d30fc0ed7f3771c617ac36bf', 3518],
     'assets/audio/dove.mp3': ['a57673dd14e9291a4cd1071ed869a435dfb6da18bc56620e962b1ed8c5328adc', 34943],
+    'assets/audio/fan.mp3': ['3db502bb0bf91fae9bf89badfe2be8d0db756aa2a8723cf53cc71994ef570b4c', 51479],
     'assets/audio/field.mp3': ['6f43440e95b933e9cd24499170d5ebef124809a1b9f61f02c985516e74f89a62', 164510],
     'assets/audio/grass.mp3': ['291bf0b73de0cb3707fc13c7d1c48f4e7b4d365e5e12cb257168a75002e2bff4', 34107],
     'assets/audio/ice.mp3': ['c1070c7f7c89fc49f23dfd0684362c1e12aa52caa9e648d5f4870f090db84b15', 14254],
     'assets/audio/lab.mp3': ['36a01c6be728c0d47bdc7a728591b6e76f5d5f438e6ef342de58819978525ee1', 2421],
     'assets/audio/notice.mp3': ['9cb6e1ad57c5c2a0ea34a490a9d8262b92d11385a803423e8a81cfb323afa41e', 3988],
+    'assets/audio/paws.mp3': ['5f54470f16626a50d983464fda35bba007fa03c5fe9d2856dd856696654d1a57', 7123],
+    'assets/audio/purr.mp3': ['d15bf005f5d9c4a683d8b98bdf65d2d5c0ae0cbfbba14c25e336455fb2386ba5', 22013],
     'assets/audio/rain.mp3': ['5546e16b0ee52c7527699eb50cde9d5f995a01de091de106e0b56b239cd2d27d', 125694],
     'assets/audio/reject.mp3': ['2299e48d7f13d3260737b5842caed44b4a9a77a2038afde7c72306a6bd33e7fd', 3048],
     'assets/audio/rooster.mp3': ['9305e4444ba18a8c8d23397e2d166602aec95f2e15e0503d45888d754fbe69ff', 28883],
+    'assets/audio/rustle.mp3': ['efd18349111fac716108a696ab7517705374d9a77fdc98befbff949761f8bfa9', 5869],
     'assets/audio/sale.mp3': ['93c5ee94def3e21739ba625c156a3ae91fb1974f3cc0b48c44891d009a2597bc', 10493],
     'assets/audio/snip.mp3': ['3f16ca5460d8a0e28f8f218f52f67e19347ea91f8e7490c4a8959db026aafe29', 5477],
     'assets/audio/songbirds.mp3': ['f1dae87597fa013240d0378191d6f9ae77461a99427c18be35b4865b70a77a12', 25330],
@@ -123,7 +128,7 @@ const PACK = {
     'assets/music/rain.mp3': ['2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda', 3229749],
     'gameplay.mp3': ['b0af88f2c5d43129e921df91e608cdaad26b7a3df12594dbc46d9d3df9693e74', 1914924],
     'index.html': ['cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5', 3969],
-    'index.js': ['5093a9bc11fbd73b4330e279169522158315b50b2384a6be0d37d9301665eabf', 489314],
+    'index.js': ['8344470f0303a595c2b76d7634ac550d6acdc988e8dc59b28dc9b5d842f4d9da', 518147],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781', 856],
     'menu.mp3': ['a8f648d500b78a08fb2c710fff66fedd7ab0c8c015f0ba492287909404e5908d', 3056370],

@@ -7,10 +7,15 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 | `rain.mp3` (loop) | Rain is falling outdoors, louder in heavier rain |
 | `blizzard.mp3` (loop) | Snow is falling thickly outdoors |
 | `field.mp3` (loop) | Outdoors in clear or cloudy weather: a breeze and distant birds |
+| `fan.mp3` (loop) | Indoors: the barn's ventilation fan, very low |
 | `songbirds.mp3` | Dawn over an outdoor field: two small birds |
 | `dove.mp3` | Dawn: a mourning dove's coo |
 | `grass.mp3` | Dawn: a breath of wind through the grass |
 | `rooster.mp3` | Dawn, rarely: a rooster on a farm over the hill |
+| `paws.mp3` | Indoors, now and then: the barn cat trots after the mouse |
+| `rustle.mp3` | Indoors: the mouse comes out |
+| `chirp.mp3` | Indoors: the cat notices it |
+| `purr.mp3` | Indoors: the cat settles down for a nap |
 | `ice.mp3` | A frost begins |
 | `water.mp3` | A plant is watered or fed |
 | `spray.mp3` | A plant is sprayed for pests |
@@ -40,10 +45,14 @@ Moving the focus or the pointer is silent. The five button sounds are quieter th
 
 A sunrise has at most one of the four, and often none. The odds and rests are in `DAWN_CUES` in `index.js`. After any of them the next two sunrises are quiet, the same one is never heard twice in a row, and the rooster then rests for twelve. Snow, heavy rain and important messages keep the morning quiet. They follow the ambience volume, and turning Sounds off silences them.
 
+## Barn sounds
+
+The cat and the mouse are heard one sound at a time, at least five seconds apart, and never just after a button or care sound. If one of those plays, the barn sound steps back. They follow the ambience volume, turning Sounds off silences them, and they stop when the game is paused, covered or in the background. Levels are in `BARN_CUES`.
+
 ## Changing a sound
 
 1. Edit its function in `make-clips.py` and run `python3 make-clips.py`, or add names to write only those. It needs numpy and ffmpeg. Or replace the MP3 with your own, and record its source and license here.
-2. Set its balance in `CUES`, `DAWN_CUES` or `LOOPS` in `index.js`.
+2. Set its balance in `CUES`, `DAWN_CUES`, `BARN_CUES` or `LOOPS` in `index.js`.
 
 Loops repeat 0.25 seconds of themselves at each end, because MP3 adds silence there. The game loops inside that margin. A replacement loop needs the same margin and its length in `LOOPS`.
 

@@ -38,7 +38,15 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - Each tray has its own place on the bench. The **fifth tray** is copper, and joins the row when you buy it
 - **Starter lamps**: a warm enamel lamp over each tray
 - **Better lights**: two long LED fixtures that light the whole bench
-- The **window** looks out on the same hills as the outdoor field, and follows the season, dawn, day, dusk and night. The lamps keep the plants easy to see after dark
+- The **window** looks out on the same hills as the outdoor field, and follows the season, dawn, day, dusk and night. The lamps keep the plants easy to see after dark. On about one day in seven, outside winter, rain falls on the glass
+- A slow **ventilation fan**, a swaying plant tag and dust in the lamplight
+
+### The Barn Cat
+- A ginger cat naps on its blanket, strolls along the top of the seed drawers and sits between the plants
+- Every 35 to 80 seconds a **mouse** slips out from behind the drawers or through a hole at the foot of them, dashes, stops to sniff, and hides. The cat may trot after it, only look up, or sleep through it. It never catches it
+- The animals are scenery. They stay behind the trays, cannot be pressed, and do not change pests, plants or your save
+- Everything holds still while the game is paused. With **reduced motion** set on your device, the cat sleeps on its blanket and nothing else moves
+- The fan hums very quietly, with an occasional paw step, rustle, chirp or purr. They follow the Ambience volume
 
 ## 🌾 Outdoor Field Improvements
 
