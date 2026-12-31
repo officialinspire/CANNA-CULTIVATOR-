@@ -17,8 +17,10 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 | `chirp.mp3` | Indoors: the cat notices it |
 | `purr.mp3` | Indoors: the cat settles down for a nap |
 | `ice.mp3` | A frost begins |
-| `water.mp3` | A plant is watered or fed |
-| `spray.mp3` | A plant is sprayed for pests |
+| `water.mp3` | A plant is watered by hand: a soft pour, then a few drops on soil |
+| `feed.mp3` | A plant is fed N, P or K by hand: a light scoop, then mixing |
+| `spray.mp3` | A plant is sprayed for pests: a crisp trigger, then a fine mist |
+| `fill.mp3` | The barn's reservoir is refilled: water in a hollow tank, its note climbing |
 | `snip.mp3` | A harvest |
 | `sale.mp3` | A sale |
 | `achievement.mp3` | An achievement is earned |
@@ -34,12 +36,16 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 
 One press makes one sound, chosen when its action is over. In order:
 
-1. The action's own sound: `water`, `spray`, `snip`, `sale`, `achievement` or `reject`. A sale that earns an achievement plays both, the achievement a moment later.
+1. The action's own sound: `water`, `feed`, `spray`, `fill`, `snip`, `sale`, `achievement` or `reject`. A sale that earns an achievement plays both, the achievement a moment later.
 2. `confirm`: a purchase, a planted seed, a new game, a saved game, or going ahead in a dialog.
 3. `notice`, if the action showed a message.
 4. `click`, `tab`, `close` or `lab`, by what the control means. Give it to `playButtonSFX` in the control's action.
 
 Moving the focus or the pointer is silent. The five button sounds are quieter than the action sounds, `tab` most of all.
+
+## Care sounds
+
+`water`, `feed`, `spray` and `fill` play once, after the action has worked. A refused action plays only `reject`. Watering and feeding by the reservoir and drip feed are silent. Care comes in quick taps, so only one of the four is heard at a time, a new one takes over from the last, and one within 0.7 seconds of another is 30% softer. In `CUES` they are set a little under the music.
 
 ## Dawn sounds
 

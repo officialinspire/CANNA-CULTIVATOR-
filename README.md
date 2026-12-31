@@ -129,7 +129,7 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 - **Enhanced trichomes** on harvest-ready buds
 
 ### UI Enhancements:
-- **Top bar**: cash, day and phase, weather (outdoor) or grow light and reservoir (indoor), messages, Pause
+- **Top bar**: cash, day and phase, weather (outdoor) or grow light and reservoir (indoor), messages, Pause. Messages go by themselves after a second or two, warnings and achievements after about three; tap one to put it away at once
 - **Tray strip**: a card under each pot with the strain's badge, its health and the one thing most worth knowing, such as Needs water, Pests 55% or Ready. Tap a card, or the plant itself, to select it. A card opens the plant panel on the stats its state is about
 - **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels with a bar each (the notch is the least the plant needs, and what was just added lights up), with a Stats button for the rest on small screens
 - **Frost damage %** in the plant details
@@ -326,7 +326,7 @@ Players with the game installed get an update only when that list changes. `node
 
 Music follows the game: one track for the title, one for the strain screens, the Genetics Lab, the Farm Store and the Harvest Market, and others for day, night, outdoor rain and outdoor frost or snow. Tracks cross over gently and pick up where they left off. In the field each is heard for at least 45 seconds, so it can lag behind a quick change of sky or weather, and a trip to the store brings back the one you left. It drops to a lower level while the game is paused. `assets/music/README.md` lists them.
 
-Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. Some sunrises bring songbirds, a dove, a breeze through the grass or, rarely, a distant rooster; many are quiet. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. Buttons have quiet sounds by meaning: a wooden tap, a lighter tick for tabs and pages, a muted one for Back and Cancel, two warm notes when something important goes through, and a soft electronic touch in the Genetics Lab. An action with a sound of its own plays only that. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
+Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. Some sunrises bring songbirds, a dove, a breeze through the grass or, rarely, a distant rooster; many are quiet. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. Buttons have quiet sounds by meaning: a wooden tap, a lighter tick for tabs and pages, a muted one for Back and Cancel, two warm notes when something important goes through, and a soft electronic touch in the Genetics Lab. An action with a sound of its own plays only that: a pour for water, a scoop and mixing for feed, a trigger and mist for spray, and a filling tank for the reservoir. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 
 ## 🏆 Achievements
 
