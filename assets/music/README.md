@@ -8,7 +8,7 @@ Tracks supplied by the producer. The files are kept exactly as delivered. `MUSIC
 | `daytime.mp3` | Sunlit Drift | Dawn, day and dusk, indoors or out | 8.20 s and 206.82 s |
 | `rain.mp3` | Rainy Dub | Outdoor rain | 14.72 s and 142.72 s |
 | `frost.mp3` | Frosty Dub | Outdoor frost, and the snow that falls with it | 34.06 s and 140.73 s |
-| `in-game-menus.mp3` | Genome Sequence | Strain selection, strain collection, Genetics Lab | 39.96 s and 231.96 s |
+| `in-game-menus.mp3` | Genome Sequence | Strain selection, strain collection, Genetics Lab, Farm Store and Harvest Market | 39.96 s and 231.96 s |
 
 In the game's main folder, `gameplay.mp3` plays at night and stands in if a gameplay track fails to load. `menu.mp3` is heard only if the title or strain track fails to load.
 
