@@ -23,9 +23,23 @@ const newPlayer = () => ({
     nextBatch: 1,
     market: [], // Harvest Market orders that are open now. See refreshMarket()
     journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
+    mishaps: newMishaps(), // See FARM MISHAPS
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
+
+// What has to be remembered about farm mishaps. Days here are days spent outdoors with something growing.
+const MISHAP_GRACE = 20; // The first crop is ripe by then
+const MISHAP_REST = 10; // After any of them
+const RAID_GRACE = 40, RAID_REST = 60;
+function newMishaps() {
+    return {
+        safe: MISHAP_GRACE, // Days until one can happen
+        raidSafe: RAID_GRACE, // And until a raid can
+        rolled: 0, // The last calendar day that had its chance, so no day has two
+        news: null // A raid the player has not been told about yet: its journal event
+    };
+}
 let player = newPlayer();
 
 let plants = [];
@@ -1447,6 +1461,8 @@ function resetSkyCues() {
     air = shownCover = shownSeason = shownPhase = null;
     seasonCardTime = phaseCueTime = 0;
     barnLife = newBarnLife();
+    mishapScene = null;
+    raidCard = false;
 }
 
 // Notice season and phase changes. Held while paused; a long gap counts as one frame, so
@@ -4005,6 +4021,395 @@ function barnWater(inv = player.inventory) {
     return { level: inv.tank <= 0 ? 'empty' : inv.tank < RESERVOIR.low ? 'low' : 'fine', out: inv.dripFeed ? FEEDS.filter(feed => inv.nutrients[feed] <= 0) : [] };
 }
 
+// === FARM MISHAPS ===
+// Now and then something other than weather or pests goes wrong outdoors. Each day in the field gets one
+// roll. What it comes to is settled at once: the plant, the journal and the save change together, and what
+// is shown afterwards only tells of it. The dice come from the run and the day, so the same day of the
+// same run always rolls the same, however often it is loaded.
+// chance: per day, when it can happen at all. least: plants in the field, so a loss never empties it.
+const MISHAPS = {
+    raid: { chance: 0.004, least: 2 }, // At any hour, after the first harvest and its own rest
+    theft: { chance: 0.03, least: 2, night: true },
+    animal: { chance: 0.05, least: 1, night: false }
+};
+const BITE = 0.3; // Share of its height a plant loses to the goat, and so of its harvest
+const RAID_FINE = { share: 0.05, most: 250 }; // Of the player's cash
+
+// Seedlings are too small to be worth anyone's while
+const mishapTargets = kind => plants.length < MISHAPS[kind].least ? []
+    : plants.filter(plant => plant.location === 'outdoor' && plant.stage !== 'seedling');
+
+function mishapCan(kind) {
+    const { night } = MISHAPS[kind];
+    if (night !== undefined && night !== (skyPhase() === 'night')) return false;
+    if (kind === 'raid' && (player.mishaps.raidSafe > 0 || !player.completedFirstHarvest)) return false;
+    return mishapTargets(kind).length > 0;
+}
+
+// Called every tick of the clock. Only time spent watching the field counts: not the store or the Lab.
+function updateMishaps() {
+    const state = player.mishaps;
+    if (growLocation !== 'outdoor' || gameState !== 'growing' || today() <= state.rolled) return;
+    state.rolled = today();
+    if (!plants.length) return;
+    state.raidSafe = max(0, state.raidSafe - 1);
+    if (state.safe > 0) {
+        state.safe--;
+        return;
+    }
+    if (weather.current === 'frost') return; // One trouble at a time
+    const dice = textDice(`${runId}:mishap:${today()}`);
+    let roll = dice();
+    for (let kind in MISHAPS) {
+        if (!mishapCan(kind)) continue;
+        roll -= MISHAPS[kind].chance;
+        if (roll < 0) return startMishap(kind, dice);
+    }
+}
+
+// All of it, once: one plant, the player's cash if it is a raid, the journal and the save
+function startMishap(kind, dice) {
+    const targets = mishapTargets(kind);
+    if (!targets.length) return false;
+    const plant = targets[floor(dice() * targets.length)];
+    const { strain } = plant;
+    const event = { kind, strain };
+    mishapScene = { kind, t: 0, at: plant.x / width, plant, colour: strainDatabase[strain].color };
+    if (kind === 'animal') {
+        plant.height = max(20, plant.height * (1 - BITE));
+        plant.width = plant.height * 0.4;
+        plant.yield = floor(plant.yield * (1 - BITE)); // Nothing yet, unless it is ripe
+        addNotification(`[bite] A goat got into the field! It ate part of your ${strain}`, 'warning');
+    } else {
+        plants = plants.filter(other => other !== plant);
+        if (selectedPlant === plant) selectedPlant = null;
+        labParents = labParents.map(parent => parent === plant ? null : parent);
+        // One seed of it is always left, so the player can plant again whatever they own
+        player.inventory.seeds.push({ strain, gender: null, quality: plant.health / 100, ...(plant.frostPlus ? { frostPlus: true } : {}) });
+        if (kind === 'theft') addNotification(`[theft] Your ${strain} went missing in the night! One seed was left behind`, 'warning');
+        else {
+            event.fine = min(RAID_FINE.most, floor(player.money * RAID_FINE.share));
+            player.money -= event.fine;
+            player.mishaps.raidSafe = RAID_REST;
+            addNotification(`[siren] A police raid! They are after your ${strain}`, 'warning');
+        }
+    }
+    player.mishaps.safe = MISHAP_REST;
+    logJournal(event);
+    if (kind === 'raid') player.mishaps.news = player.journal.log[0];
+    checkpoint();
+    return true;
+}
+
+// What it says in the journal, as a title and what was affected
+function mishapStory({ kind, strain, fine }) {
+    return {
+        animal: () => [`[bite] A goat ate some ${strain}`, `One plant ${BITE * 100}% shorter, and its harvest smaller`],
+        theft: () => [`[theft] ${strain} went missing`, 'One plant gone overnight. One seed was left behind'],
+        raid: () => [`[siren] Police raid took ${strain}`, `One plant${fine ? ` and a ${money(fine)} fine` : ''}. One seed was missed`]
+    }[kind]();
+}
+
+function savedMishaps(from, day, good) {
+    const start = newMishaps();
+    if (from === null || typeof from !== 'object') return { ...start, safe: MISHAP_REST, rolled: day }; // A save from before them
+    const whole = (value, fallback, high) => Number.isFinite(value) ? floor(constrain(value, 0, high)) : fallback;
+    const news = good(from.news) && from.news.kind === 'raid' ? { kind: 'raid', strain: from.news.strain, day: from.news.day, fine: from.news.fine } : null;
+    return { safe: whole(from.safe, start.safe, MISHAP_GRACE), raidSafe: whole(from.raidSafe, start.raidSafe, RAID_REST), rolled: whole(from.rolled, day, day), news };
+}
+
+// --- How it is shown ---
+// { kind, t: seconds, at: 0..1 across the window, plant, colour } while one plays. Never saved.
+let mishapScene = null;
+let raidCard = false; // Whether its card is open, or has just been closed
+const MISHAP_SECS = { animal: 6.5, theft: 7, raid: 6.5 };
+
+// Called every frame of the growing screen. Once the car has gone, a raid stops the game for a word.
+function updateMishapScene() {
+    if (gamePaused || modal) return;
+    if (mishapScene) {
+        mishapScene.t += min(deltaTime, 100) / 1000;
+        if (mishapScene.t >= MISHAP_SECS[mishapScene.kind]) mishapScene = null;
+        return;
+    }
+    const { news } = player.mishaps;
+    if (!news) return;
+    if (raidCard) {
+        raidCard = false;
+        player.mishaps.news = null;
+        checkpoint();
+        return;
+    }
+    raidCard = true;
+    openModal({
+        title: 'Police raid!', strain: news.strain,
+        text: `Officers searched the field, frowned at everything and drove off with your ${news.strain} on the roof. The rest of the field is yours to keep growing.`,
+        rows: [['Plants taken', '1'], ['Fine', news.fine ? money(news.fine) : 'none'], ['Left in your pocket', `1 ${news.strain} seed`]],
+        cancel: '[play] Keep growing', confirm: '[journal] Journal', run: () => {
+            savedGameplayState = 'growing';
+            previousGameState = 'paused';
+            gamePaused = true;
+            journalView = 'activity';
+            pageAnchors = {};
+            gameState = 'strainList';
+        }
+    });
+    guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
+}
+
+// A little potted plant, for carrying away. It stands on 0.
+function paintLoot(ctx, colour) {
+    ctx.fillStyle = 'rgb(60, 120, 62)';
+    for (let [x, y, turn] of [[0, -20, 0], [-5, -15, -0.8], [5, -15, 0.8], [-6, -10, -1.2], [6, -10, 1.2]]) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, 2.6, 7, turn, 0, TWO_PI);
+        ctx.fill();
+    }
+    ctx.fillStyle = rgbCss(colour);
+    discs(ctx, [[0, -23, 2.6], [-6, -18, 2], [6, -18, 2]]);
+    ctx.fillStyle = 'rgb(172, 92, 56)';
+    ctx.beginPath();
+    [[-6, -9], [6, -9], [4.4, 0], [-4.4, 0]].forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.fill();
+}
+
+// Facing right, about 60 long, on 0
+function paintGoat(ctx, t, eating, colour) {
+    const line = 'rgb(52, 38, 34)', coat = 'rgb(244, 236, 220)', dark = 'rgb(148, 110, 82)';
+    const step = eating ? 0 : t * 11;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const leg = (x, phase, tone) => {
+        const swing = eating ? 0 : sin(step + phase) * 7;
+        for (let [style, wide] of [[line, 6.4], [tone, 4]]) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = wide;
+            ctx.beginPath();
+            ctx.moveTo(x, -18);
+            ctx.lineTo(x + swing, -3 - (eating ? 0 : max(0, cos(step + phase)) * 3));
+            ctx.stroke();
+        }
+    };
+    leg(-13, PI, dark);
+    leg(13, 0, dark);
+    ctx.translate(0, eating ? 0 : -abs(sin(step)) * 1.8);
+    ctx.fillStyle = coat;
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, -25, 22, 12, 0, 0, TWO_PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = dark;
+    discs(ctx, [[-8, -28, 7, 0.75], [5, -21, 4.5, 0.8]]);
+    ctx.fillStyle = coat;
+    ctx.beginPath(); // Tail
+    ctx.moveTo(-20, -30);
+    ctx.lineTo(-29, -36 + sin(t * 14) * 2);
+    ctx.lineTo(-22, -25);
+    ctx.fill();
+    ctx.stroke();
+    leg(-9, 0, coat);
+    leg(16, PI, coat);
+    ctx.translate(23, -37 + (eating ? sin(t * 9) * 1.4 : 0)); // Head
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x of [-2, 2]) {
+        ctx.moveTo(x, -7);
+        ctx.quadraticCurveTo(x - 2, -17, x - 9, -17);
+    }
+    ctx.stroke();
+    ctx.fillStyle = coat;
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-8, 8);
+    ctx.quadraticCurveTo(-9, -9, 2, -8);
+    ctx.quadraticCurveTo(8, -7, 14, 1);
+    ctx.quadraticCurveTo(15, 7, 7, 7);
+    ctx.quadraticCurveTo(2, 7, 0, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.ellipse(-8, -3, 7, 3, -0.4, 0, TWO_PI); // Ear
+    ctx.fill();
+    ctx.fillStyle = coat;
+    ctx.beginPath(); // Beard
+    ctx.moveTo(4, 7);
+    ctx.lineTo(4, 15);
+    ctx.lineTo(9, 7);
+    ctx.fill();
+    ctx.fillStyle = 'rgb(28, 20, 18)';
+    discs(ctx, [[4, -2, 1.7]]);
+    ctx.fillStyle = 'rgb(74, 146, 72)'; // Still chewing
+    const chew = sin(t * 9) * 0.25;
+    for (let turn of [0.9, 1.5, 2.1]) {
+        ctx.beginPath();
+        ctx.ellipse(17, 5, 7, 2, turn - 1.2 + chew, 0, TWO_PI);
+        ctx.fill();
+    }
+    ctx.fillStyle = rgbCss(colour);
+    discs(ctx, [[20, 3, 2.4]]);
+}
+
+// Someone in a long coat, on tiptoe, facing right with the pot in their arms. On 0, about 62 tall.
+function paintSneak(ctx, t, moving, colour) {
+    const line = 'rgb(20, 20, 30)', coat = 'rgb(96, 88, 116)', light = 'rgb(136, 126, 158)';
+    const step = moving ? t * 6 : 0.8;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let side of [0, PI]) {
+        const swing = sin(step + side) * 9, lift = max(0, cos(step + side)) * 6;
+        ctx.moveTo(0, -20);
+        ctx.quadraticCurveTo(swing * 0.5 + 5, -13 - lift, swing, -3 - lift);
+        ctx.lineTo(swing + 5, -1 - lift);
+    }
+    ctx.stroke();
+    ctx.translate(0, -abs(sin(step)) * 2);
+    ctx.lineWidth = 1.8;
+    ctx.fillStyle = coat;
+    ctx.beginPath();
+    ctx.moveTo(-10, -14);
+    ctx.quadraticCurveTo(-12, -44, 2, -46);
+    ctx.quadraticCurveTo(13, -42, 11, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(236, 200, 168)';
+    discs(ctx, [[5, -50, 7]]);
+    ctx.stroke();
+    ctx.fillStyle = line; // Mask and moustache
+    ctx.fillRect(0, -53.5, 13, 4);
+    ctx.fillRect(6, -47.6, 7, 2);
+    ctx.fillStyle = 'rgb(255, 255, 255)';
+    discs(ctx, [[6, -51.5, 1.2], [10, -51.5, 1.2]]);
+    ctx.fillStyle = light; // Hat
+    ctx.fillRect(-6, -57.5, 22, 3);
+    ctx.fillRect(-2, -65, 14, 8);
+    ctx.save();
+    ctx.translate(17, -22);
+    paintLoot(ctx, colour);
+    ctx.restore();
+    ctx.strokeStyle = light;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(1, -37);
+    ctx.quadraticCurveTo(6, -24, 16, -26);
+    ctx.stroke();
+}
+
+// A small round police car facing right, on 0, about 84 long. loot: how far the plant is onto the roof, 0..1.
+function paintPatrolCar(ctx, t, moving, loot, colour, still) {
+    const line = 'rgb(26, 30, 44)';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 2;
+    ctx.translate(0, moving ? sin(t * 22) * 0.7 : 0);
+    ctx.fillStyle = 'rgb(240, 243, 248)'; // Cabin
+    ctx.beginPath();
+    ctx.moveTo(-24, -24);
+    ctx.quadraticCurveTo(-20, -41, -8, -41);
+    ctx.lineTo(10, -41);
+    ctx.quadraticCurveTo(19, -40, 25, -24);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(128, 178, 206)';
+    ctx.beginPath();
+    ctx.roundRect(-18, -37, 16, 13, 3);
+    ctx.roundRect(2, -37, 16, 13, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgb(46, 74, 128)';
+    ctx.beginPath();
+    ctx.roundRect(-42, -26, 84, 19, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(240, 243, 248)';
+    ctx.fillRect(-21, -25, 42, 17);
+    drawMenuIcon('ready', 0, -16.5, 13, [214, 160, 58]);
+    ctx.fillStyle = 'rgb(255, 232, 150)';
+    discs(ctx, [[39, -19, 3]]);
+    ctx.fillStyle = line;
+    discs(ctx, [[-24, -7, 8], [24, -7, 8]]);
+    ctx.fillStyle = 'rgb(176, 184, 196)';
+    discs(ctx, [[-24, -7, 3.6], [24, -7, 3.6]]);
+    const turn = still ? 0 : sin(t * RAID_PULSE);
+    ctx.fillStyle = turn >= 0 ? 'rgb(255, 92, 84)' : 'rgb(132, 44, 48)';
+    ctx.fillRect(-7, -46, 7, 5);
+    ctx.fillStyle = turn <= 0 ? 'rgb(104, 160, 255)' : 'rgb(42, 62, 128)';
+    ctx.fillRect(0, -46, 7, 5);
+    if (loot <= 0) return;
+    ctx.translate(lerp(6, -16, loot), lerp(0, -41, loot) - sin(loot * PI) * 16);
+    paintLoot(ctx, colour);
+}
+const RAID_PULSE = 5; // Under once a second, so it never flashes
+
+// In front of the plants, at the bed's edge, and under their labels. Under reduced motion each is one still picture.
+function drawMishap() {
+    if (!mishapScene) return;
+    const p = landPlan(), field = growingLayout().field;
+    const { kind, at, colour } = mishapScene;
+    const still = reducedMotion.matches;
+    const secs = MISHAP_SECS[kind];
+    const t = still ? 1 : mishapScene.t;
+    const ctx = drawingContext;
+    const size = p.k * constrain(p.mid / (62 * p.k), 0.85, 1.25);
+    const reach = 60 * size;
+    const from = constrain(at * width, reach, width - reach);
+    const way = from < width / 2 ? 1 : -1; // Off by the far side, for a better look
+    const off = way > 0 ? width + reach : -reach;
+    let x = from, face = way, paint;
+    if (kind === 'animal') {
+        const away = max(0, t - 2.4) / (secs - 2.4);
+        x = lerp(from + way * p.slotW * 0.42, off, away);
+        face = away > 0 ? way : -way;
+        paint = () => paintGoat(ctx, t, away <= 0, colour);
+    } else if (kind === 'theft') {
+        x = lerp(from, off, still ? 0.2 : t / secs);
+        paint = () => paintSneak(ctx, t, !still, colour);
+    } else {
+        const come = smooth01(t / 1.8), go = max(0, t - 4) / (secs - 4);
+        x = still ? from : go > 0 ? lerp(from, off, go * go) : lerp(way > 0 ? -reach : width + reach, from, come);
+        paint = () => paintPatrolCar(ctx, t, come < 1 || go > 0, still ? 1 : smooth01((t - 2.4) / 0.9), colour, still);
+    }
+    const foot = field.y + p.feet - 9 * p.k;
+    ctx.save();
+    ctx.fillStyle = 'rgba(14, 16, 12, 0.3)';
+    discs(ctx, [[x, foot, (kind === 'raid' ? 42 : 22) * size, 0.12]]);
+    if (kind === 'theft') { // Footprints in the grass
+        ctx.fillStyle = 'rgba(20, 24, 18, 0.4)';
+        for (let i = 0; i * 13 * size < abs(x - from); i++) {
+            ctx.beginPath();
+            ctx.ellipse(from + way * i * 13 * size, foot + (i % 2 ? 3 : -1) * size, 3 * size, 1.4 * size, 0, 0, TWO_PI);
+            ctx.fill();
+        }
+    }
+    ctx.translate(x, foot);
+    ctx.scale(face * size, size);
+    paint();
+    ctx.restore();
+}
+
+// Light that goes with it, over the scene: the car's beacon
+function drawMishapLight(field) {
+    if (!mishapScene || mishapScene.kind !== 'raid') return;
+    const ctx = drawingContext;
+    const still = reducedMotion.matches;
+    const { t } = mishapScene;
+    const level = still ? 1 : smooth01(t / 0.8) * smooth01((MISHAP_SECS.raid - t) / 1.2);
+    const turn = still ? 0 : sin(t * RAID_PULSE);
+    for (let [side, colour, power] of [[0, [255, 60, 56], 0.5 + turn * 0.5], [1, [70, 120, 255], 0.5 - turn * 0.5]]) {
+        const edge = field.x + side * field.w, middle = field.x + field.w / 2;
+        const g = ctx.createLinearGradient(edge, 0, middle, 0);
+        g.addColorStop(0, rgbCss(colour, 0.34 * power * level));
+        g.addColorStop(1, rgbCss(colour, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(min(edge, middle), field.y, field.w / 2, field.h);
+    }
+}
+
 // === PLANT CLASS ===
 function stageAt(strain, age) {
     if (age < 1000) return 'seedling';
@@ -4758,6 +5163,7 @@ class Plant {
 
         // Worded tags, so no state depends on colour or movement alone
         const tags = [];
+        if (mishapScene && mishapScene.plant === this) tags.push(['[bite] NIBBLED', [232, 150, 84], [44, 18, 0]]);
         if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
         if (this.isFrostPlus()) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
         if (cues.frost) tags.push(['[frost] FROST', [205, 232, 255], [15, 45, 80]]);
@@ -4928,6 +5334,10 @@ const MENU_ICONS = {
     reservoir: 'M5 5.5H19V21H5Z|M5 11C7.3 9.3 9.7 12.7 12 11C14.3 9.3 16.7 12.7 19 11M9 2.5H15M12 2.5V5.5M8.5 17H15.5',
     drip: 'M12 11C10 13.8 8.8 15.3 8.8 17.5A3.2 3.2 0 0 0 15.2 17.5C15.2 15.3 14 13.8 12 11Z|M2.5 4.5H21.5M12 4.5V7.5M5 4.5V8M19 4.5V8',
     tray: 'M4 11H20V14H4ZM12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7ZM12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7Z|M5.5 14L7.5 21H16.5L18.5 14M12 11V7',
+    // Farm mishaps
+    bite: 'M12 3.5C15 3.5 15.5 6 17.5 6.5C20.5 7.5 21 11 19.5 14.5C18 18.5 15 21 12 21C9 21 6 18.5 4.5 14.5C3.5 11 4 8 6.5 6.8C7.2 9 10 9.2 10.8 7.4C12.6 7.2 13 5 12 3.5Z|M8.5 14H8.7M12.5 12H12.7M12.5 16.5H12.7',
+    theft: 'M8 3A2.8 4 0 1 1 8 11A2.8 4 0 1 1 8 3ZM16 9.5A2.8 4 0 1 1 16 17.5A2.8 4 0 1 1 16 9.5Z|M6.5 14.5H9.5M14.5 21H17.5',
+    siren: 'M6 17.5V13A6 6 0 0 1 18 13V17.5Z|M3.5 21H20.5M12 13V17.5M12 2.5V4.5M3.5 6L5.2 7.5M20.5 6L18.8 7.5',
     // Trade
     supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5Z|M3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
     seeds: 'M5 2.5H19V21.5H5Z|M5 6.5H19M12 18V12.5M12 14.5C12 12 10.5 10.5 8 10.5C8 13 9.5 14.5 12 14.5M12 13.5C12 11 13.5 9.5 16 9.5C16 12 14.5 13.5 12 13.5',
@@ -6008,8 +6418,8 @@ function updateWeather() {
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
-// 4: no reservoir or drip feed, and batches without a location
-const SAVE_VERSION = 5;
+// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps
+const SAVE_VERSION = 6;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -6101,6 +6511,7 @@ function normalizeSave(data, raw) {
     numberBatches(owner, from.nextBatch);
     owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
     owner.journal = savedJournal(from.journal);
+    owner.mishaps = savedMishaps(from.mishaps, floor(num(data.gameTime, 0) / DAY_TICKS), goodEvent);
     // FROST+ stock proves a FROST+ harvest, as its mark is only passed on by one
     const held = [...owner.inventory.seeds, ...owner.harvestedWeed, ...data.plants];
     const frosty = [...(Array.isArray(from.frostPlusStrains) ? from.frostPlusStrains.filter(known) : []),
@@ -7976,6 +8387,7 @@ function drawFrame() {
             // Update weather system
             if (growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) {
                 updateWeather();
+                updateMishaps();
             }
         }
     }
@@ -8152,7 +8564,7 @@ function drawModal() {
     const w = (area.w - m.gap) / 2;
     const { opener, run, focusAfter, cue } = modal;
     buttons = [
-        new Button(area.x, btnY, w, btnH, '[cross] Cancel', () => closeModal(opener, 'close'), 'quiet', 'modal-cancel'),
+        new Button(area.x, btnY, w, btnH, modal.cancel || '[cross] Cancel', () => closeModal(opener, 'close'), 'quiet', 'modal-cancel'),
         new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
             closeModal(focusAfter || opener, cue);
             run();
@@ -9055,6 +9467,7 @@ function drawGrowingScreen() {
             waterBarn();
         }
     }
+    updateMishapScene();
     layoutPlants(g.plantArea);
     if (growLocation === 'outdoor') drawPlantShadows(g);
     else drawPotShadows();
@@ -9062,7 +9475,9 @@ function drawGrowingScreen() {
     for (let plant of plants) if (plant !== selectedPlant) plant.display(false);
     if (growLocation === 'outdoor') drawNearWeather(g.field);
     if (plants.includes(selectedPlant)) selectedPlant.display(false);
+    drawMishap();
     drawSceneLight(g.field);
+    drawMishapLight(g.field);
     for (let plant of plants) {
         push();
         translate(plant.x, plant.y);
@@ -9362,6 +9777,7 @@ function drawPlantDetails(plant, r) {
 }
 
 function harvestPlant(plant) {
+    if (!plants.includes(plant)) return;
     actionDone('snip');
     const full = plants.length > BASE_TRAYS; // Every tray in use, the fifth one too
     // FROST+ (see FROST above) passes on through this harvest's seeds. Seeds from a cross start without it.
@@ -10282,25 +10698,31 @@ const JOURNAL_LIMIT = 30;
 let journalView = 'collection'; // 'collection', 'tracked', 'indoor' or 'activity'
 let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
-// event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality } or
+// event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality },
+// { kind: 'animal' or 'theft', strain }, { kind: 'raid', strain, fine } or
 // { kind: 'order', strain, buyer, size }. Call before recordAchievement(), which saves the run.
 function logJournal(event) {
     player.journal.log = [{ ...event, day: today() }, ...player.journal.log].slice(0, JOURNAL_LIMIT);
 }
 
-function savedJournal(from) {
-    const known = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
-    const good = e => e !== null && typeof e === 'object' && known(e.strain) && Number.isSafeInteger(e.day) && e.day >= 0 && (
-        e.kind === 'frost' ||
+const knownStrain = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
+function goodEvent(e) {
+    const known = knownStrain;
+    return e !== null && typeof e === 'object' && known(e.strain) && Number.isSafeInteger(e.day) && e.day >= 0 && (
+        ['frost', 'animal', 'theft'].includes(e.kind) ||
+        (e.kind === 'raid' && Number.isInteger(e.fine) && e.fine >= 0 && e.fine <= RAID_FINE.most) ||
         (e.kind === 'indoor' && Number.isInteger(e.quality) && e.quality >= 0 && e.quality <= 100) ||
         (e.kind === 'cross' && Array.isArray(e.parents) && e.parents.length === 2 && e.parents.every(known)) ||
         (e.kind === 'order' && BUYERS.some(({ kind }) => kind === e.buyer) && Number.isInteger(e.size) && e.size > 0 && e.size <= 120));
+}
+
+function savedJournal(from) {
     const { pin, indoor, log } = from !== null && typeof from === 'object' ? from : {};
     return {
-        pin: known(pin) && strainDatabase[pin].parents ? pin : null,
+        pin: knownStrain(pin) && strainDatabase[pin].parents ? pin : null,
         indoor: Number.isSafeInteger(indoor) && indoor >= 0 ? indoor : null,
-        log: (Array.isArray(log) ? log : []).filter(good).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality }) =>
-            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : {}) }))
+        log: (Array.isArray(log) ? log : []).filter(goodEvent).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality, fine }) =>
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : {}) }))
     };
 }
 
@@ -10850,12 +11272,12 @@ function drawActivity(area, owner) {
     const { page, items } = pageOf('activity', log.length, grid);
     if (!log.length) {
         fill(...UI.ink);
-        fitParagraph('Nothing here yet. Crosses, first FROST+ harvests, the indoor goal and filled market orders are written down as they happen. Strains found earlier are in the Collection.',
+        fitParagraph('Nothing here yet. Crosses, first FROST+ harvests, the indoor goal, filled market orders and anything that goes wrong in the field are written down as they happen. Strains found earlier are in the Collection.',
             { ...area, x: area.x + m.pad, w: area.w - m.pad * 2 }, 17 * m.k);
     }
     for (let { index, cell: r } of items) {
         const e = log[index];
-        const [title, detail] = {
+        const [title, detail] = MISHAPS[e.kind] ? mishapStory(e) : {
             cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
             frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
             indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],

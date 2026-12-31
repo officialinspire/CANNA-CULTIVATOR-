@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = 'a701bb2231';
+const VERSION = '3b7c10f862';
 const PACK = {
     'assets/audio/achievement.mp3': ['ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
@@ -128,7 +128,7 @@ const PACK = {
     'assets/music/rain.mp3': ['2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda', 3229749],
     'gameplay.mp3': ['b0af88f2c5d43129e921df91e608cdaad26b7a3df12594dbc46d9d3df9693e74', 1914924],
     'index.html': ['cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5', 3969],
-    'index.js': ['8344470f0303a595c2b76d7634ac550d6acdc988e8dc59b28dc9b5d842f4d9da', 518147],
+    'index.js': ['6867f167be3ddfdfed32a89dd8b40e2fdda1fadc321598a323f15de8492eed15', 536273],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781', 856],
     'menu.mp3': ['a8f648d500b78a08fb2c710fff66fedd7ab0c8c015f0ba492287909404e5908d', 3056370],
