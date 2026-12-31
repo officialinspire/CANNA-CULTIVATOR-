@@ -4002,8 +4002,8 @@ function waterBarn() {
         }
         if (plant.water < DRIP.water) give(plant, 1);
     }
-    if (before > 0 && inv.tank <= 0) addNotification('[reservoir] The reservoir is empty. Refill it, or water by hand', 'warning');
-    else if (before >= RESERVOIR.low && inv.tank < RESERVOIR.low) addNotification(`[reservoir] The reservoir is low: ${floor(inv.tank)} of ${RESERVOIR.holds}. Refill it soon`, 'warning');
+    if (before > 0 && inv.tank <= 0) addNotification('[reservoir] The reservoir is empty. Refill it, or water by hand', 'warning', { about: 'reservoir' });
+    else if (before >= RESERVOIR.low && inv.tank < RESERVOIR.low) addNotification(`[reservoir] The reservoir is low: ${floor(inv.tank)} of ${RESERVOIR.holds}. Refill it soon`, 'warning', { about: 'reservoir' });
 }
 
 // Move water from stock into the tank, as much as there is and as fits. Returns how much.
@@ -4618,7 +4618,7 @@ class Plant {
             const band = pestBand(this.pests);
             if (band !== before) { // Found, or a step worse
                 addNotification(before ? `[pests] ${band.name} pests on ${this.strain} now: ${pestPercent(this.pests)}`
-                    : `[pests] Pests found on ${this.strain}: ${band.name.toLowerCase()}, ${pestPercent(this.pests)}`, 'warning');
+                    : `[pests] Pests found on ${this.strain}: ${band.name.toLowerCase()}, ${pestPercent(this.pests)}`, 'warning', { about: 'pests', plant: this });
             }
         }
 
@@ -4647,10 +4647,10 @@ class Plant {
             (player.inventory.frostCover ? FROST.coverDamage : 1));
 
         if (!wasReady && this.earnedFrostPlus()) {
-            addNotification(`[frost] ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', this.strain);
+            addNotification(`[frost] ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', { strain: this.strain });
         }
         if (before < FROST.warnDamage && this.frostDamage >= FROST.warnDamage) {
-            addNotification(`[frost] Frost damage on ${this.strain}: harvest or warm it!`, 'warning', this.strain);
+            addNotification(`[frost] Frost damage on ${this.strain}: harvest or warm it!`, 'warning', { strain: this.strain, about: 'frost', plant: this });
         }
     }
 
@@ -5646,6 +5646,7 @@ const CLIP_ROOT = 'assets/audio/';
 // hush: so does music.
 // tone: a plain beep if the clip is missing, for cues that answer a press.
 // ui: answers a press that has no sound of its own. See playButtonSFX.
+// care: looking after plants, pressed over and over. One is heard at a time, and quick repeats are softer.
 const CUES = {
     click: { gain: 0.36, tone: 400, ui: true }, // Ordinary buttons
     tab: { gain: 0.27, tone: 900, ui: true }, // Tabs and pages
@@ -5654,14 +5655,18 @@ const CUES = {
     lab: { gain: 0.32, tone: 523, ui: true }, // Choices in the Genetics Lab
     notice: { gain: 0.3, tone: 600 },
     reject: { gain: 0.6, tone: 180 },
-    water: { gain: 0.5 },
-    spray: { gain: 0.5 },
+    water: { gain: 0.35, care: true },
+    feed: { gain: 0.48, care: true },
+    spray: { gain: 0.36, care: true },
+    fill: { gain: 0.34, care: true },
     snip: { gain: 0.8 },
     sale: { gain: 0.45 },
     achievement: { gain: 0.55, duck: true, hush: true },
     ice: { gain: 0.65, duck: true, hush: true }
 };
 const CUE_GAP = 0.06; // Seconds before the same cue can start again
+const CARE_GAP = 0.7; // A care cue within this of the last one is softer
+const CARE_SOFTER = 0.7;
 
 // secs: length of the loop inside its clip, which repeats LOOP_LEAD seconds more at either end
 const LOOPS = {
@@ -5715,8 +5720,8 @@ function audioOut(ctx) {
     return (p5.soundOut && p5.soundOut.input) || ctx.destination;
 }
 
-// One press makes one sound, chosen once its action is over: a cue of the action's own (water, spray,
-// snip, sale, achievement, reject) is played at once and is the only one. Otherwise confirm comes
+// One press makes one sound, chosen once its action is over: a cue of the action's own (water, feed,
+// spray, fill, snip, sale, achievement, reject) is played at once and is the only one. Otherwise confirm comes
 // before a message's notice, and that before the other button sounds, where the last asked for counts.
 let pressCue = null; // { ui, notice, own } while a control's action runs
 
@@ -5751,10 +5756,18 @@ function playCue(name) {
     if (played && (cue.ui || name === 'notice')) return; // The event has already been heard
     for (let other of recent) if (CUES[other].ui) cueLast[other].stop(); // It gives way to what came of it
     if (cueLast[name]) cueLast[name].stop(); // Quick repeats restart the sound instead of piling up
+    let softer = 1;
+    if (cue.care) {
+        for (let other in cueLast) {
+            if (!CUES[other].care) continue;
+            if (since(other) < CARE_GAP) softer = CARE_SOFTER;
+            if (other !== name) cueLast[other].stop();
+        }
+    }
 
     const at = name === 'achievement' && played ? now + 0.3 : now; // After the action that earned it
     const gain = ctx.createGain();
-    gain.gain.value = cue.gain * audioSettings.sfxVolume;
+    gain.gain.value = cue.gain * softer * audioSettings.sfxVolume;
     gain.connect(audioOut(ctx));
     let source;
     let length;
@@ -8034,7 +8047,7 @@ function helpIfStuck() {
     const worth = player.money + player.harvestedWeed.reduce((sum, batch) => sum + batch.amount * batch.price, 0);
     if (plants.length || player.inventory.seeds.length || worth >= STARTER_SEED_PRICE) return false;
     player.inventory.seeds.push({ strain: STARTER_STRAINS[0], gender: null, quality: 1 });
-    addNotification(`[seeds] Out of seeds and cash? A neighbour gives you a ${STARTER_STRAINS[0]} seed.`, 'success', STARTER_STRAINS[0]);
+    addNotification(`[seeds] Out of seeds and cash? A neighbour gives you a ${STARTER_STRAINS[0]} seed.`, 'success', { strain: STARTER_STRAINS[0] });
     return true;
 }
 
@@ -8043,7 +8056,7 @@ function announceAchievements(list, suffix) {
     if (many) list = [...list].reverse(); // The later ones take longer to earn, so those are named
     const names = many ? `${list[0].name}, ${list[1].name} and ${list.length - 2} more` : list.map(a => a.name).join(', ');
     addNotification(list.length === 1 ? `Achievement: ${names}${suffix}` : `${list.length} achievements${suffix}: ${names}`,
-        'achievement', null, list[0].id);
+        'achievement', { achievement: list[0].id });
 }
 
 // One step of the game clock. Finishing a calendar day in play is an event; days that pass on
@@ -8224,21 +8237,36 @@ function drawAchievementCard(r, a, earned, day, progress) {
 }
 
 // === NOTIFICATION SYSTEM ===
-// strain or achievement, when given, puts that badge or medal beside the message
-function addNotification(message, type = 'info', strain = null, achievement = null) {
-    notifications = notifications.filter(n => n.message !== message); // A repeat starts over
-    if (type === 'error') notifications = notifications.filter(n => n.type !== 'error');
-    const notif = {
-        message: message,
-        type: type,
-        strain: strain,
-        achievement: achievement,
-        seen: 0, // Frames on screen
-        alpha: 255
-    };
-    // In order, except that an answer to a refused press comes at once
-    if (type === 'error') notifications.unshift(notif);
-    else notifications.push(notif);
+// One message shows at a time. All times are milliseconds on the clock, not frames, and count only
+// while a message can be seen, or for one that waits, while another has the place.
+const TOAST = {
+    routine: { life: 1300, wait: 3500 }, // wait: how long it may queue before it is out of date
+    alert: { life: 2500, wait: 8000 }, // Warnings and achievements
+    perLetter: 10, // More for a message longer than 20 letters...
+    longest: 500, // ...up to this much
+    fade: 180, // The end of its life
+    settled: 1000 // A warning seen for this long lets the answer to a refused press come first
+};
+let toastsShown = []; // Those on screen in the last frame
+let toastFrame = null; // When that was, or null after a break
+
+// A refusal is routine, but trouble with the save or the browser is marked as a warning
+const isWarning = n => n.type === 'warning' || (n.type === 'error' && n.message.startsWith('[warning]'));
+const isAlert = n => isWarning(n) || n.type === 'achievement';
+
+// strain or achievement, when given, puts that badge or medal beside the message.
+// about: the subject, and plant: which plant, if a newer message on the same one takes over from it.
+// Without that, messages that differ only in their numbers do.
+function addNotification(message, type = 'info', { strain = null, achievement = null, about = null, plant = null } = {}) {
+    const subject = type === 'error' ? 'error' : about || message.replace(/[\d.,]+/g, '#');
+    const notif = { message, type, strain, achievement, subject, plant, seen: 0, waited: 0, life: 0, alpha: 255 };
+    const base = isAlert(notif) ? TOAST.alert : TOAST.routine;
+    notif.life = base.life + constrain((message.replace(/^\[\w+\] /, '').length - 20) * TOAST.perLetter, 0, TOAST.longest);
+    notif.wait = base.wait;
+    const at = notifications.findIndex(n => n.subject === subject && n.plant === plant);
+    if (at === -1) notifications.push(notif);
+    else notifications[at] = notif; // In the same place, with its time over again
+
     if (type === 'error') {
         playCue('reject');
         buzz('reject');
@@ -8252,15 +8280,51 @@ function addNotification(message, type = 'info', strain = null, achievement = nu
     }
 }
 
+// Take away a message that no longer holds
+function dropNotifications({ about, plant }) {
+    notifications = notifications.filter(n => n.plant !== plant || n.subject !== about);
+}
+
+// The player has gone to another screen. What was said there and not yet read is out of date,
+// except for warnings and achievements. The title starts afresh. earlier: those from before the press.
+function leaveNotifications(earlier) {
+    notifications = notifications.filter(n => !earlier.includes(n) ||
+        (gameState !== 'titleScreen' && (isAlert(n) || (n.type !== 'error' && n.seen > 0))));
+}
+
+// Warnings come first, then the answer to a refused press, then the rest in order
+function toastRank(n) {
+    if (isWarning(n)) return n.seen < TOAST.settled ? 3 : 1;
+    return n.type === 'error' ? 2 : 0;
+}
+
+// Move the messages' clocks on and choose those to show
+function updateToasts() {
+    const now = performance.now();
+    const passed = toastFrame === null ? 0 : min(now - toastFrame, 1000);
+    toastFrame = now;
+    for (let n of notifications) {
+        if (toastsShown.includes(n)) n.seen += passed;
+        else if (toastsShown.length) n.waited += passed;
+    }
+    notifications = notifications.filter(n => n.seen < n.life && n.waited < n.wait && (!n.plant || plants.includes(n.plant)));
+    toastsShown = [...notifications].sort((a, b) => toastRank(b) - toastRank(a)).slice(0, toastZone ? toastZone.max : 0);
+    return toastsShown;
+}
+
+document.addEventListener('visibilitychange', () => { toastFrame = null; });
+
 function displayNotifications() {
     notificationBounds = [];
-    if (!toastZone) return;
+    if (modal) { // Behind a dialog they hold, as the game does
+        toastFrame = null;
+        if (!toastZone) return;
+    }
 
     const m = metrics();
-    const waiting = notifications.length > toastZone.max;
-    notifications.slice(0, toastZone.max).forEach((notif, shown) => {
-        if (++notif.seen > (waiting ? 90 : 180)) notif.alpha -= 12; // Shorter when others wait
-        if (notif.alpha <= 0) return;
+    updateToasts().forEach((notif, shown) => {
+        const left = notif.life - notif.seen;
+        notif.alpha = 255 * min(1, left / TOAST.fade);
 
         const edge = notif.type === 'success' ? UI.mint :
                      notif.type === 'error' ? [255, 125, 110] : UI.amber;
@@ -8299,9 +8363,9 @@ function displayNotifications() {
         fitParagraph(notif.strain || medal ? notif.message : words, { x: box.x + 10 + badge, y: box.y + 3, w: box.w - 24 - 14 * m.k - badge, h: box.h - 6 }, 13 * m.k, 9, LEFT);
         pop();
 
-        notificationBounds.push({ ...box, notif });
+        // To be tapped until it starts to fade, even if the next frame is late
+        if (left > TOAST.fade) notificationBounds.push({ ...box, notif, until: performance.now() + left - TOAST.fade });
     });
-    notifications = notifications.filter(n => n.alpha > 0);
 }
 
 // === P5.JS SETUP ===
@@ -9759,15 +9823,15 @@ function setupGrowingButtons(g) {
     const feed = (label, name) => care(name, label, name, 5, inv.nutrients[name],
         () => plant.nutrients[name], plant && plant.nutrients[name] >= 99.5 && ['Full', `${name} is already full`], () => {
             plant.feed(name, 30);
-            actionDone('water'); // Feed goes on in water
             inv.nutrients[name] -= 5;
+            actionDone('feed');
         });
     const tools = [
         care('water', '[water] Water', 'water', 10, inv.water, () => plant.water,
             plant && plant.water >= 99.5 && ['Full', 'water is already full'], () => {
                 plant.addWater(30);
-                actionDone('water');
                 inv.water -= 10;
+                actionDone('water');
             }),
         feed('[nitrogen] Feed N', 'nitrogen'),
         feed('[phosphorus] Feed P', 'phosphorus'),
@@ -9775,8 +9839,9 @@ function setupGrowingButtons(g) {
         care('pesticide', '[pests] Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
             plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
                 plant.treatPests();
-                actionDone('spray');
                 inv.pesticide -= 1;
+                actionDone('spray');
+                dropNotifications({ about: 'pests', plant }); // Its number is out of date
                 if (plant.pests <= 0) recordAchievement({ pestsCleared: 1 }); // Saves the run too
             })
     ];
@@ -9787,6 +9852,7 @@ function setupGrowingButtons(g) {
                 const before = plant.frostDamage;
                 plant.warm();
                 actionDone();
+                dropNotifications({ about: 'frost', plant });
                 showChange(plant, 'warm', before, plant.frostDamage);
             });
         warm.suggested = !!need && need.action === 'warm';
@@ -9796,8 +9862,8 @@ function setupGrowingButtons(g) {
         const refill = action('refill', '[reservoir] Refill', room < 1 ? 'Full' : inv.water < 1 ? 'No water' : `+${floor(min(room, inv.water))}`,
             room < 1 ? 'The reservoir is already full' : inv.water < 1 ? 'No water in stock to refill it with. Buy more in the store.' : null, () => {
                 const moved = fillReservoir();
-                actionDone('water');
-                addNotification(`[reservoir] Added ${floor(moved)} water. The reservoir holds ${floor(inv.tank)} of ${RESERVOIR.holds}`, 'success');
+                actionDone('fill');
+                addNotification(`[reservoir] Added ${floor(moved)} water. The reservoir holds ${floor(inv.tank)} of ${RESERVOIR.holds}`, 'success', { about: 'reservoir' });
             });
         refill.suggested = barnWater().level !== 'fine' && inv.water >= 1;
         tools.push(refill);
@@ -9948,9 +10014,9 @@ function harvestPlant(plant) {
             ...mark
         });
 
-        if (harvestedAmount > 0) addNotification(`[harvest] Harvested ${harvestedAmount}g of ${label}!`, 'success', plant.strain);
-        else addNotification(`[harvest] This ${label} was too weak to give a harvest`, 'warning', plant.strain);
-        if (frostPlus && harvestedAmount > 0) addNotification(`[frost] FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', plant.strain);
+        if (harvestedAmount > 0) addNotification(`[harvest] Harvested ${harvestedAmount}g of ${label}!`, 'success', { strain: plant.strain });
+        else addNotification(`[harvest] This ${label} was too weak to give a harvest`, 'warning', { strain: plant.strain });
+        if (frostPlus && harvestedAmount > 0) addNotification(`[frost] FROST+ bonus: +${FROST.potencyBonus} potency, +$${FROST.priceBonus}/g`, 'success', { strain: plant.strain });
 
         // Collect 1-2 seeds from healthy female plants (70%+ health)
         if (plant.health >= 70) {
@@ -9963,7 +10029,7 @@ function harvestPlant(plant) {
                     ...mark
                 });
             }
-            addNotification(`[seeds] Also collected ${seedCount} ${label} seed(s)!`, 'success', plant.strain);
+            addNotification(`[seeds] Also collected ${seedCount} ${label} seed(s)!`, 'success', { strain: plant.strain });
         }
 
         if (!player.completedFirstHarvest) {
@@ -9981,7 +10047,7 @@ function harvestPlant(plant) {
                 ...mark
             });
         }
-        addNotification(`[seeds] Collected ${seedCount} ${label} seeds from male plant!`, 'success', plant.strain);
+        addNotification(`[seeds] Collected ${seedCount} ${label} seeds from male plant!`, 'success', { strain: plant.strain });
     }
 
     // Remove plant
@@ -10018,7 +10084,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         plant.frostPlus = frostPlus;
         plants.push(plant);
         actionDone('confirm');
-        addNotification(`[plant] Planted ${seed.strain} seed!`, 'success', seed.strain);
+        addNotification(`[plant] Planted ${seed.strain} seed!`, 'success', { strain: seed.strain });
         gameState = 'growing';
         recordAchievement({ planted: 1 });
     }
@@ -10317,7 +10383,7 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     }
     player.money += payout;
     actionDone('sale');
-    addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
+    addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', { strain: batch.strain });
     recordAchievement({ sales: 1, salesTotal: payout, premiumSales: buyer ? 1 : 0, ordersFilled: filled ? 1 : 0 }); // Saves the cash, stock and order together
     return true;
 }
@@ -11787,9 +11853,9 @@ function performHybridization(parents, target) {
     logJournal({ kind: 'cross', strain: target, parents: parents.map(plant => plant.strain), isNew });
     if (isNew) {
         player.unlockedStrains.push(target);
-        addNotification(`[ready] Unlocked new strain: ${target}!`, 'success', target);
+        addNotification(`[ready] Unlocked new strain: ${target}!`, 'success', { strain: target });
     }
-    addNotification(`[seeds] Created ${count} ${target} seeds!`, 'success', target);
+    addNotification(`[seeds] Created ${count} ${target} seeds!`, 'success', { strain: target });
     gameState = 'growing';
     recordAchievement({ hybrids: 1 });
     return true;
@@ -11845,6 +11911,7 @@ function setupInput(canvas) {
 function activate(target, by) {
     const before = gameState;
     const asked = modal;
+    const earlier = [...notifications];
     pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
     pressSounds(target.action);
     buzz('tap'); // Gives way to a pulse from the action itself
@@ -11859,7 +11926,9 @@ function activate(target, by) {
     targetsDue = 'new';
     notificationBounds = [];
     guardRepeats(by, REPEAT_LIMIT_MS);
-    if (gameState !== before) beginTransition(before);
+    if (gameState === before) return;
+    leaveNotifications(earlier);
+    beginTransition(before);
 }
 
 // Until the next frame there is nothing to hit. A press meant for the screen that is still there
@@ -11879,20 +11948,19 @@ function targetsReady() {
 function handlePress(x, y) {
     resumeAudio();
     if (isRepeat({ x, y })) return;
+    // A tap on a message puts it away at once, without waiting for a frame
+    const hit = notificationBounds.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit && performance.now() < hit.until && notifications.includes(hit.notif)) {
+        notifications = notifications.filter(n => n !== hit.notif);
+        notificationBounds = [];
+        playButtonSFX('close');
+        return;
+    }
     if (targetsDue) {
         if (targetsDue === 'same') earlyPress = { x, y };
         return;
     }
     if (!modal) focusId = null;
-    // Check if tap/click is on a notification (tap to clear)
-    for (let b of notificationBounds) {
-        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
-            notifications = notifications.filter(n => n !== b.notif);
-            playButtonSFX('close');
-            return; // Stop processing other clicks
-        }
-    }
-
     // Handle button clicks
     const btn = buttons.find(b => b.isClicked(x, y));
     if (btn) {

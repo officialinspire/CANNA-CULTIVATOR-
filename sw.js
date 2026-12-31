@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = 'b161e92cc4';
+const VERSION = 'b68adc9b0d';
 const PACK = {
     'assets/audio/achievement.mp3': ['ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
@@ -16,7 +16,9 @@ const PACK = {
     'assets/audio/confirm.mp3': ['d4b264f667f1288ddb9c88292b573fb6c6a7e481d30fc0ed7f3771c617ac36bf', 3518],
     'assets/audio/dove.mp3': ['a57673dd14e9291a4cd1071ed869a435dfb6da18bc56620e962b1ed8c5328adc', 34943],
     'assets/audio/fan.mp3': ['3db502bb0bf91fae9bf89badfe2be8d0db756aa2a8723cf53cc71994ef570b4c', 51479],
+    'assets/audio/feed.mp3': ['ee60811529e0602526b5b020e9dc7885e704476998099e1fc1e4badb86406361', 8194],
     'assets/audio/field.mp3': ['6f43440e95b933e9cd24499170d5ebef124809a1b9f61f02c985516e74f89a62', 164510],
+    'assets/audio/fill.mp3': ['2e06ffe3540b38a743f85914c7fd4d7cc29fb430258717125c858967b74b7597', 14463],
     'assets/audio/grass.mp3': ['291bf0b73de0cb3707fc13c7d1c48f4e7b4d365e5e12cb257168a75002e2bff4', 34107],
     'assets/audio/ice.mp3': ['c1070c7f7c89fc49f23dfd0684362c1e12aa52caa9e648d5f4870f090db84b15', 14254],
     'assets/audio/lab.mp3': ['36a01c6be728c0d47bdc7a728591b6e76f5d5f438e6ef342de58819978525ee1', 2421],
@@ -30,9 +32,9 @@ const PACK = {
     'assets/audio/sale.mp3': ['93c5ee94def3e21739ba625c156a3ae91fb1974f3cc0b48c44891d009a2597bc', 10493],
     'assets/audio/snip.mp3': ['3f16ca5460d8a0e28f8f218f52f67e19347ea91f8e7490c4a8959db026aafe29', 5477],
     'assets/audio/songbirds.mp3': ['f1dae87597fa013240d0378191d6f9ae77461a99427c18be35b4865b70a77a12', 25330],
-    'assets/audio/spray.mp3': ['1945a59c341449b2e847fa0b34a8e6f373184d164972741647e6b8a9b917fdb6', 6522],
+    'assets/audio/spray.mp3': ['97dad2d6fd2e736058090425686e1ff18420b8edacced9b78960bf67fad359fa', 6313],
     'assets/audio/tab.mp3': ['704440e65e20976f319cb264393d81b070be535c7da0a4d0a5a1c69c7112bdb2', 854],
-    'assets/audio/water.mp3': ['a487de6cb1810a7a86ceb65accb685d904548e73becaac9928ea66035a93ecc3', 9866],
+    'assets/audio/water.mp3': ['16663c1e24b2b8bc673a59b8212157b7fbe6ff6c67229625d000cfd833ca1d72', 9030],
     'assets/canna-art/achievements/canna-achievements-atlas.webp': ['204c7cfbd014249f7641e225051bac7b7f75ea69a8880c15c814eb484ba10563', 356772],
     'assets/canna-art/manifest.json': ['f7780167e42b79bc87eea13d9021f6a8a961168a6e4a53579f7abddcbf5c9489', 6925],
     'assets/canna-art/menu/canna-menu-farm.webp': ['55ac49c06ff612781495a08aacbe4b9471bd45dbcf4c808092efa9a14a860602', 184718],
@@ -128,7 +130,7 @@ const PACK = {
     'assets/music/rain.mp3': ['2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda', 3229749],
     'gameplay.mp3': ['b0af88f2c5d43129e921df91e608cdaad26b7a3df12594dbc46d9d3df9693e74', 1914924],
     'index.html': ['cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5', 3969],
-    'index.js': ['dbc19740eac968130834bd8a593f1305ec8be18d0f2f539608e3540aac65c81c', 543420],
+    'index.js': ['b80a547e50a9c7f0fb3ee9b262656b6aac89effe4e0275a4fab8a454ee7a3894', 547474],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781', 856],
     'menu.mp3': ['a8f648d500b78a08fb2c710fff66fedd7ab0c8c015f0ba492287909404e5908d', 3056370],

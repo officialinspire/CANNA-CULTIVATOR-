@@ -267,29 +267,70 @@ def ice():
     return room(out, 0.16)
 
 
-def water():
-    out = np.zeros((2, int(1.15 * SR)))
-    t = seconds(1.0)
-    pour = ease(t, 0.07, 0.45)
-    for side in range(2):
-        out[side, :len(t)] += (band(len(t), 1100, 6500) * 0.075 + band(len(t), 300, 1000) * 0.05) * pour
-    for _ in range(110):  # Each bubble rings and rises as it closes
-        at = rng.beta(1.5, 1.9) * 0.95
+def bubbles(out, count, start, span, low, high, loud):
+    """Water closing over air: each bubble rings, and rises as it shrinks."""
+    for _ in range(count):
         b = seconds(rng.uniform(0.018, 0.06))
-        f0 = rng.uniform(380, 1700)
-        blip = np.sin(TAU * f0 * (b + rng.uniform(2, 7) * b ** 2)) * np.exp(-b / (b[-1] / 4)) * np.clip(b / 0.001, 0, 1)
-        add(out, at, blip, rng.uniform(0.06, 0.3), rng.uniform(-0.6, 0.6))
-    return out
+        f = np.exp(rng.uniform(np.log(low), np.log(high)))
+        blip = np.sin(TAU * f * (b + rng.uniform(2, 6) * b ** 2)) * np.exp(-b / (b[-1] / 4)) * np.clip(b / 0.002, 0, 1)
+        add(out, start + rng.beta(1.4, 1.8) * span, blip, rng.uniform(0.3, 1) * loud, rng.uniform(-0.5, 0.5))
+
+
+def water():
+    """A soft pour from the can, then a few last drops on soil."""
+    out = np.zeros((2, int(1.05 * SR)))
+    t = seconds(0.66)
+    pour = ease(t, 0.09, 0.34)
+    for side in range(2):
+        out[side, :len(t)] += (band(len(t), 700, 3400) * 0.05 + band(len(t), 220, 800) * 0.06) * pour
+    bubbles(out, 48, 0.03, 0.52, 320, 1100, 0.17)
+    for at, f, loud in ((0.6, 250, 0.3), (0.73, 205, 0.24), (0.9, 228, 0.15)):  # Earth takes them: dull, with no ring
+        t = seconds(0.09)
+        add(out, at, ring(f, 0.016, 0.09) + 0.3 * band(len(t), 350, 1600) * np.exp(-t / 0.008) * np.clip(t / 0.001, 0, 1), loud, rng.uniform(-0.4, 0.4))
+    return soften(out, 4200)
+
+
+def feed():
+    """A light scoop into dry feed, then two turns to mix it in."""
+    out = np.zeros((2, int(0.95 * SR)))
+    t = seconds(0.2)
+    scoop = band(len(t), 900, 3800) * np.sin(np.pi * (t / t[-1]) ** 0.7) ** 2
+    add(out, 0.005, scoop, 0.2, -0.2)
+    add(out, 0.16, ring(620, 0.009, 0.06) + 0.5 * ring(1480, 0.005, 0.06), 0.14, -0.1)  # The scoop's edge
+    for at, dur, loud, pan in ((0.27, 0.3, 0.17, -0.15), (0.54, 0.33, 0.13, 0.2)):
+        t = seconds(dur)
+        add(out, at, (band(len(t), 260, 1300) + 0.3 * band(len(t), 1500, 4200)) * np.sin(np.pi * t / dur) ** 2, loud, pan)
+    for _ in range(70):  # Grains
+        at = rng.choice((0.02, 0.29, 0.57)) + rng.beta(2, 2) * 0.24
+        add(out, at, ring(rng.uniform(1500, 4300), rng.uniform(0.0015, 0.004)), rng.uniform(0.03, 0.13), rng.uniform(-0.5, 0.5))
+    return soften(out, 5200)
 
 
 def spray():
-    out = np.zeros((2, int(0.75 * SR)))
-    for at, loud in ((0.01, 1), (0.31, 0.85)):  # Two pulls of the trigger
-        t = seconds(0.24)
-        mist = (band(len(t), 2600, 11000) + 0.35 * band(len(t), 900, 2600)) * np.clip(t / 0.012, 0, 1) * np.exp(-t / 0.075)
-        add(out, at + 0.018, mist, 0.3 * loud, 0.1)
-        add(out, at, ring(1150, 0.004) + 0.7 * ring(420, 0.008, 0.024), 0.35 * loud)
+    """One crisp pull of the trigger, then a fine mist that hangs and settles."""
+    out = np.zeros((2, int(0.72 * SR)))
+    add(out, 0.002, ring(1250, 0.004, 0.05) + 0.7 * ring(430, 0.008, 0.05) + 0.4 * ring(2900, 0.002, 0.05), 0.42)
+    t = seconds(0.66)
+    mist = np.clip(t / 0.014, 0, 1) * (0.6 * np.exp(-t / 0.07) + 0.4 * np.exp(-t / 0.28)) * np.clip((0.66 - t) / 0.2, 0, 1)
+    add(out, 0.026, band(len(t), 3400, 10500) * mist + 0.18 * band(len(t), 1100, 3000) * np.exp(-t / 0.05), 0.3, 0.1)
     return out
+
+
+def fill():
+    """Water into the reservoir: a hollow tank whose note climbs as it fills, and one last glug."""
+    out = np.zeros((2, int(1.75 * SR)))
+    t = seconds(1.35)
+    pour = ease(t, 0.12, 0.4)
+    note = curve(((0, 150), (1.35, 330)), t)
+    hollow = sum(level * np.sin(k * TAU * np.cumsum(note) / SR + k) for k, level in ((1, 1), (2.6, 0.35)))
+    hollow *= np.clip(1 + 0.5 * band(len(t), 5, 22), 0.1, 2)  # The water breaks it up
+    for side in range(2):
+        out[side, :len(t)] += (hollow * 0.06 + band(len(t), 180, 900) * 0.075 + band(len(t), 1000, 3000) * 0.022) * pour
+    bubbles(out, 60, 0.05, 1.2, 170, 620, 0.2)
+    for at, f in ((1.33, 210), (1.45, 290)):
+        b = seconds(0.13)
+        add(out, at, np.sin(TAU * f * (b + 2.2 * b ** 2)) * np.exp(-b / 0.035) * np.clip(b / 0.004, 0, 1), 0.3)
+    return room(soften(out, 2800), 0.22, 0.8)
 
 
 def snip():
@@ -439,8 +480,10 @@ if __name__ == '__main__':
     save('blizzard', blizzard(), '64k', loop=True)
     save('field', field(), '64k', loop=True)
     rooster()  # Kept in this place so that the clips after it come out as they were
-    for make in (ice, water, spray, snip, sale, achievement):
-        save(make.__name__, make(), '64k', mono=make in (spray, snip))
+    save('ice', ice(), '64k')
+    rng.bit_generator.advance(110378)  # So do these: what the first water and spray drew
+    for make in (snip, sale, achievement):
+        save(make.__name__, make(), '64k', mono=make is snip)
     for make in (reject, notice):
         save(make.__name__, make(), '48k', mono=True)
     for name, make in (('songbirds', songbirds), ('dove', dove), ('grass', grass), ('rooster', far_rooster)):
@@ -451,6 +494,9 @@ if __name__ == '__main__':
     for name, make in (('paws', paws), ('rustle', rustle), ('chirp', chirp_cat), ('purr', purr)):
         rng = np.random.default_rng(len(name) * 5)
         save(name, make(), '48k', mono=True)
+    for name, make in (('water', water), ('feed', feed), ('spray', spray), ('fill', fill)):
+        rng = np.random.default_rng(len(name) * 13)
+        save(name, make(), '64k', mono=True)
     for make in (click, tab, close, confirm, lab):
         rng = np.random.default_rng(3)
         save(make.__name__, make(), '48k', mono=True, peak=0.6)  # Joining the channels makes them louder
