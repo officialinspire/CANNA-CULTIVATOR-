@@ -792,6 +792,105 @@ function plantCues(plant) {
     };
 }
 
+// === PESTS ===
+// How bad an infestation is, in a word, worst first. Over 40% is where a plant needs treating.
+const PEST_BANDS = [
+    { over: 70, name: 'Severe', short: 'SEV' },
+    { over: 40, name: 'Heavy', short: 'HEAVY' },
+    { over: 20, name: 'Medium', short: 'MED' },
+    { over: 0, name: 'Light', short: 'LIGHT' }
+];
+const pestBand = pests => PEST_BANDS.find(band => pests > band.over) || null;
+const pestPercent = pests => `${pests > 0 ? max(1, floor(pests)) : 0}%`; // A few left is never 0%
+
+// View only from here on. One insect for every 13%, so what a spray removes shows as insects gone.
+const pestCount = pests => pests > 0 ? min(8, 1 + floor(pests / 13)) : 0;
+const PESTS_MOVING = 15; // Most that walk at once, over all trays. The others sit still.
+// Where each insect lives. Fixed, so that they hold their places: a leaf by its node, side and kind,
+// or the main stem at a share of its height.
+const PEST_SPOTS = [
+    { node: 2, side: 1 }, { stem: 0.42 }, { node: 0, side: -1 }, { node: 2, side: -1, shoot: true },
+    { node: 4, side: 1 }, { node: 0, side: 1 }, { stem: 0.2 }, { node: 2, side: -1 }
+];
+const BITES = [[-1, 0.62], [1, 0.45], [1, 0.8]]; // On the leaflets beside the middle one: side and how far along
+
+const SPRAY_MS = 1300;
+const sprays = new WeakMap(); // Plant -> { before, after, at }: a treatment being shown
+
+function sprayOn(plant) {
+    const spray = sprays.get(plant);
+    const share = spray ? (millis() - spray.at) / SPRAY_MS : 1;
+    return share < 1 ? { ...spray, share } : null;
+}
+
+// The level on the plant's tag: it runs down while the spray settles
+function pestShown(plant) {
+    const spray = sprayOn(plant);
+    if (!spray || reducedMotion.matches) return plant.pests;
+    return lerp(spray.before, plant.pests, constrain((spray.share - 0.2) / 0.6, 0, 1));
+}
+
+// Sprites one unit square, the insect facing up. Pale with a dark outline, to be seen on any leaf.
+function pestSprite(name, px) {
+    return plantSprite(name, px, ctx => {
+        ctx.translate(0.5, 0.5);
+        if (name === 'mist') {
+            const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 0.5);
+            for (let [at, a] of [[0, 0.95], [0.5, 0.5], [1, 0]]) g.addColorStop(at, `rgba(232, 248, 246, ${a})`);
+            ctx.fillStyle = g;
+            ctx.fillRect(-0.5, -0.5, 1, 1);
+            return;
+        }
+        if (name === 'bite') {
+            // A ragged hole with a dry edge
+            const hole = size => {
+                ctx.beginPath();
+                for (let i = 0; i < 9; i++) {
+                    const r = size * (0.7 + 0.3 * fxNoise(61, i));
+                    ctx.lineTo(cos(i / 9 * TWO_PI) * r, sin(i / 9 * TWO_PI) * r * 0.8);
+                }
+                ctx.closePath();
+                ctx.fill();
+            };
+            ctx.fillStyle = 'rgb(206, 172, 96)';
+            hole(0.5);
+            ctx.fillStyle = 'rgb(66, 42, 20)';
+            hole(0.38);
+            return;
+        }
+        const dark = 'rgb(38, 26, 20)';
+        ctx.strokeStyle = dark;
+        ctx.lineWidth = 0.075;
+        ctx.beginPath();
+        for (let side of [-1, 1]) {
+            for (let [y, to] of [[-0.12, -0.26], [0.03, 0.05], [0.16, 0.36]]) {
+                ctx.moveTo(side * 0.12, y);
+                ctx.lineTo(side * 0.42, to);
+            }
+            ctx.moveTo(side * 0.06, -0.28);
+            ctx.lineTo(side * 0.2, -0.46);
+        }
+        ctx.stroke();
+        ctx.fillStyle = 'rgb(214, 236, 150)';
+        ctx.beginPath(); // Narrow head, round abdomen
+        ctx.moveTo(0, -0.34);
+        ctx.bezierCurveTo(0.14, -0.34, 0.12, -0.14, 0.2, 0.02);
+        ctx.bezierCurveTo(0.3, 0.3, 0.12, 0.42, 0, 0.42);
+        ctx.bezierCurveTo(-0.12, 0.42, -0.3, 0.3, -0.2, 0.02);
+        ctx.bezierCurveTo(-0.12, -0.14, -0.14, -0.34, 0, -0.34);
+        ctx.fill();
+        ctx.stroke();
+        ctx.lineWidth = 0.04;
+        ctx.strokeStyle = 'rgba(112, 146, 62, 0.8)';
+        ctx.beginPath();
+        for (let [y, w] of [[-0.1, 0.08], [0.12, 0.16]]) { // Segments
+            ctx.moveTo(-w, y);
+            ctx.quadraticCurveTo(0, y + 0.06, w, y);
+        }
+        ctx.stroke();
+    });
+}
+
 // === PLANT ARTWORK ===
 // Fan leaves and flowers are painted once into small canvases and reused until their colour,
 // lit side or condition changes. Plant.shape() decides where they go; nothing here touches a plant.
@@ -2602,14 +2701,14 @@ class Plant {
                     const mid = { x: lerp(node.x, tip.x, 0.55), y: lerp(node.y, tip.y, 0.42) };
                     shoots.push({ x0: node.x, y0: node.y, mid, tip, weight: this.width * 0.05 * grown });
                     addLeaf(tip.x, tip.y, tip.x + side * size * 0.12, tip.y - size * 0.05,
-                        side * lerp(1.05 + 0.2 * (1 - f), 1.9, open), size * 0.8);
+                        side * lerp(1.05 + 0.2 * (1 - f), 1.9, open), size * 0.8, { node: i, side, shoot: true });
                     if (blooming) flowers.push({ x: tip.x, y: tip.y, tilt: side * 0.16, share: male ? 0.42 : 0.64 - 0.26 * f, rank: 1 - f });
                     if (blooming && (male ? f > 0.3 : f > 0.5)) flowers.push({ x: node.x + side * this.width * 0.07, y: node.y, tilt: side * 0.5, share: male ? 0.38 : 0.36, rank: 2 - f });
                 }
                 // The big fan leaf at the node, on its own petiole
                 const petiole = size * (bushy ? 0.55 : 0.4);
                 addLeaf(node.x, node.y, node.x + side * petiole, node.y + petiole * (bushy ? 0.15 : -0.35),
-                    side * ((bushy ? 2 : 1.3) - 0.6 * f + vary * 0.2), size, { back, flat: back ? 0.8 : 1 });
+                    side * ((bushy ? 2 : 1.3) - 0.6 * f + vary * 0.2), size, { back, flat: back ? 0.8 : 1, node: i, side });
             }
         }
 
@@ -2708,8 +2807,13 @@ class Plant {
 
         // Pest increase - much slower
         if (random() < 0.0005) {
+            const before = pestBand(this.pests);
             this.pests = min(100, this.pests + random(3, 8));
-            addNotification(`[pests] Pests detected on ${this.strain}!`, 'warning');
+            const band = pestBand(this.pests);
+            if (band !== before) { // Found, or a step worse
+                addNotification(before ? `[pests] ${band.name} pests on ${this.strain} now: ${pestPercent(this.pests)}`
+                    : `[pests] Pests found on ${this.strain}: ${band.name.toLowerCase()}, ${pestPercent(this.pests)}`, 'warning');
+            }
         }
 
         this.updateFrost();
@@ -2871,6 +2975,7 @@ class Plant {
         leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
         for (let flower of flowers) this.drawFlower(flower, view);
         this.drawSurfaceFx(view);
+        this.drawPests(view);
         this.drawParticles(view);
 
         pop();
@@ -3018,14 +3123,18 @@ class Plant {
         ctx.restore();
     }
 
-    drawLeaf(leaf, i, { cues, seed, budget, lit, t, bend }) {
+    // How far a leaf is turned just now. Thirsty or failing ones hang; healthy ones flutter a little.
+    leafTurn(leaf, i, { cues, seed, budget, t }) {
+        const side = leaf.angle < 0 ? -1 : 1;
+        const wilt = cues.dry || cues.weak ? side * max(0, 2.75 - abs(leaf.angle)) * 0.6 : 0;
+        return leaf.angle + wilt + (budget.flutter ? sin(t * 1.7 + i * 1.3 + seed) * 0.03 : 0);
+    }
+
+    drawLeaf(leaf, i, view) {
+        const { cues, seed, lit, bend } = view;
         if (leaf.size < 1.5) return;
         const ctx = drawingContext;
         const form = PLANT_FORMS[strainDatabase[this.strain].leafShape];
-        const side = leaf.angle < 0 ? -1 : 1;
-        // Thirsty or failing leaves hang; healthy ones flutter a little
-        const wilt = cues.dry || cues.weak ? side * max(0, 2.75 - abs(leaf.angle)) * 0.6 : 0;
-        const flutter = budget.flutter ? sin(t * 1.7 + i * 1.3 + seed) * 0.03 : 0;
         const spotted = cues.pests && fxNoise(seed, i + 100) < 0.3;
         const color = spotted ? [100, 80, 60] : this.leafColor();
         const x = leaf.x + bend(leaf.y);
@@ -3039,10 +3148,10 @@ class Plant {
 
         const spriteFor = frost => leafSprite(leaf.size * this.viewScale * pixelDensity(), leaf.leaflets, form.width,
             leaf.back ? color.map(v => v * 0.74) : color, lit,
-            { scorched: !!(cues.dry || cues.weak || cues.lacking), bitten: cues.pests, frost });
+            { scorched: !!(cues.dry || cues.weak || cues.lacking), bitten: spotted, frost });
         ctx.save();
         ctx.translate(x, leaf.y);
-        ctx.rotate(leaf.angle + wilt + flutter);
+        ctx.rotate(this.leafTurn(leaf, i, view));
         ctx.scale(leaf.size * leaf.flat, leaf.size);
         paintRimed(cues.rime, frost => {
             const sprite = spriteFor(frost);
@@ -3101,6 +3210,91 @@ class Plant {
         }
     }
 
+    // Insects on their leaves and stem, the marks they leave, and a spray clearing them. Everything is
+    // placed from the parts of the plant, so it sways with them.
+    drawPests(view) {
+        const spray = sprayOn(this);
+        if (!(this.pests > 0) && !spray) return;
+        const { shape, seed, t, bend } = view;
+        const ctx = drawingContext;
+        const unit = 1 / this.viewScale;
+        const size = constrain(this.labelH / 4.2, 9.5, 13) * unit; // The same on screen whatever the plant is scaled to
+        const flip = seed % 2 ? 1 : -1;
+        const still = !t || fxLoad.level >= 2;
+        const moving = still ? 0 : floor(PESTS_MOVING / max(1, plants.length));
+        const put = (sprite, x, y, w, angle = 0, alpha = 1) => {
+            ctx.save();
+            ctx.globalAlpha *= alpha;
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.drawImage(sprite, -w / 2, -w / 2, w, w);
+            ctx.restore();
+        };
+        const leafAt = ({ node, side, shoot = false }) => {
+            const find = n => shape.leaves.findIndex(leaf => leaf.node === n && leaf.side === side * flip && !!leaf.shoot === shoot);
+            const i = [node, 2, 0].map(find).find(i => i !== -1 && shape.leaves[i].size > size * 0.8);
+            return i === undefined ? shape.leaves.findIndex(leaf => leaf.node === 0 && leaf.side === side * flip && !leaf.shoot) : i;
+        };
+        // A point on a leaf's middle leaflet, along it and to its side
+        const onLeaf = (i, across, along) => {
+            const leaf = shape.leaves[i];
+            const turn = this.leafTurn(leaf, i, view);
+            const a = across * leaf.size * leaf.flat, b = along * leaf.size;
+            return { x: leaf.x + bend(leaf.y) + cos(turn) * a + sin(turn) * b, y: leaf.y + sin(turn) * a - cos(turn) * b, turn };
+        };
+
+        const left = pestCount(this.pests);
+        const count = spray ? max(left, pestCount(spray.before)) : left;
+        const hosts = PEST_SPOTS.slice(0, count).map(spot => spot.stem ? -1 : leafAt(spot));
+
+        const marked = spray && spray.share < 0.6 ? spray.before : this.pests;
+        if (marked > PEST_BANDS[2].over) {
+            const px = size * 0.45;
+            const sprite = pestSprite('bite', px * this.viewScale * pixelDensity());
+            for (let i of new Set(hosts.slice(0, pestCount(marked)))) {
+                if (i < 0) continue;
+                const [angle, length] = LEAFLETS[shape.leaves[i].leaflets][1];
+                for (let [side, along] of BITES.slice(0, marked > PEST_BANDS[1].over ? 3 : 2)) {
+                    const at = onLeaf(i, sin(angle) * length * along * side, cos(angle) * length * along);
+                    put(sprite, at.x, at.y, px, at.turn);
+                }
+            }
+        }
+
+        const insect = pestSprite('aphid', size * this.viewScale * pixelDensity());
+        hosts.forEach((host, k) => {
+            // Back and forth, turning round at either end
+            const phase = (k < moving ? t * (0.42 + 0.06 * (k % 3)) : 0) + k * 1.9 + seed;
+            const step = sin(phase);
+            const about = (1 - constrain(cos(phase) * 5, -1, 1)) / 2 * PI;
+            const at = host >= 0 ? onLeaf(host, 0, 0.5 + (k % 2 ? -0.06 : 0.06) + step * 0.2) : (() => {
+                const y = shape.top * (PEST_SPOTS[k].stem + step * 0.1);
+                return { x: bend(y), y, turn: 0 };
+            })();
+            let gone = 0;
+            if (k >= left) { // Washed off one after another
+                gone = still ? 0.6 : constrain((spray.share - 0.25 - 0.35 * (k - left) / (count - left)) / 0.35, 0, 1);
+                if (gone >= 1) return;
+            }
+            put(insect, at.x, at.y + (still ? 0 : gone * gone * 30 * unit), size, at.turn + about + (still ? 0 : gone * 2.5), 1 - gone);
+        });
+
+        if (!spray) return;
+        // A few puffs drifting across; without motion they hang over the plant for as long
+        const puffs = still ? 4 : max(3, round(7 * fxShare()));
+        const wide = this.halfWidth(), tall = this.height;
+        const mist = pestSprite('mist', 60);
+        for (let k = 0; k < puffs; k++) {
+            const along = still ? (k + 0.5) / puffs : constrain(spray.share * 1.6 - k / puffs * 0.6, 0, 1);
+            const w = max(34 * unit, tall * 0.45) * (0.7 + 0.5 * along);
+            const y = -tall * (0.2 + 0.65 * fxNoise(seed, k + 500));
+            const x = lerp(-wide, wide * 0.7, along) * flip;
+            const alpha = still ? 0.6 : sin(along * PI);
+            put(mist, x, y, w, 0, alpha * 0.8);
+            drawFxSprite('drop', x + w * 0.12, y + w * 0.1, 5 * unit, alpha);
+        }
+    }
+
     // Falling drops or crystals. Position is a pure function of time, so there is nothing to track.
     drawParticles({ cues, seed, budget, t }) {
         // Drips after watering. Rain and snow belong to the whole field.
@@ -3145,8 +3339,17 @@ class Plant {
         if (this.isFrostPlus()) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
         if (cues.frost) tags.push(['[frost] FROST', [205, 232, 255], [15, 45, 80]]);
         if (cues.dry) tags.push(['[water] DRY', [225, 120, 45], [40, 15, 0]]);
-        if (cues.pests) tags.push(['[pests] PESTS', [215, 75, 65], [255, 255, 255]]);
+        const pests = pestShown(this);
+        const band = pestBand(pests);
+        const heavy = pests > PEST_BANDS[1].over;
+        textFont(UI_FONT);
+        textSize(9);
+        let level = band && `[pests] ${band.name.toUpperCase()} ${pestPercent(pests)}`;
+        if (band && wordsWidth(level) > this.slotW - 8) level = `[pests] ${band.short} ${pestPercent(pests)}`; // The narrowest slots
+        if (heavy) tags.push([level, [190, 52, 44], [255, 255, 255]]);
         if (cues.lacking) tags.push([`[${cues.lacking}] NEEDS ${FEED_LETTERS[cues.lacking]}`, [245, 235, 120], [50, 40, 0]]);
+        if (band && !heavy) tags.push([level, [246, 216, 150], [52, 32, 4]]);
+        if (!band && (recentChange(this) || {}).id === 'pesticide') tags.push(['[pests] CLEARED', [170, 226, 190], [12, 48, 28]]);
         if (cues.watered || cues.soaked) tags.push(['[water] WET', [70, 150, 215], [255, 255, 255]]);
         const b = this.bounds();
         const h = 15 * unit;
@@ -6878,6 +7081,7 @@ const CARE_NAMES = { water: 'Water', nitrogen: 'Nitrogen', phosphorus: 'Phosphor
 
 function showChange(plant, id, before, after) {
     plantChange = { plant, id, before, after, until: millis() + 1800 };
+    if (id === 'pesticide') sprays.set(plant, { before, after, at: millis() });
 }
 
 function recentChange(plant) {
@@ -6911,10 +7115,11 @@ function plantNeed(plant) {
     }
     const n = plant.nutrients;
     const lack = plantLack(plant);
+    const pestWord = plant.pests > 0 ? pestBand(plant.pests).name : 'No';
     // cost is the health lost, as calculateHealth() weighs it: it ranks the urgent ones.
     const wants = [
         { action: 'water', title: 'Needs water', soon: 'Water soon', detail: `Water ${floor(plant.water)}%`, lack: lack.water, cost: 100 - plant.water },
-        { action: 'pesticide', title: 'Treat pests', soon: 'Watch for pests', detail: `Pests ${floor(plant.pests)}%`, lack: lack.pesticide, cost: plant.pests },
+        { action: 'pesticide', title: `${pestWord} pests`, soon: `${pestWord} pests`, detail: `${pestPercent(plant.pests)}, spray ${lack.pesticide > 1 ? 'now' : 'soon'}`, brief: pestPercent(plant.pests), lack: lack.pesticide, cost: plant.pests },
         ...[['nitrogen', 'N'], ['phosphorus', 'P'], ['potassium', 'K']].map(([name, letter]) => ({
             action: name, title: `Needs feed ${letter}`, soon: `Feed ${letter} soon`, detail: `${CARE_NAMES[name]} ${floor(n[name])}%`, lack: lack[name], cost: (100 - n[name]) / 3
         }))
@@ -6926,6 +7131,7 @@ function plantNeed(plant) {
     const worst = urgent.length ? urgent.reduce((a, b) => b.cost > a.cost ? b : a) : wants.reduce((a, b) => b.lack > a.lack ? b : a);
     if (urgent.length) return { ...worst, level: 'urgent' };
     if (worst.lack > SOON) return { ...worst, title: worst.soon, level: 'soon' };
+    if (plant.pests > 0) return { action: null, icon: 'pests', level: 'fine', title: `${pestWord} pests`, detail: `${pestPercent(plant.pests)}, no rush`, brief: pestPercent(plant.pests) };
     return { action: null, level: 'fine', title: 'Doing fine', detail: 'Nothing needed now' };
 }
 
@@ -7013,9 +7219,10 @@ function drawPlantNeed(plant, r) {
     const m = metrics();
     const change = recentChange(plant);
     const need = plantNeed(plant);
-    const icon = careIcon(change ? change.id : need.action); // The same one as on its button
+    const icon = change ? careIcon(change.id) : need.icon || careIcon(need.action); // The same one as on its button
     let title = change ? CARE_NAMES[change.id] : need.title;
-    const detail = change ? `${floor(change.before)}% → ${floor(change.after)}%` : need.detail;
+    const detail = !change ? need.detail : change.id !== 'pesticide' ? `${floor(change.before)}% → ${floor(change.after)}%`
+        : `${pestPercent(change.before)} → ${pestPercent(change.after)}, ${(pestBand(change.after) || { name: 'cleared' }).name.toLowerCase()}`;
     const urgent = !change && need.level === 'urgent';
     const tint = change || need.level === 'fine' ? UI.mint : urgent ? UI.warn : UI.amber;
     const ink = urgent ? [44, 16, 6] : tint; // Urgent is the only one set dark on light
@@ -7040,6 +7247,7 @@ function drawPlantNeed(plant, r) {
         textSize(11);
         // Too much for one readable line: the value is with its stat anyway
         if (change || need.level === 'ready' || wordsWidth(both) <= room) title = both;
+        else if (need.brief) title += ` • ${need.brief}`;
     }
     textSize(titleSize);
     const titleW = wordsWidth(title);
@@ -7071,7 +7279,7 @@ function plantStats(plant) {
     ];
     const others = [
         { icon: 'light', name: 'Light', value: percent(plant.light), low: plant.light < 70 }, // Costs health below this
-        { id: 'pesticide', icon: 'pests', name: 'Pests', value: percent(plant.pests), over: true }
+        { id: 'pesticide', icon: 'pests', name: 'Pests', value: pestPercent(plant.pests), over: true }
     ];
     if (plant.location === 'outdoor') {
         others.push({ icon: 'frost', name: 'Frost', value: `${floor(plant.frostExposure)}/${FROST.minExposure}` },
@@ -7094,6 +7302,10 @@ function plantStats(plant) {
         } else if (by > SOON || stat.low) {
             stat.level = 'low';
             stat.word = stat.over ? 'HIGH' : 'LOW';
+        }
+        if (stat.id === 'pesticide' && plant.pests > 0 && stat.level !== 'changed') { // Always in words
+            stat.level = stat.level || 'low';
+            stat.word = pestBand(plant.pests).name.toUpperCase();
         }
     }
     return { vitals, others };
@@ -7119,7 +7331,8 @@ function drawPlantStats(stats, r, cols, boxed = false) {
     textSize(10); // Widths at size 10 are scaled to the size they are set in
     const room = w - inset * 2 - icon - gap;
     const chipSize = narrow ? 9 * m.k : constrain(h * 0.5, 9, 11 * m.k);
-    const chipW = max(textWidth('CRIT'), textWidth('HIGH')) / 10 * chipSize + (narrow ? 4 : 6) * m.k;
+    const chipWords = ['CRIT', 'HIGH', ...(stats.some(stat => stat.id === 'pesticide') ? ['MEDIUM', 'SEVERE'] : [])];
+    const chipW = max(...chipWords.map(word => textWidth(word))) / 10 * chipSize + (narrow ? 4 : 6) * m.k;
     const valueW = textWidth('100%') / 10;
     const pairW = max(...stats.map(stat => textWidth(stat.name + stat.value))) / 10;
     const wanted = min((boxed ? 15 : 13) * m.k, h * 0.8);
