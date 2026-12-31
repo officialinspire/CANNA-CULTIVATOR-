@@ -24,6 +24,7 @@ const newPlayer = () => ({
     market: [], // Harvest Market orders that are open now. See refreshMarket()
     journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
     mishaps: newMishaps(), // See FARM MISHAPS
+    ladybug: newLadybug(), // See LADYBUG GUARD
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -38,6 +39,15 @@ function newMishaps() {
         raidSafe: RAID_GRACE, // And until a raid can
         rolled: 0, // The last calendar day that had its chance, so no day has two
         news: null // A raid the player has not been told about yet: its journal event
+    };
+}
+
+// And about ladybugs, in the same kind of days. See LADYBUG GUARD.
+const LADYBUG = { chance: 0.06, days: 3, rest: 10, grace: 4 }; // rest: between visits. grace: before the first.
+function newLadybug() {
+    return {
+        rest: LADYBUG.grace, // Days until one can come
+        rolled: 0 // The last calendar day that had its chance
     };
 }
 let player = newPlayer();
@@ -822,7 +832,7 @@ const pestPercent = pests => `${pests > 0 ? max(1, floor(pests)) : 0}%`; // A fe
 
 // View only from here on. One insect for every 13%, so what a spray removes shows as insects gone.
 const pestCount = pests => pests > 0 ? min(8, 1 + floor(pests / 13)) : 0;
-const PESTS_MOVING = 15; // Most that walk at once, over all trays. The others sit still.
+const PESTS_MOVING = 15; // Most that walk at once, over all trays. The others sit still, and keep swaying with the plant.
 // Where each insect lives. Fixed, so that they hold their places: a leaf by its node, side and kind,
 // or the main stem at a share of its height.
 const PEST_SPOTS = [
@@ -845,6 +855,25 @@ function pestShown(plant) {
     const spray = sprayOn(plant);
     if (!spray || reducedMotion.matches) return plant.pests;
     return lerp(spray.before, plant.pests, constrain((spray.share - 0.2) / 0.6, 0, 1));
+}
+
+// How far each insect has walked, in steps, kept off the plant and never saved. Counted up rather than
+// worked out from the time, so one that stops or starts does so where it is.
+const pestWalks = new WeakMap(); // Plant -> { t, steps: [] }
+const ladybugWalks = new WeakMap(); // The same for its ladybug, the only one in hers
+const PEST_STEP = { turn: 0.9, moving: 0.68 }; // Radians round its path each step, and the share of a step spent moving
+
+// Every insect goes round and round: up one edge of a leaf or stem, over the end and down the other.
+// Returns the angle round that path, and whether it is walking just now.
+function pestWalk(walks, plant, k) {
+    const steps = (walks.get(plant) || { steps: [] }).steps[k] || 0;
+    const part = (steps % 1) / PEST_STEP.moving;
+    return { round: (floor(steps) + smooth01(min(1, part))) * PEST_STEP.turn + k * 2.4 + fxSeed(plant), walking: part > 0 && part < 1 };
+}
+
+// Trays with insects on them share the ones that may move
+function pestsMoving() {
+    return floor(PESTS_MOVING / max(1, plants.filter(plant => plant.pests > 0).length));
 }
 
 // Sprites one unit square, the insect facing up. Pale with a dark outline, to be seen on any leaf.
@@ -875,9 +904,8 @@ function pestSprite(name, px) {
             hole(0.38);
             return;
         }
+        if (name.startsWith('ladybug')) return paintLadybug(ctx, name === 'ladybug-flying');
         const dark = 'rgb(38, 26, 20)';
-        ctx.strokeStyle = dark;
-        ctx.lineWidth = 0.075;
         ctx.beginPath();
         for (let side of [-1, 1]) {
             for (let [y, to] of [[-0.12, -0.26], [0.03, 0.05], [0.16, 0.36]]) {
@@ -887,7 +915,11 @@ function pestSprite(name, px) {
             ctx.moveTo(side * 0.06, -0.28);
             ctx.lineTo(side * 0.2, -0.46);
         }
-        ctx.stroke();
+        for (let [colour, wide] of [['rgba(255, 252, 226, 0.6)', 0.17], [dark, 0.08]]) { // A pale rim, for dark leaves
+            ctx.strokeStyle = colour;
+            ctx.lineWidth = wide;
+            ctx.stroke();
+        }
         ctx.fillStyle = 'rgb(214, 236, 150)';
         ctx.beginPath(); // Narrow head, round abdomen
         ctx.moveTo(0, -0.34);
@@ -4021,6 +4053,111 @@ function barnWater(inv = player.inventory) {
     return { level: inv.tank <= 0 ? 'empty' : inv.tank < RESERVOIR.low ? 'low' : 'fine', out: inv.dripFeed ? FEEDS.filter(feed => inv.nutrients[feed] <= 0) : [] };
 }
 
+// === LADYBUG GUARD ===
+// Once in a while a ladybug settles on a plant in the field. While she stays, no more pests come to
+// that plant; those it has already are still the player's to treat. Each calendar day gets one roll, at the
+// first tick of it spent in the field, and the dice come from the run and the day, as for the mishaps.
+// The plant itself carries the time she leaves (guardUntil, on the game clock), so her stay ends with the plant.
+const isGuarded = plant => plant.location === 'outdoor' && plant.guardUntil > gameTime;
+const guardLeft = plant => `${(max(1, ceil((plant.guardUntil - gameTime) / DAY_TICKS * 10)) / 10).toFixed(1)}d`;
+
+// Called every tick of the clock outdoors
+function updateLadybug() {
+    for (let plant of plants) {
+        if (!plant.guardUntil || isGuarded(plant)) continue;
+        plant.guardUntil = 0;
+        ladybugFlight = { plant, leaving: true, at: millis() };
+    }
+    const state = player.ladybug;
+    if (growLocation !== 'outdoor' || gameState !== 'growing' || today() <= state.rolled) return;
+    state.rolled = today();
+    if (!plants.length) return;
+    if (state.rest > 0) {
+        state.rest--;
+        return;
+    }
+    if (weather.current === 'frost' || mishapScene) return;
+    const dice = textDice(`${runId}:ladybug:${today()}`);
+    if (dice() < LADYBUG.chance) ladybugVisit(dice);
+}
+
+function ladybugVisit(dice) {
+    const targets = plants.filter(plant => plant.location === 'outdoor');
+    if (!targets.length || targets.some(isGuarded)) return false;
+    const plant = targets[floor(dice() * targets.length)];
+    plant.guardUntil = gameTime + LADYBUG.days * DAY_TICKS;
+    player.ladybug.rest = LADYBUG.rest;
+    ladybugFlight = { plant, leaving: false, at: millis() };
+    addNotification(`[ladybug] A ladybug is guarding your ${plant.strain}: no new pests for ${LADYBUG.days} days`, 'success', { about: 'ladybug', plant });
+    checkpoint();
+    return true;
+}
+
+function savedLadybug(from, day) {
+    const whole = (value, high) => Number.isFinite(value) ? floor(constrain(value, 0, high)) : null;
+    const { rest, rolled } = from !== null && typeof from === 'object' ? from : {}; // Missing in older saves
+    return { rest: whole(rest, LADYBUG.rest) ?? LADYBUG.grace, rolled: whole(rolled, day) ?? day };
+}
+
+// View only: { plant, leaving, at } while she flies in or out
+const LADYBUG_FLIGHT_MS = 1500;
+let ladybugFlight = null;
+
+// One unit square, facing up. Flying, her red wing cases are open over pale wings.
+function paintLadybug(ctx, flying) {
+    const black = 'rgb(24, 18, 20)', red = 'rgb(222, 38, 30)';
+    const body = grow => {
+        ctx.beginPath();
+        ctx.ellipse(0, 0.06, 0.31 + grow, 0.34 + grow, 0, 0, TWO_PI);
+        ctx.ellipse(0, -0.27, 0.17 + grow, 0.13 + grow, 0, 0, TWO_PI);
+        ctx.fill();
+    };
+    if (!flying) {
+        ctx.fillStyle = 'rgba(255, 250, 232, 0.85)'; // A pale rim, to stand out from any plant
+        body(0.07);
+    }
+    ctx.strokeStyle = black;
+    ctx.lineWidth = 0.055;
+    ctx.beginPath();
+    for (let side of [-1, 1]) {
+        if (!flying) for (let [y, to] of [[-0.12, -0.2], [0.06, 0.08], [0.22, 0.36]]) {
+            ctx.moveTo(side * 0.2, y);
+            ctx.lineTo(side * 0.43, to);
+        }
+        ctx.moveTo(side * 0.06, -0.36);
+        ctx.lineTo(side * 0.14, -0.47);
+    }
+    ctx.stroke();
+    ctx.fillStyle = black;
+    body(0);
+    ctx.fillStyle = 'rgb(255, 255, 255)';
+    discs(ctx, [[-0.1, -0.29, 0.04], [0.1, -0.29, 0.04]]);
+    for (let side of [-1, 1]) {
+        ctx.save();
+        if (flying) {
+            ctx.fillStyle = 'rgba(236, 244, 255, 0.75)';
+            ctx.beginPath();
+            ctx.ellipse(side * 0.27, 0.16, 0.12, 0.3, side * -0.75, 0, TWO_PI);
+            ctx.fill();
+            ctx.translate(side * 0.07, -0.16);
+            ctx.rotate(side * -0.95);
+            ctx.translate(side * -0.07, 0.16);
+        }
+        ctx.fillStyle = red;
+        ctx.beginPath(); // One wing case: half the dome
+        ctx.moveTo(side * 0.018, -0.19);
+        ctx.bezierCurveTo(side * 0.26, -0.2, side * 0.33, 0.02, side * 0.28, 0.18);
+        ctx.bezierCurveTo(side * 0.23, 0.34, side * 0.1, 0.38, side * 0.018, 0.38);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        if (side < 0) discs(ctx, [[-0.19, -0.07, 0.04]]);
+        ctx.fillStyle = black;
+        discs(ctx, [[side * 0.12, -0.05, 0.05], [side * 0.2, 0.11, 0.055], [side * 0.1, 0.25, 0.05]]);
+        ctx.restore();
+    }
+}
+
 // === FARM MISHAPS ===
 // Now and then something other than weather or pests goes wrong outdoors. Each day in the field gets one
 // roll. What it comes to is settled at once: the plant, the journal and the save change together, and what
@@ -4444,6 +4581,7 @@ class Plant {
         this.frostPlus = false; // Grown from a FROST+ seed
         this.frostExposure = 0; // 0-100
         this.frostDamage = 0; // 0-100
+        this.guardUntil = 0; // gameTime when its ladybug leaves
         // View-only, set by layoutPlants and never saved
         this.viewScale = 1;
         this.slotW = 100;
@@ -4611,8 +4749,8 @@ class Plant {
             this.light = 50 + sin(dayNightCycle) * 50; // Natural day/night
         }
 
-        // Pest increase - much slower
-        if (random() < PEST_CHANCE[this.location]) {
+        // Pest increase - much slower, and none while a ladybug is there
+        if (random() < PEST_CHANCE[this.location] && !isGuarded(this)) {
             const before = pestBand(this.pests);
             this.pests = min(100, this.pests + random(3, 8));
             const band = pestBand(this.pests);
@@ -4783,6 +4921,7 @@ class Plant {
         if (light.lamp) this.drawLampSheen(view);
         this.drawSurfaceFx(view);
         this.drawPests(view);
+        this.drawLadybug(view);
         this.drawParticles(view);
 
         pop();
@@ -5038,18 +5177,63 @@ class Plant {
         }
     }
 
-    // Insects on their leaves and stem, the marks they leave, and a spray clearing them. Everything is
-    // placed from the parts of the plant, so it sways with them.
+    // The leaf at a node on one side, or the next best one that is big enough
+    findLeaf({ node, side, shoot = false }, shape, least) {
+        const find = n => shape.leaves.findIndex(leaf => leaf.node === n && leaf.side === side && !!leaf.shoot === shoot);
+        const i = [node, 2, 0].map(find).find(i => i !== -1 && shape.leaves[i].size > least);
+        return i === undefined ? shape.leaves.findIndex(leaf => leaf.node === 0 && leaf.side === side && !leaf.shoot) : i;
+    }
+
+    // A point on a leaf's middle leaflet, across and along it, in the leaf's own length
+    onLeaf(i, across, along, view) {
+        const leaf = view.shape.leaves[i];
+        const turn = this.leafTurn(leaf, i, view);
+        const a = across * leaf.size * leaf.flat, b = along * leaf.size;
+        return { x: leaf.x + view.bend(leaf.y) + cos(turn) * a + sin(turn) * b, y: leaf.y + sin(turn) * a - cos(turn) * b, turn };
+    }
+
+    // Where walker k is on its way round a leaf, and which way it faces. Placed from the leaf as it is
+    // drawn, so it goes wherever the wind takes the leaf.
+    crawlLeaf(i, k, view, walks = pestWalks) {
+        const { round: r, walking } = pestWalk(walks, this, k);
+        const wide = PLANT_FORMS[strainDatabase[this.strain].leafShape].width * 0.85, long = 0.34;
+        const at = this.onLeaf(i, sin(r) * wide, 0.52 - cos(r) * long, view);
+        return { ...at, angle: at.turn + atan2(cos(r) * wide * view.shape.leaves[i].flat, sin(r) * long), walking };
+    }
+
+    crawlStem(share, k, view) {
+        const { round: r, walking } = pestWalk(pestWalks, this, k);
+        const wide = max(1.6, this.width * 0.085) * 0.55, long = -view.shape.top * 0.09;
+        const y = view.shape.top * share + cos(r) * long;
+        return { x: view.bend(y) + sin(r) * wide, y, angle: atan2(cos(r) * wide, sin(r) * long), walking };
+    }
+
+    // Move on those that may walk: hosts are their leaves, or -1 for the stem. All keep about the same
+    // pace on screen, and a bad infestation is busier.
+    walkPests(hosts, moving, view, walks = pestWalks) {
+        const walk = walks.get(this) || { t: view.t, steps: [] };
+        walks.set(this, walk);
+        const passed = constrain(view.t - walk.t, 0, 0.1);
+        walk.t = view.t;
+        const pace = lerp(0.5, 0.85, constrain(this.pests / 80, 0, 1));
+        hosts.forEach((host, k) => {
+            if (k >= moving) return;
+            const reach = (host < 0 ? -view.shape.top * 0.09 : view.shape.leaves[host].size * 0.34) * this.viewScale;
+            walk.steps[k] = (walk.steps[k] || 0) + passed * pace * (1 + 0.12 * (k % 3)) * min(1.3, 14 / max(1, reach));
+        });
+    }
+
+    // Insects on their leaves and stem, the marks they leave, and a spray clearing them
     drawPests(view) {
         const spray = sprayOn(this);
         if (!(this.pests > 0) && !spray) return;
-        const { shape, seed, t, bend } = view;
+        const { shape, seed, t } = view;
         const ctx = drawingContext;
         const unit = 1 / this.viewScale;
-        const size = constrain(this.labelH / 4.2, 9.5, 13) * unit; // The same on screen whatever the plant is scaled to
+        // The same on screen whatever the plant is scaled to. A few are drawn larger, to be found, than a crowd.
+        const size = constrain(this.labelH / 4.2, 9.5, 13) * lerp(1.2, 1, constrain(this.pests / 45, 0, 1)) * unit;
         const flip = seed % 2 ? 1 : -1;
         const still = !t || fxLoad.level >= 2;
-        const moving = still ? 0 : floor(PESTS_MOVING / max(1, plants.length));
         const put = (sprite, x, y, w, angle = 0, alpha = 1) => {
             ctx.save();
             ctx.globalAlpha *= alpha;
@@ -5058,22 +5242,10 @@ class Plant {
             ctx.drawImage(sprite, -w / 2, -w / 2, w, w);
             ctx.restore();
         };
-        const leafAt = ({ node, side, shoot = false }) => {
-            const find = n => shape.leaves.findIndex(leaf => leaf.node === n && leaf.side === side * flip && !!leaf.shoot === shoot);
-            const i = [node, 2, 0].map(find).find(i => i !== -1 && shape.leaves[i].size > size * 0.8);
-            return i === undefined ? shape.leaves.findIndex(leaf => leaf.node === 0 && leaf.side === side * flip && !leaf.shoot) : i;
-        };
-        // A point on a leaf's middle leaflet, along it and to its side
-        const onLeaf = (i, across, along) => {
-            const leaf = shape.leaves[i];
-            const turn = this.leafTurn(leaf, i, view);
-            const a = across * leaf.size * leaf.flat, b = along * leaf.size;
-            return { x: leaf.x + bend(leaf.y) + cos(turn) * a + sin(turn) * b, y: leaf.y + sin(turn) * a - cos(turn) * b, turn };
-        };
 
         const left = pestCount(this.pests);
         const count = spray ? max(left, pestCount(spray.before)) : left;
-        const hosts = PEST_SPOTS.slice(0, count).map(spot => spot.stem ? -1 : leafAt(spot));
+        const hosts = PEST_SPOTS.slice(0, count).map(spot => spot.stem ? -1 : this.findLeaf({ ...spot, side: spot.side * flip }, shape, 8 * unit));
 
         const marked = spray && spray.share < 0.6 ? spray.before : this.pests;
         if (marked > PEST_BANDS[2].over) {
@@ -5083,44 +5255,74 @@ class Plant {
                 if (i < 0) continue;
                 const [angle, length] = LEAFLETS[shape.leaves[i].leaflets][1];
                 for (let [side, along] of BITES.slice(0, marked > PEST_BANDS[1].over ? 3 : 2)) {
-                    const at = onLeaf(i, sin(angle) * length * along * side, cos(angle) * length * along);
+                    const at = this.onLeaf(i, sin(angle) * length * along * side, cos(angle) * length * along, view);
                     put(sprite, at.x, at.y, px, at.turn);
                 }
             }
         }
 
+        this.walkPests(hosts, still ? 0 : min(left, pestsMoving()), view);
         const insect = pestSprite('aphid', size * this.viewScale * pixelDensity());
+        const hit = []; // The ones being washed off: where, and how far along
         hosts.forEach((host, k) => {
-            // Back and forth, turning round at either end
-            const phase = (k < moving ? t * (0.42 + 0.06 * (k % 3)) : 0) + k * 1.9 + seed;
-            const step = sin(phase);
-            const about = (1 - constrain(cos(phase) * 5, -1, 1)) / 2 * PI;
-            const at = host >= 0 ? onLeaf(host, 0, 0.5 + (k % 2 ? -0.06 : 0.06) + step * 0.2) : (() => {
-                const y = shape.top * (PEST_SPOTS[k].stem + step * 0.1);
-                return { x: bend(y), y, turn: 0 };
-            })();
-            let gone = 0;
-            if (k >= left) { // Washed off one after another
-                gone = still ? 0.6 : constrain((spray.share - 0.25 - 0.35 * (k - left) / (count - left)) / 0.35, 0, 1);
-                if (gone >= 1) return;
+            const at = host >= 0 ? this.crawlLeaf(host, k, view) : this.crawlStem(PEST_SPOTS[k].stem, k, view);
+            if (k < left) {
+                put(insect, at.x, at.y, size, at.angle + (at.walking && !still && k < pestsMoving() ? sin(t * 16 + k) * 0.13 : 0));
+                return;
             }
-            put(insect, at.x, at.y + (still ? 0 : gone * gone * 30 * unit), size, at.turn + about + (still ? 0 : gone * 2.5), 1 - gone);
+            // One after another, and each only once its own puff has reached it
+            const since = spray.share - 0.35 * (k - left) / (count - left);
+            hit.push({ ...at, since });
+            const gone = still ? 0.55 : constrain((since - 0.22) / 0.4, 0, 1);
+            if (gone < 1) put(insect, at.x, at.y + (still ? 0 : gone * gone * 34 * unit), size, at.angle + (still ? 0 : gone * 3), 1 - gone);
         });
 
-        if (!spray) return;
-        // A few puffs drifting across; without motion they hang over the plant for as long
-        const puffs = still ? 4 : max(3, round(7 * fxShare()));
-        const wide = this.halfWidth(), tall = this.height;
-        const mist = pestSprite('mist', 60);
-        for (let k = 0; k < puffs; k++) {
-            const along = still ? (k + 0.5) / puffs : constrain(spray.share * 1.6 - k / puffs * 0.6, 0, 1);
-            const w = max(34 * unit, tall * 0.45) * (0.7 + 0.5 * along);
-            const y = -tall * (0.2 + 0.65 * fxNoise(seed, k + 500));
-            const x = lerp(-wide, wide * 0.7, along) * flip;
-            const alpha = still ? 0.6 : sin(along * PI);
-            put(mist, x, y, w, 0, alpha * 0.8);
-            drawFxSprite('drop', x + w * 0.12, y + w * 0.1, 5 * unit, alpha);
+        // A puff for each insect that goes, and none for those that stay
+        const mist = hit.length && pestSprite('mist', 60);
+        for (let { x, y, since } of hit) {
+            if (since < 0) continue;
+            const fly = still ? 1 : min(1, since / 0.22), spread = still ? 0.5 : constrain((since - 0.18) / 0.45, 0, 1);
+            if (spread >= 1) continue;
+            const from = { x: -this.halfWidth() * flip, y: y - 12 * unit };
+            const w = size * (1.2 + 1.6 * spread);
+            const px = lerp(from.x, x, fly), py = lerp(from.y, y, fly);
+            put(mist, px, py, w, 0, still ? 0.7 : 0.95 * (1 - spread) * min(1, since * 12));
+            if (!still && fly < 1) put(mist, lerp(px, from.x, 0.25), lerp(py, from.y, 0.25), w * 0.6, 0, 0.6);
+            else drawFxSprite('drop', x + size * 0.5, y + size * (0.4 + spread), 5 * unit, ctx.globalAlpha * (1 - spread));
         }
+    }
+
+    // Her own leaf is low on the right, clear of the tags. She sits there under reduced motion.
+    drawLadybug(view) {
+        const { shape, t, bend } = view;
+        const flight = ladybugFlight && ladybugFlight.plant === this ? ladybugFlight : null;
+        const share = flight && t ? ((photo ? photo.at : millis()) - flight.at) / LADYBUG_FLIGHT_MS : 1;
+        const flying = share < 1;
+        if (!isGuarded(this) && !(flight && flight.leaving && flying)) return;
+        const ctx = drawingContext;
+        const unit = 1 / this.viewScale;
+        const size = constrain(this.labelH / 2.3, 18, 24) * unit;
+        const leafy = [1, 0, 3].map(node => shape.leaves.findIndex(leaf => leaf.node === node && leaf.side === 1 && leaf.shoot && leaf.size > 8 * unit)).find(i => i !== -1);
+        const host = leafy === undefined ? shape.leaves.length - 1 : leafy;
+        this.walkPests([host], !flying && t && fxLoad.level < 2 ? 1 : 0, view, ladybugWalks);
+        let { x, y, angle } = this.crawlLeaf(host, 0, view, ladybugWalks);
+        let flap = 1;
+        if (flying) {
+            const away = flight.leaving ? share * share : (1 - share) * (1 - share);
+            const dx = away * 95 * unit, dy = -away * 80 * unit;
+            x += dx + sin(share * 11) * 9 * unit * away;
+            y += dy;
+            angle = flight.leaving ? atan2(dx + 1, -dy + 1) : lerp(angle, -2.2, min(1, away * 6));
+            flap = 0.86 + 0.14 * sin(t * 70);
+        }
+        ctx.save();
+        ctx.globalAlpha *= flying ? min(1, (flight.leaving ? 1 - share : share) * 6) : 1;
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(flap, 1);
+        const w = size * (flying ? 1.25 : 1);
+        ctx.drawImage(pestSprite(flying ? 'ladybug-flying' : 'ladybug', w * this.viewScale * pixelDensity()), -w / 2, -w / 2, w, w);
+        ctx.restore();
     }
 
     // Falling drops or crystals. Position is a pure function of time, so there is nothing to track.
@@ -5162,8 +5364,13 @@ class Plant {
         textAlign(CENTER, CENTER);
         // Wide enough for its words at the smallest size, which matters most with five narrow slots
         textSize(9);
-        const w = min(this.slotW - 2, max(40 * unit, ...tags.slice(0, 3).map(([word]) => wordsWidth(word) + 8)));
-        tags.slice(0, 3).forEach(([word, bg, ink], i) => {
+        if (isGuarded(this)) { // Always among the three
+            const time = guardLeft(this);
+            const word = [`Ladybug Guard ${time}`, `Guard ${time}`].find(word => textWidth(word) + h + 10 <= this.slotW - 2) || time;
+            tags.splice(min(2, tags.length), Infinity, [word, [255, 243, 222], [66, 18, 16], true]);
+        }
+        const w = min(this.slotW - 2, max(40 * unit, ...tags.slice(0, 3).map(([word, , , guard]) => wordsWidth(word) + 8 + (guard ? h : 0))));
+        tags.slice(0, 3).forEach(([word, bg, ink, guard], i) => {
             const x = b.x - this.x + 1, y = b.y - this.y + i * (h + 2);
             stroke(0, 150);
             strokeWeight(1);
@@ -5171,7 +5378,9 @@ class Plant {
             rect(x, y, w, h, h / 2);
             noStroke();
             fill(...ink);
-            fitText(word, x + w / 2, y + h / 2, w - 6, 10 * unit);
+            const side = guard ? h : 0; // Room for her picture
+            fitText(word, x + (w + side) / 2, y + h / 2, w - 6 - side, 10 * unit);
+            if (guard) drawingContext.drawImage(pestSprite('ladybug', h * pixelDensity()), x + 2, y + 0.5, h - 1, h - 1);
         });
     }
 
@@ -5292,7 +5501,8 @@ const MENU_ICONS = {
     reservoir: 'M5 5.5H19V21H5Z|M5 11C7.3 9.3 9.7 12.7 12 11C14.3 9.3 16.7 12.7 19 11M9 2.5H15M12 2.5V5.5M8.5 17H15.5',
     drip: 'M12 11C10 13.8 8.8 15.3 8.8 17.5A3.2 3.2 0 0 0 15.2 17.5C15.2 15.3 14 13.8 12 11Z|M2.5 4.5H21.5M12 4.5V7.5M5 4.5V8M19 4.5V8',
     tray: 'M4 11H20V14H4ZM12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7ZM12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7Z|M5.5 14L7.5 21H16.5L18.5 14M12 11V7',
-    // Farm mishaps
+    // Field visitors and farm mishaps
+    ladybug: 'M12 6.5C16.5 6.5 19 10 19 14C19 18.5 16 21.5 12 21.5C8 21.5 5 18.5 5 14C5 10 7.5 6.5 12 6.5Z|M8.3 7.6A3.8 3.8 0 0 1 15.7 7.6M12 6.5V21.5M9 4L7.8 2.3M15 4L16.2 2.3M8.6 12H8.8M15.2 12H15.4M9 17H9.2M14.8 17H15',
     bite: 'M12 3.5C15 3.5 15.5 6 17.5 6.5C20.5 7.5 21 11 19.5 14.5C18 18.5 15 21 12 21C9 21 6 18.5 4.5 14.5C3.5 11 4 8 6.5 6.8C7.2 9 10 9.2 10.8 7.4C12.6 7.2 13 5 12 3.5Z|M8.5 14H8.7M12.5 12H12.7M12.5 16.5H12.7',
     theft: 'M8 3A2.8 4 0 1 1 8 11A2.8 4 0 1 1 8 3ZM16 9.5A2.8 4 0 1 1 16 17.5A2.8 4 0 1 1 16 9.5Z|M6.5 14.5H9.5M14.5 21H17.5',
     siren: 'M6 17.5V13A6 6 0 0 1 18 13V17.5Z|M3.5 21H20.5M12 13V17.5M12 2.5V4.5M3.5 6L5.2 7.5M20.5 6L18.8 7.5',
@@ -6439,8 +6649,8 @@ function updateWeather() {
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
-// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps
-const SAVE_VERSION = 6;
+// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs
+const SAVE_VERSION = 7;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -6533,6 +6743,7 @@ function normalizeSave(data, raw) {
     owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
     owner.journal = savedJournal(from.journal);
     owner.mishaps = savedMishaps(from.mishaps, floor(num(data.gameTime, 0) / DAY_TICKS), goodEvent);
+    owner.ladybug = savedLadybug(from.ladybug, floor(num(data.gameTime, 0) / DAY_TICKS));
     // FROST+ stock proves a FROST+ harvest, as its mark is only passed on by one
     const held = [...owner.inventory.seeds, ...owner.harvestedWeed, ...data.plants];
     const frosty = [...(Array.isArray(from.frostPlusStrains) ? from.frostPlusStrains.filter(known) : []),
@@ -6566,9 +6777,14 @@ function normalizeSave(data, raw) {
             lastFed: num(plant.lastFed, 0),
             frostPlus: plant.frostPlus === true,
             frostExposure: num(plant.frostExposure, 0, 0, 100),
-            frostDamage: num(plant.frostDamage, 0, 0, 100)
+            frostDamage: num(plant.frostDamage, 0, 0, 100),
+            guardUntil: num(plant.guardUntil, 0)
         };
     });
+    // One ladybug at most, outdoors, and never for longer than a visit lasts
+    const now = num(data.gameTime, 0);
+    const guarded = grown.find(plant => plant.location === 'outdoor' && plant.guardUntil > now);
+    for (let plant of grown) plant.guardUntil = plant === guarded ? min(plant.guardUntil, now + LADYBUG.days * DAY_TICKS) : 0;
 
     const isNew = !object(from.achievements);
     if (!isNew) owner.achievements = from.achievements;
@@ -6680,7 +6896,8 @@ function buildSave() {
             // Left out of the save unless set
             frostPlus: p.frostPlus || undefined,
             frostExposure: p.frostExposure || undefined,
-            frostDamage: p.frostDamage || undefined
+            frostDamage: p.frostDamage || undefined,
+            guardUntil: isGuarded(p) ? p.guardUntil : undefined
         })),
         gameTime: gameTime,
         dayNightCycle: dayNightCycle,
@@ -8463,6 +8680,7 @@ function drawFrame() {
             if (growLocation === 'outdoor' && PLAY_STATES.includes(gameState)) {
                 updateWeather();
                 updateMishaps();
+                updateLadybug();
             }
         }
     }
