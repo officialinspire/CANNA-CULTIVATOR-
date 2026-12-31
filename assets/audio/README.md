@@ -18,8 +18,23 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 | `sale.mp3` | A sale |
 | `achievement.mp3` | An achievement is earned |
 | `reject.mp3` | An action is refused |
-| `click.mp3` | A button is pressed and nothing else is heard for it |
+| `click.mp3` | An ordinary button: a soft tap on wood |
+| `tab.mp3` | A tab, page, card part or panel is turned: a light tick |
+| `close.mp3` | Back, Cancel, Resume, or a message put away: a muted, falling thud |
+| `confirm.mp3` | Something important went through: two warm notes, D and G |
+| `lab.mp3` | The Genetics Lab is opened, or a parent or recipe chosen there: two filtered synthesizer blips, C and E |
 | `notice.mp3` | A message appears that has no sound of its own |
+
+## Button sounds
+
+One press makes one sound, chosen when its action is over. In order:
+
+1. The action's own sound: `water`, `spray`, `snip`, `sale`, `achievement` or `reject`. A sale that earns an achievement plays both, the achievement a moment later.
+2. `confirm`: a purchase, a planted seed, a new game, a saved game, or going ahead in a dialog.
+3. `notice`, if the action showed a message.
+4. `click`, `tab`, `close` or `lab`, by what the control means. Give it to `playButtonSFX` in the control's action.
+
+Moving the focus or the pointer is silent. The five button sounds are quieter than the action sounds, `tab` most of all.
 
 ## Dawn sounds
 

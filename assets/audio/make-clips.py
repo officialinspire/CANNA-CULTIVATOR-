@@ -289,16 +289,64 @@ def reject():
     return out
 
 
-def click():
-    out = np.zeros((2, int(0.07 * SR)))
-    add(out, 0.001, ring(920, 0.008, 0.06) + 0.45 * ring(1840, 0.004, 0.06) + 0.35 * ring(310, 0.009, 0.06), 0.6)
-    return out
-
-
 def notice():
     out = np.zeros((2, int(0.6 * SR)))
     add(out, 0, wood(659.25, 0.1), 0.5)
     return out
+
+
+# --- Buttons: short and soft, as they are heard all the time ---
+def soft_end(sound):
+    """Rounds off the start, which is what tires the ear."""
+    n = int(0.0025 * SR)
+    sound[:n] *= np.sin(np.linspace(0, np.pi / 2, n)) ** 2
+    return sound
+
+
+def click():
+    """A knuckle on a wooden crate."""
+    out = np.zeros((2, int(0.11 * SR)))
+    tap = ring(392, 0.017, 0.1) + 0.4 * ring(392 * 2.7, 0.007, 0.1) + 0.3 * ring(196, 0.02, 0.1)
+    add(out, 0.001, soft_end(tap + 0.05 * band(len(tap), 500, 2200) * np.exp(-seconds(0.1) / 0.004)), 0.6)
+    return out
+
+
+def tab():
+    """The same wood, small and light: a peg turned by one place."""
+    out = np.zeros((2, int(0.06 * SR)))
+    add(out, 0.001, soft_end(ring(1175, 0.007, 0.05) + 0.35 * ring(1175 * 2.4, 0.003, 0.05) + 0.25 * ring(587, 0.008, 0.05)), 0.6)
+    return out
+
+
+def close():
+    """A wooden lid set down on cloth: lower, falling and without an edge."""
+    out = np.zeros((2, int(0.16 * SR)))
+    t = seconds(0.15)
+    f = curve(((0, 262), (0.05, 196), (0.15, 185)), t)
+    thud = np.sin(TAU * np.cumsum(f) / SR) * np.exp(-t / 0.03) + 0.08 * band(len(t), 150, 700) * np.exp(-t / 0.018)
+    add(out, 0.001, soft_end(thud), 0.6)
+    return soften(out, 900)
+
+
+def confirm():
+    """Two warm mallet notes going up, D then G, which belong to the key of every track."""
+    out = np.zeros((2, int(0.5 * SR)))
+    for at, f, g in ((0.001, 293.66, 0.5), (0.095, 392.0, 0.6)):
+        add(out, at, soft_end(ring(f, 0.1, 0.4) + 0.42 * ring(f * 2, 0.07, 0.4) + 0.1 * ring(f * 3.93, 0.03, 0.4)), g)
+    return room(soften(out, 2600), 0.12, 0.6)
+
+
+def lab():
+    """Two soft synthesizer blips, C and E as in the lab's own music, with a filter closing over them."""
+    out = np.zeros((2, int(0.32 * SR)))
+    for at, f, g in ((0.001, 523.25, 0.5), (0.06, 659.25, 0.4)):
+        t = seconds(0.24)
+        tone = np.zeros(len(t))
+        for k in range(1, 9):  # Two detuned saws; high partials die away first, as a low-pass filter does
+            for off in (0.997, 1.003):
+                tone += np.sin(TAU * f * k * off * t) / k * np.exp(-t / (0.075 / k ** 0.9))
+        add(out, at, soft_end(tone * np.clip(t / 0.006, 0, 1)), g)
+    return room(soften(out, 2400), 0.18, 0.7)
 
 
 # --- Output ---
@@ -311,7 +359,7 @@ def loudness(path):
     return float(text.rsplit('I:', 1)[1].split('LUFS')[0])
 
 
-def save(name, audio, rate, loop=False, mono=False):
+def save(name, audio, rate, loop=False, mono=False, peak=0.8):
     if sys.argv[1:] and name not in sys.argv[1:]:
         return
     if loop:
@@ -320,7 +368,7 @@ def save(name, audio, rate, loop=False, mono=False):
     else:  # No click where it stops
         tail = min(int(0.03 * SR), audio.shape[1] // 3)
         audio[:, -tail:] *= np.linspace(1, 0, tail)
-    audio = audio * (0.8 / np.abs(audio).max())
+    audio = audio * (peak / np.abs(audio).max())
     path = os.path.join(HERE, name + '.mp3')
 
     def encode(data):
@@ -343,8 +391,11 @@ if __name__ == '__main__':
     rooster()  # Kept in this place so that the clips after it come out as they were
     for make in (ice, water, spray, snip, sale, achievement):
         save(make.__name__, make(), '64k', mono=make in (spray, snip))
-    for make in (reject, click, notice):
+    for make in (reject, notice):
         save(make.__name__, make(), '48k', mono=True)
     for name, make in (('songbirds', songbirds), ('dove', dove), ('grass', grass), ('rooster', far_rooster)):
         rng = np.random.default_rng(len(name) * 7)  # Each on its own, so adding one changes no other
         save(name, make(), '64k', mono=name in ('dove', 'rooster'))
+    for make in (click, tab, close, confirm, lab):
+        rng = np.random.default_rng(3)
+        save(make.__name__, make(), '48k', mono=True, peak=0.6)  # Joining the channels makes them louder
