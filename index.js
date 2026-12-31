@@ -3649,8 +3649,13 @@ const CLIP_ROOT = 'assets/audio/';
 // gain: balance between cues, before the player's volume. duck: ambience steps back for it.
 // hush: so does music.
 // tone: a plain beep if the clip is missing, for cues that answer a press.
+// ui: answers a press that has no sound of its own. See playButtonSFX.
 const CUES = {
-    click: { gain: 0.35, tone: 800 },
+    click: { gain: 0.36, tone: 400, ui: true }, // Ordinary buttons
+    tab: { gain: 0.27, tone: 900, ui: true }, // Tabs and pages
+    close: { gain: 0.31, tone: 260, ui: true }, // Back, Cancel, Resume, and messages put away
+    confirm: { gain: 0.4, tone: 392, ui: true }, // Something that matters went through
+    lab: { gain: 0.32, tone: 523, ui: true }, // Choices in the Genetics Lab
     notice: { gain: 0.3, tone: 600 },
     reject: { gain: 0.6, tone: 180 },
     water: { gain: 0.5 },
@@ -3712,21 +3717,41 @@ function audioOut(ctx) {
     return (p5.soundOut && p5.soundOut.input) || ctx.destination;
 }
 
+// One press makes one sound, chosen once its action is over: a cue of the action's own (water, spray,
+// snip, sale, achievement, reject) is played at once and is the only one. Otherwise confirm comes
+// before a message's notice, and that before the other button sounds, where the last asked for counts.
+let pressCue = null; // { ui, notice, own } while a control's action runs
+
+function pressSounds(action) {
+    const cues = pressCue = { ui: null, notice: false, own: false };
+    try {
+        action();
+    } finally {
+        pressCue = null;
+    }
+    if (cues.own) return;
+    if (cues.notice && cues.ui !== 'confirm') playCue('notice');
+    else if (cues.ui) playCue(cues.ui);
+}
+
 // Play a one-shot. Call it once per event, where the event happens.
 function playCue(name) {
+    if (pressCue) {
+        if (CUES[name].ui) pressCue.ui = name;
+        else if (name === 'notice') pressCue.notice = true;
+        else pressCue.own = true;
+        if (CUES[name].ui || name === 'notice') return; // Waits for the action to finish
+    }
     const ctx = audioSettings.sfxEnabled && audioSettings.sfxVolume > 0 && !document.hidden && liveAudio();
     if (!ctx) return;
     const cue = CUES[name];
     const now = ctx.currentTime;
     const since = other => cueLast[other] ? now - cueLast[other].at : Infinity;
     if (since(name) < CUE_GAP) return;
-    const played = Object.keys(CUES).some(other => other !== 'click' && since(other) < CUE_GAP);
-    if (name === 'notice' && played) return; // The event has already been heard
-    if (name === 'click' ? played : since('click') < CUE_GAP) {
-        // An action's own sound replaces the click of the button that ran it
-        if (name === 'click') return;
-        cueLast.click.stop();
-    }
+    const recent = Object.keys(CUES).filter(other => since(other) < CUE_GAP);
+    const played = recent.some(other => !CUES[other].ui);
+    if (played && (cue.ui || name === 'notice')) return; // The event has already been heard
+    for (let other of recent) if (CUES[other].ui) cueLast[other].stop(); // It gives way to what came of it
     if (cueLast[name]) cueLast[name].stop(); // Quick repeats restart the sound instead of piling up
 
     const at = name === 'achievement' && played ? now + 0.3 : now; // After the action that earned it
@@ -3762,8 +3787,9 @@ function playCue(name) {
     };
 }
 
-function playButtonSFX() {
-    playCue('click');
+// The sound of a press by what it means: click, tab, close, confirm or lab
+function playButtonSFX(kind = 'click') {
+    playCue(kind);
 }
 
 // How loud each loop should be, 0..1, from the weather on screen
@@ -4576,6 +4602,7 @@ function storeRun() {
 function saveGame() {
     if (storeRun()) {
         requestPersistence();
+        playButtonSFX('confirm');
         addNotification('[save] Game saved successfully!', 'success');
         return true;
     }
@@ -4852,7 +4879,7 @@ function drawSaveDataScreen() {
         ['import', '[install] Import a file', 'secondary', chooseImport, true],
         ...(backup && parseBackup(backup) ? [['restore', '[restore] Restore backup', 'primary', offerRestore, true]] : []),
         ['escape', '[back] Back', 'quiet', () => {
-            playButtonSFX();
+            playButtonSFX('close');
             gameState = saveDataFrom;
         }, true]
     ];
@@ -5124,7 +5151,7 @@ function requestInstall() {
     openModal({
         title: 'Install the game',
         text: way + (separate ? ' The installed app starts without your saved game: export it here, then import it there from Settings.' : ''),
-        confirm: separate ? '[export] Export save' : '[check] Got it', run: separate ? exportSave : () => {}
+        confirm: separate ? '[export] Export save' : '[check] Got it', run: separate ? exportSave : () => {}, cue: separate ? 'click' : 'close'
     });
 }
 
@@ -5305,7 +5332,7 @@ function drawFooter(grid, page, key, back, main) {
         const turn = (id, label, target) => add({
             share: 1, id, label, look: 'secondary', enabled: target >= 0 && target < grid.pages,
             action: () => {
-                playButtonSFX();
+                playButtonSFX('tab');
                 pageAnchors[key] = target * grid.perPage;
             }
         });
@@ -5699,7 +5726,7 @@ function drawStrainCard(r, o) {
     }
 
     const pick = new Button(r.x, r.y, r.w, r.h - actionH, '', () => {
-        playButtonSFX();
+        playButtonSFX('tab');
         const next = picked ? part + 1 : min(1, parts - 1);
         pickedCard = next < parts ? key : null;
         pickedPart = next;
@@ -5723,7 +5750,7 @@ function drawTabs(y, tabs, active, choose) {
     const row = tabs.map((tab, i) => {
         const on = tab.id === active;
         const btn = new Button(f.x + i * (w + m.gap), y, w, m.btn, tab.label, () => {
-            playButtonSFX();
+            playButtonSFX('tab');
             choose(tab.id);
         }, 'quiet', 'tab-' + tab.id);
         btn.selected = on;
@@ -5939,7 +5966,7 @@ function drawAchievementsScreen() {
 
     const from = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
     drawFooter(grid, page, 'achievements', { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = from;
     } });
     pop();
@@ -6272,22 +6299,23 @@ function isRepeat(by) {
 // === MODAL ===
 // For a decision with a cost. Anything routine is a toast. While one is open the clock holds, the
 // screen behind is drawn but its controls are not in buttons, and so nothing there can be reached.
-let modal = null; // { title, text, rows, confirm, danger, run, focusAfter, opener, age }
+let modal = null; // { title, text, rows, confirm, danger, run, cue, focusAfter, opener, age }
 
 // rows: [label, value] pairs. run: what Confirm does. focusAfter: where the keyboard goes after
 // confirming, if the control that opened the modal will no longer be usable.
 function openModal(options) {
     playButtonSFX();
-    modal = { rows: [], danger: false, ...options, opener: pressed.id, age: 0 };
+    modal = { rows: [], danger: false, cue: 'confirm', ...options, opener: pressed.id, age: 0 };
     focusId = 'modal-cancel'; // The safe choice
     focusState = gameState;
 }
 
-function closeModal(focus) {
+// cue: 'close' for Cancel, 'confirm' for going ahead
+function closeModal(focus, cue) {
     focusId = focus;
     focusState = gameState;
     modal = null;
-    playButtonSFX();
+    playButtonSFX(cue);
 }
 
 function drawModal() {
@@ -6336,11 +6364,11 @@ function drawModal() {
     });
 
     const w = (area.w - m.gap) / 2;
-    const { opener, run, focusAfter } = modal;
+    const { opener, run, focusAfter, cue } = modal;
     buttons = [
-        new Button(area.x, btnY, w, btnH, '[cross] Cancel', () => closeModal(opener), 'quiet', 'modal-cancel'),
+        new Button(area.x, btnY, w, btnH, '[cross] Cancel', () => closeModal(opener, 'close'), 'quiet', 'modal-cancel'),
         new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
-            closeModal(focusAfter || opener);
+            closeModal(focusAfter || opener, cue);
             run();
         }, modal.danger ? 'danger' : 'primary', 'modal-confirm')
     ];
@@ -6689,7 +6717,7 @@ function drawStrainSelect() {
     }
 
     drawFooter(grid, page, 'starter', { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = 'titleScreen';
     } });
     pop();
@@ -6773,14 +6801,14 @@ function drawLocationSelect() {
     });
 
     drawFooter(null, 0, 'location', { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = 'strainSelect';
     } });
     pop();
 }
 
 function startGrowing(location) {
-    playButtonSFX();
+    playButtonSFX('confirm');
     player = newPlayer();
     player.achievements = carriedAchievements();
     plants = [];
@@ -7437,7 +7465,7 @@ function setupGrowingButtons(g) {
     const { toggle } = plantPanel(g.details);
     if (plant && toggle) {
         buttons.push(new Button(toggle.x, toggle.y, toggle.w, toggle.h, plantTab === 'stats' ? '[status] Status' : '[details] Stats', () => {
-            playButtonSFX();
+            playButtonSFX('tab');
             plantTab = plantTab === 'stats' ? 'status' : 'stats';
         }, 'quiet', 'plant-tab'));
     }
@@ -7552,7 +7580,7 @@ function setupGrowingButtons(g) {
             id: 'more', label: '[more] More', note: `${page + 1} / ${pages}`, look: 'quiet',
             suggested: tools.some(t => t.suggested && !shown.includes(t)),
             action: () => {
-                playButtonSFX();
+                playButtonSFX('tab');
                 carePage = (page + 1) % pages;
             }
         });
@@ -7709,7 +7737,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         let plant = new Plant(seed.strain, growLocation, width / 2, height / 2);
         plant.frostPlus = frostPlus;
         plants.push(plant);
-        actionDone();
+        actionDone('confirm');
         addNotification(`[plant] Planted ${seed.strain} seed!`, 'success', seed.strain);
         gameState = 'growing';
         recordAchievement({ planted: 1 });
@@ -7762,7 +7790,7 @@ function drawSeedSelectScreen() {
     }
 
     drawFooter(grid, page, key, { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = 'growing';
     } });
     pop();
@@ -7920,7 +7948,7 @@ function purchase(cost, trouble, give, message) {
     }
     player.money -= cost;
     give(player.inventory);
-    actionDone();
+    actionDone('confirm');
     addNotification(message(), 'success');
     recordAchievement(); // Saves the run
     return true;
@@ -8004,7 +8032,7 @@ function drawShop() {
 
 function drawStoreFooter(grid, page) {
     drawFooter(grid, page, 'store-' + storeTab, { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = 'growing';
     } });
 }
@@ -8312,7 +8340,7 @@ function drawSaleDraft(area) {
     row(pick.y + bigH + m.gap * 2 + m.btn, [25, 50, 75, 100].map(share => [`${share}%`, share < 100 ? `${share}%` : limit < draft.amount ? 'Max' : 'All', limit * share / 100]));
 
     drawFooter(null, 0, 'store-part', { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         saleDraft = null;
     } }, {
         id: 'sale-commit', label: ended ? '[recent] Order ended' : `[sell] Sell ${draft.grams}g for ${money(draft.grams * rate)}`, dimmed: ended, action: () => {
@@ -8347,7 +8375,7 @@ function drawPauseMenu() {
     const m = metrics();
     const entries = [
         ['escape', '[play] Resume', 'primary', () => {
-            playButtonSFX();
+            playButtonSFX('close');
             // Use savedGameplayState to return to actual gameplay
             gameState = savedGameplayState || previousGameState || 'growing';
             gamePaused = false;
@@ -8360,7 +8388,7 @@ function drawPauseMenu() {
         }],
         ['achievements', '[achievements] Achievements', 'secondary', () => openAchievements('paused')],
         ['hybridize', '[breed] Genetics Lab', 'secondary', () => {
-            playButtonSFX();
+            playButtonSFX('lab');
             previousGameState = 'paused';
             gameState = 'hybridization';
             gamePaused = false; // Allow game to continue while in hybridization
@@ -8477,7 +8505,7 @@ function drawSettingsMenu() {
     const files = footer(0), back = footer(1);
     buttons.push(new Button(files.x, files.y, files.w, files.h, '[save] Save data', () => openSaveData('settings'), 'secondary', 'saveData'));
     buttons.push(new Button(back.x, back.y, back.w, back.h, '[back] Back', () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = previousGameState || 'titleScreen';
     }, 'quiet', 'escape'));
     if (shareRow) matchButtons(buttons.slice(6, shareBack ? 11 : 9)); // The switches, after the volume steps
@@ -8687,6 +8715,7 @@ function followGoal() {
     previousGameState = 'paused';
     gamePaused = false;
     if (move.to === 'lab') {
+        playButtonSFX('lab');
         clearLab();
         labParents = [move.pair[0] || null, move.pair[1] || null];
         labTarget = step.strain;
@@ -8721,7 +8750,7 @@ function drawStrainListMenu() {
 
 function drawJournalFooter(grid, page, key, main) {
     drawFooter(grid, page, key, { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
     } }, main);
 }
@@ -9108,7 +9137,7 @@ function drawLab() {
 
     const trouble = crossTrouble(parents, labTarget);
     drawFooter(grid, page, 'recipes', { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         gameState = 'growing';
     } }, {
         id: 'cross', label: parents.length === 2 && recipes.length && !labTarget ? '[breed] Pick a strain' : '[breed] Cross-breed', dimmed: !!trouble, strain: labTarget, action: requestCross
@@ -9139,7 +9168,7 @@ function drawParentSlot(r, i) {
         pop();
     }
     const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
-        playButtonSFX();
+        playButtonSFX('lab');
         labSlot = i;
         pageAnchors.parents = 0;
     }, 'quiet', 'slot-' + i);
@@ -9222,7 +9251,7 @@ function drawRecipeCard(r, name, parents) {
     pop();
 
     const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
-        playButtonSFX();
+        playButtonSFX('lab');
         labTarget = name;
     }, 'quiet', 'recipe-' + name);
     btn.ghost = true;
@@ -9235,7 +9264,7 @@ function drawParentPicker() {
     const area = drawHeader(`Choose parent ${labSlot + 1}`, 'Plants ready to harvest');
     area.h -= m.btn + m.gap;
     const done = { label: '[back] Back', action: () => {
-        playButtonSFX();
+        playButtonSFX('close');
         labSlot = null;
     } };
     if (!ready.length) {
@@ -9251,7 +9280,7 @@ function drawParentPicker() {
         const at = labParents.indexOf(plant);
         drawParentCard({ ...r, h: r.h - m.btn - 6 }, plant, at === -1 ? '[ready] Ready' : `Parent ${at + 1}`, at !== -1);
         const btn = new Button(r.x, r.y + r.h - m.btn, r.w, m.btn, at === labSlot ? '[cross] Remove' : at === -1 ? '[check] Choose' : `[done] Parent ${at + 1}`, () => {
-            playButtonSFX();
+            playButtonSFX('lab');
             labParents[labSlot] = at === labSlot ? null : plant;
             labSlot = null;
         }, at === labSlot ? 'quiet' : 'primary', 'parent-' + plants.indexOf(plant));
@@ -9358,7 +9387,7 @@ function activate(target, by) {
     const before = gameState;
     const asked = modal;
     pressed = { id: target.id, state: before, held: false, until: millis() + 130 };
-    target.action();
+    pressSounds(target.action);
     buzz('tap'); // Gives way to a pulse from the action itself
     buttons = [];
     if (gameState === before && modal === asked) { // Tabs, pages and care stay immediate
@@ -9400,7 +9429,7 @@ function handlePress(x, y) {
     for (let b of notificationBounds) {
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
             notifications = notifications.filter(n => n !== b.notif);
-            playButtonSFX();
+            playButtonSFX('close');
             return; // Stop processing other clicks
         }
     }
