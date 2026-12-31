@@ -127,6 +127,56 @@ def field(length=20):
     return out + room(birds, 0.35, 1.6)
 
 
+def fan(length=8):
+    """A slow ventilation fan in the wall: a low hum, and air that swells a little as each blade goes by."""
+    n = length * SR
+    t = seconds(length)
+    turn = 1 + 0.12 * np.sin(TAU * 1.25 * t)  # Whole turns and whole hertz, so the ends meet
+    hum = sum(level * np.sin(TAU * f * t + f) for f, level in ((58, 0.5), (116, 0.32), (174, 0.12), (232, 0.05)))
+    return np.stack([hum * 0.05 * turn + band(n, 90, 420) * 0.03 * turn for _ in 'LR'])
+
+
+# --- The barn cat and the mouse ---
+def paws():
+    """Four soft pads on wood."""
+    out = np.zeros((2, int(1.1 * SR)))
+    for k, at in enumerate((0.02, 0.25, 0.47, 0.71)):
+        t = seconds(0.12)
+        pad = band(len(t), 160, 700) * np.exp(-t / 0.018) * np.clip(t / 0.004, 0, 1) + 0.9 * ring(118 + 9 * (k % 2), 0.022, 0.12)
+        add(out, at, pad, 0.5 - 0.07 * k, -0.2 + 0.15 * k)
+    return soften(out, 1500)
+
+
+def rustle():
+    """Something small behind the drawers: quick scratches in a dry breath."""
+    out = np.zeros((2, int(0.9 * SR)))
+    for at in np.sort(rng.uniform(0.02, 0.6, 11)):
+        t = seconds(rng.uniform(0.02, 0.05))
+        add(out, at, band(len(t), 1800, 5200) * np.sin(np.pi * t / t[-1]) ** 2, rng.uniform(0.2, 0.6), rng.uniform(-0.3, 0.3))
+    return room(soften(out, 4200), 0.2)
+
+
+def chirp_cat():
+    """The little rolled 'mrrp' of a cat that has noticed something."""
+    t = seconds(0.42)
+    f = curve([(0, 330), (0.16, 400), (0.34, 640), (0.42, 600)], t)
+    phase = TAU * np.cumsum(f) / SR
+    voice = sum(level * np.sin(k * phase) for k, level in ((1, 1), (2, 0.55), (3, 0.32), (4, 0.14), (5, 0.07)))
+    roll = 1 - 0.55 * np.clip(1 - t / 0.24, 0, 1) * (0.5 + 0.5 * np.sin(TAU * 27 * t))
+    out = np.zeros((2, int(0.6 * SR)))
+    add(out, 0.01, voice * roll * ease(t, 0.05, 0.16) * 0.4)
+    return room(soften(out, 2600), 0.18)
+
+
+def purr():
+    """Settling down: three breaths of purring, in and out, fading away."""
+    t = seconds(3.6)
+    beat = np.clip(np.sin(TAU * 25 * t), 0, 1) ** 2
+    breath = 0.35 + 0.65 * np.sin(np.pi * (t / 0.9 % 1)) ** 1.2
+    air = band(len(t), 110, 900) * 0.5 + 0.6 * np.sin(TAU * 100 * t)
+    return np.stack([air * beat * breath * ease(t, 0.3, 1.4)] * 2)
+
+
 # --- Events: one-shots ---
 def rooster():
     """Cock-a-doodle-doo: four notes with a throat's harmonics, the last one long and falling."""
@@ -396,6 +446,11 @@ if __name__ == '__main__':
     for name, make in (('songbirds', songbirds), ('dove', dove), ('grass', grass), ('rooster', far_rooster)):
         rng = np.random.default_rng(len(name) * 7)  # Each on its own, so adding one changes no other
         save(name, make(), '64k', mono=name in ('dove', 'rooster'))
+    rng = np.random.default_rng(11)
+    save('fan', fan(), '48k', loop=True, mono=True)
+    for name, make in (('paws', paws), ('rustle', rustle), ('chirp', chirp_cat), ('purr', purr)):
+        rng = np.random.default_rng(len(name) * 5)
+        save(name, make(), '48k', mono=True)
     for make in (click, tab, close, confirm, lab):
         rng = np.random.default_rng(3)
         save(make.__name__, make(), '48k', mono=True, peak=0.6)  # Joining the channels makes them louder

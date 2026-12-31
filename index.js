@@ -1446,6 +1446,7 @@ function resetSkyCues() {
     shownDawn = null;
     air = shownCover = shownSeason = shownPhase = null;
     seasonCardTime = phaseCueTime = 0;
+    barnLife = newBarnLife();
 }
 
 // Notice season and phase changes. Held while paused; a long gap counts as one frame, so
@@ -2693,6 +2694,7 @@ function drawWindowView(p) {
         ctx.lineTo(0, v.foot);
         ctx.fill();
     }
+    drawWindowRain(p.window, p.k);
     ctx.restore();
 }
 
@@ -2827,22 +2829,24 @@ function paintWorkshop(ctx, p) {
     // Seed drawers along the back of the bench. At its free end they stand higher.
     paintDrawers(ctx, 0, w, drawers, drawerH, p, 0);
     if (area < w) {
-        const x1 = area + post, x2 = w - post - 4 * k;
-        const stack = max(1, min(3, floor((drawers - rail) * 0.45 / drawerH)));
+        const { x1, x2, stack, fan, shelf: cat, size } = barnPlaces(p);
         for (let i = 1; i <= stack; i++) paintDrawers(ctx, x1, x2, drawers - drawerH * i, drawerH, p, i * 40);
         const shelf = drawers - drawerH * stack;
         ctx.fillStyle = toned(WOOD.beam, 1.1);
         ctx.fillRect(x1 - 3 * k, shelf - 3 * k, x2 - x1 + 6 * k, 4 * k);
-        paintJars(ctx, x1, x2, shelf - 3 * k, k);
+        paintJars(ctx, x1, cat.x - 24 * size, shelf - 3 * k, k);
         const above = shelf - 22 * k - rail;
         if (above > 24 * k) {
             ctx.fillStyle = toned(WOOD.beam, 1.05);
-            ctx.fillRect(x1 + 6 * k, rail, x2 - x1 - 12 * k, 3.5 * k);
-            ['fork', 'can', 'shears', 'trowel', 'twine'].forEach((tool, i) => paintTool(ctx, tool, x1 + (x2 - x1) * (i + 0.5) / 5, rail + 1.5 * k, min(above * 0.9, 80 * k)));
+            const end = fan ? fan.x - fan.r * 1.16 - 4 * k : x2 - 6 * k, from = x1 + 24 * k; // The plant tag hangs before them
+            ctx.fillRect(x1 + 6 * k, rail, end - x1 - 6 * k, 3.5 * k);
+            const tools = ['can', 'shears', 'trowel', 'fork'].slice(0, max(1, floor((end - from) / (24 * k))));
+            tools.forEach((tool, i) => paintTool(ctx, tool, from + (end - from) * (i + 0.5) / tools.length, rail + 1.5 * k, min(above * 0.9, 80 * k)));
         }
     }
 
     paintBench(ctx, p);
+    paintBarnFittings(ctx, p);
     for (let i = 0; i < p.slots; i++) paintTray(ctx, p, i);
 
     // Corners fall away into shade, which keeps the eye on the bench
@@ -3293,6 +3297,600 @@ function drawWorkshop() {
     drawWindowView(p);
     const hour = [floor(dayNightCycle / TWO_PI * ROOM_STEPS), reducedMotion.matches].join();
     drawLandLayer('room', [workshopKey(p), p.led, p.reservoir, p.drip, p.water, hour].join(), 0, p.h, c => paintRoom(c, p, sky));
+    drawBarnLife(p, sky);
+}
+
+// === BARN LIFE ===
+// The barn cat, a mouse it never catches, and what else moves in the barn: the ventilation fan, a
+// plant tag, dust in the lamplight and rain on the window. It is all scenery. Nothing here is saved,
+// can be pressed, touches a plant or draws from random(), and it stands still whenever the game does.
+// Animals keep to the top of the seed drawers and the strip at the foot of them, behind every tray.
+const newBarnLife = () => ({
+    time: 0, // Seconds of it seen so far
+    rain: 0, // 0..1, on the window
+    cat: { act: 'nap', t: 0, secs: 34, u: 0, up: true, face: 1, queue: [] },
+    mouse: null,
+    seen: 0, // Where the mouse was last
+    next: 14, // Seconds to the next one
+    last: null
+});
+let barnLife = newBarnLife();
+let barnRoll = Math.random; // Not random(), which the simulation draws from
+const between = (low, high) => low + (high - low) * barnRoll();
+
+const CAT_PACE = { walk: 34, trot: 78 }; // In layout units a second
+const MOUSE_PACE = 165;
+const BARN_RAIN = 0.15; // Share of days, as outdoors
+
+// Where things are for this layout. The cat's shelf is the top of the drawers at the bench's free
+// end, or one on the wall left of the window. u runs 0..1 along the drawer tops, from left to right.
+function barnPlaces(p) {
+    const { k, area, w, drawers, drawerH, beamFoot, beam, window: win } = p;
+    const post = 11 * k;
+    const rail = beamFoot + max(9 * k, (win.y - beamFoot) * 0.6);
+    const size = k * constrain((drawers - beamFoot) / (105 * k), 0.72, 1.2); // Of the animals
+    const at = u => lerp(20 * k, area - 24 * k, u);
+    const places = { post, rail, size, at, floor: drawers + k, foot: p.bench + 6 * k, reach: area - 44 * k };
+    if (area < w) {
+        const x1 = area + post, x2 = w - post - 4 * k;
+        const stack = max(1, min(3, floor((drawers - rail) * 0.45 / drawerH)));
+        const top = drawers - drawerH * stack - 3 * k;
+        const r = min(21 * k, (top - 24 * k - beamFoot) * 0.42);
+        return { ...places, x1, x2, stack, shelf: { x: x2 - 27 * size, y: top }, edge: 0.96,
+            fan: r > 7 * k ? { x: x2 - r - 3 * k, y: beamFoot + r + 8 * k, r } : null, tag: { x: x1 + 13 * k, y: rail + 3 * k } };
+    }
+    const left = post + 4 * k, right = win.x - 13 * k;
+    const y = drawers - 62 * size;
+    const r = min(27 * k, beam * 0.24);
+    return { ...places, shelf: { x: (left + right) / 2, y, left, right }, edge: constrain(((left + right) / 2 + 16 * k) / area, 0, 1),
+        fan: r > 9 * k ? { x: area / 2, y: beam * 0.52, r } : null, tag: { x: right - 6 * k, y: y + 4 * k } };
+}
+
+// The mouse's two holes, between trays
+const mouseHoles = p => [1, max(2, p.slots - 1)].map(i => i / p.slots);
+
+// --- What they do ---
+// Places near the plants to sit: the gaps between them
+const catSpots = p => Array.from({ length: max(1, p.slots - 1) }, (_, i) => (i + 1) / p.slots);
+
+function catNext(p, places) {
+    const { cat } = barnLife;
+    if (!cat.queue.length) {
+        const spots = catSpots(p).filter(u => abs(u - cat.u) > 0.1);
+        const spot = spots[floor(barnRoll() * spots.length)] ?? 0.5;
+        if (cat.up) cat.queue = [{ act: 'perk', secs: 1.6 }, { act: 'leap', secs: 0.6 }, { act: 'walk', to: spot }, { act: 'sit', secs: between(14, 24) }];
+        else if (barnRoll() < 0.4) cat.queue = [{ act: 'walk', to: spot }, { act: 'sit', secs: between(14, 24) }];
+        else cat.queue = [{ act: 'walk', to: places.edge }, { act: 'leap', secs: 0.65 }, { act: 'nap', secs: between(30, 55) }];
+    }
+    const step = cat.queue.shift();
+    Object.assign(cat, { to: null, secs: 0 }, step, { t: 0 });
+    if (cat.act === 'leap') {
+        cat.face = (cat.up ? 1 : -1) * (places.shelf.x > places.at(places.edge) ? -1 : 1);
+        if (!cat.up) cat.u = places.edge;
+    }
+    if (cat.act === 'chase' && barnRoll() < 0.7) playBarnCue('paws');
+    if (cat.act === 'nap' && barnRoll() < 0.4) playBarnCue('purr');
+}
+
+function moveCat(dt, p, places) {
+    const { cat, mouse } = barnLife;
+    cat.t += dt;
+    if (mouse && ['perk', 'watch'].includes(cat.act)) cat.face = places.at(mouse.u) > catPlace(places).x ? 1 : -1;
+    if (cat.act === 'walk' || cat.act === 'chase') {
+        const chasing = cat.act === 'chase';
+        // It stays a little behind while the mouse is out, and then goes to see where it went
+        const to = !chasing ? cat.to : mouse ? mouse.u - Math.sign(mouse.u - cat.u) * 50 * places.size / places.reach : barnLife.seen;
+        const far = to - cat.u, step = CAT_PACE[chasing ? 'trot' : 'walk'] * places.size * dt / places.reach;
+        cat.moving = abs(far) > step;
+        if (cat.moving) {
+            cat.u += Math.sign(far) * step;
+            cat.face = Math.sign(far);
+            return;
+        }
+        if (!chasing) cat.u = to;
+        if (chasing && mouse) {
+            cat.face = mouse.u > cat.u ? 1 : -1;
+            return;
+        }
+    } else if (cat.t < cat.secs) return;
+    if (cat.act === 'leap') {
+        cat.up = !cat.up;
+        cat.u = places.edge;
+    }
+    catNext(p, places);
+}
+
+// One visit. chase: the cat goes after it. peek: it only looks. sneak: it sleeps through it.
+function startMouse(p, places) {
+    const { cat } = barnLife;
+    const kinds = ['chase', 'chase', 'peek', ...(cat.act === 'nap' ? ['sneak'] : [])].filter(kind => kind !== barnLife.last || kind === 'chase');
+    const kind = kinds[floor(barnRoll() * kinds.length)];
+    const low = barnRoll() < 0.45; // Along the foot of the drawers from hole to hole, or over the top of them
+    const from = cat.up ? places.edge : cat.u;
+    const way = from > 0.5 ? -1 : 1; // Away from the cat
+    let route;
+    if (low) {
+        const holes = mouseHoles(p);
+        if (way < 0) holes.reverse();
+        route = [holes[0], lerp(holes[0], holes[1], between(0.4, 0.6)), holes[1]];
+    } else {
+        const start = constrain(from + way * between(0.24, 0.32), 0.08, 0.92);
+        const end = way > 0 ? between(0.88, 0.97) : between(0.03, 0.12);
+        route = [start, lerp(start, end, between(0.4, 0.6)), end];
+    }
+    barnLife.last = kind;
+    barnLife.mouse = {
+        low, u: route[0], face: way, act: 'rise', t: 0, secs: 0.35,
+        queue: [{ act: 'pause', secs: between(0.9, 1.3) }, { act: 'dash', to: route[1] }, { act: 'pause', secs: between(1, 1.6) }, { act: 'dash', to: route[2] }, { act: 'hide', secs: 0.3 }]
+    };
+    if (barnRoll() < 0.7) playBarnCue('rustle');
+    if (kind === 'sneak') return;
+    const chase = kind === 'chase';
+    const spots = catSpots(p);
+    cat.queue = !chase ? (cat.up ? [{ act: 'nap', secs: between(18, 30) }] : [{ act: 'sit', secs: between(10, 18) }])
+        : [...(cat.up ? [{ act: 'leap', secs: 0.6 }] : []), { act: 'chase' }, { act: 'watch', secs: between(1.6, 2.6) },
+            { act: 'walk', to: spots[floor(barnRoll() * spots.length)] }, { act: 'sit', secs: between(14, 24) }];
+    Object.assign(cat, { act: 'perk', t: 0, secs: chase ? 0.9 : 4.2 });
+    if (barnRoll() < 0.4) playBarnCue('chirp');
+}
+
+function moveMouse(dt, places) {
+    const { mouse } = barnLife;
+    mouse.t += dt;
+    if (mouse.act === 'dash') {
+        const far = mouse.to - mouse.u, step = MOUSE_PACE * places.size * dt / places.reach;
+        mouse.face = Math.sign(far) || mouse.face;
+        if (abs(far) > step) {
+            mouse.u += Math.sign(far) * step;
+            return;
+        }
+        mouse.u = mouse.to;
+    } else if (mouse.t < mouse.secs) return;
+    barnLife.seen = mouse.u;
+    if (!mouse.queue.length) {
+        barnLife.mouse = null;
+        barnLife.next = between(35, 80); // The quiet between visits
+        return;
+    }
+    Object.assign(mouse, mouse.queue.shift(), { t: 0 });
+}
+
+// Rain at the window. No weather runs while the player is indoors, so the day decides, and no rain
+// falls on a winter view.
+const barnRainy = () => seasonIndex() !== 3 && fxNoise(91, today()) < BARN_RAIN;
+
+function updateBarnLife(dt, p, places) {
+    const life = barnLife;
+    const wet = barnRainy() ? 1 : 0;
+    life.rain += constrain(wet - life.rain, -dt / 4, dt / 4);
+    if (reducedMotion.matches) return;
+    life.time += dt;
+    if (life.mouse) moveMouse(dt, places);
+    else {
+        life.next -= dt;
+        // None sets out while the cat is in the air, or while frames run late
+        if (life.next <= 0 && life.cat.act !== 'leap' && fxLoad.level < FX_LEVELS) startMouse(p, places);
+    }
+    moveCat(dt, p, places);
+}
+
+// --- How they look ---
+const CAT_COAT = { fur: [226, 142, 70], dark: [168, 92, 42], pale: [248, 230, 202], line: [58, 32, 20], collar: [70, 150, 104] };
+const CAT_SHAPES = {
+    curl: 'M-20 -1C-25 -10 -13 -17 0 -17C14 -17 22 -10 21 -3C20 0 15 0 9 0H-14C-18 0 -19 0 -20 -1Z',
+    loaf: 'M-18 0C-22 -9 -14 -16 -3 -16C8 -17 15 -12 15 -4V0Z',
+    sit: 'M-13 0C-16 -10 -9 -19 -2 -24C2 -27 9 -25 9 -18C10 -12 9 -5 9 0Z',
+    side: 'M-17 -20C-12 -24 6 -23 13 -23C19 -23 19 -12 13 -10C6 -8 -10 -8 -15 -10C-21 -12 -21 -18 -17 -20Z',
+    head: 'M-8.5 0C-8.5 -4 -8 -7 -7 -12L-2.8 -8C-1 -8.6 1 -8.6 2.8 -8L7 -12C8 -7 8.5 -4 8.5 0C8.5 4.6 4.4 7 0 7C-4.4 7 -8.5 4.6 -8.5 0Z',
+    mouse: 'M-7 0C-9 -5 -3 -8 3 -6.4C7 -5 9.6 -2.4 10 -1C9 0 5 0 -7 0Z',
+    mouseUp: 'M-4.5 0C-7 -6 -2 -11 2 -11C5 -11 8.6 -8.6 8.6 -7.6C6.5 -5.5 5.5 -4 5 0Z'
+};
+const catPath = name => CAT_SHAPES[name] instanceof Path2D ? CAT_SHAPES[name] : (CAT_SHAPES[name] = new Path2D(CAT_SHAPES[name]));
+
+// The cat's feet: { x, y } in the scene
+function catPlace(places) {
+    const { cat } = barnLife;
+    const down = { x: places.at(cat.u), y: places.floor };
+    if (cat.act !== 'leap') return cat.up ? places.shelf : down;
+    const t = smooth01(cat.t / cat.secs);
+    const [from, to] = cat.up ? [places.shelf, { x: places.at(places.edge), y: places.floor }] : [{ x: places.at(places.edge), y: places.floor }, places.shelf];
+    return { x: lerp(from.x, to.x, t), y: lerp(from.y, to.y, t) - sin(t * PI) * 13 * places.size };
+}
+
+function paintCatHead(ctx, c, x, y, { asleep, tilt = 0, wide = false, ear = 0 }) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.fillStyle = c.fur;
+    ctx.fill(catPath('head'));
+    ctx.stroke(catPath('head'));
+    ctx.fillStyle = c.dark;
+    ctx.beginPath(); // Ears, one of which can twitch, and the marks between them
+    for (let [side, turn] of [[-1, 0], [1, ear]]) {
+        ctx.moveTo(side * 6.3, -9.4 + turn);
+        ctx.lineTo(side * 6.7, -5.4);
+        ctx.lineTo(side * 3.7, -7);
+    }
+    for (let mark of [-2, 0, 2]) ctx.rect(mark - 0.5, -7.6, 1, 3.2 - abs(mark) * 0.5);
+    ctx.fill();
+    ctx.fillStyle = c.pale;
+    discs(ctx, [[1.4, 3.4, 4.2, 0.72]]);
+    ctx.fillStyle = 'rgb(206, 112, 104)';
+    discs(ctx, [[1.6, 1.7, 1.1, 0.75]]);
+    if (asleep) {
+        ctx.beginPath();
+        for (let ex of [-2.6, 5]) {
+            ctx.moveTo(ex + 1.8 * cos(0.25), -0.9 + 1.8 * sin(0.25));
+            ctx.arc(ex, -0.9, 1.8, 0.25, PI - 0.25);
+        }
+        ctx.stroke();
+    } else {
+        ctx.fillStyle = wide ? 'rgb(214, 236, 120)' : 'rgb(186, 212, 104)';
+        discs(ctx, [[-2.6, -0.8, wide ? 2.2 : 1.8, 1.05], [5, -0.8, wide ? 2.2 : 1.8, 1.05]]);
+        ctx.fillStyle = 'rgb(24, 18, 14)';
+        discs(ctx, [[-2.2, -0.8, wide ? 1.4 : 0.8, 1.4], [5.4, -0.8, wide ? 1.4 : 0.8, 1.4]]);
+    }
+    ctx.restore();
+}
+
+// A line of fur with an edge to it: a tail or a leg
+function furLine(ctx, c, colour, thick, draw) {
+    const thin = ctx.lineWidth;
+    for (let [style, wide] of [[c.line, thick + thin * 1.7], [colour, thick]]) {
+        ctx.strokeStyle = style;
+        ctx.lineWidth = wide;
+        ctx.beginPath();
+        draw();
+        ctx.stroke();
+    }
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = thin;
+}
+
+// Drawn in its own units, about 45 from nose to rump, standing on 0
+function paintCat(ctx, c, act, t, time, moving) {
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.3;
+    const body = (shape, stripes) => {
+        ctx.fillStyle = c.fur;
+        ctx.fill(catPath(shape));
+        ctx.strokeStyle = c.dark;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let [x, y, dx, dy] of stripes) {
+            ctx.moveTo(x, y);
+            ctx.quadraticCurveTo(x + dx + 1.5, y + dy / 2, x + dx, y + dy);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1.3;
+        ctx.stroke(catPath(shape));
+    };
+    const sway = sin(time * 1.7);
+    const blink = time % 4.7 < 0.16;
+    if (act === 'nap') {
+        const breath = 1 + 0.025 * sin(time * 1.5);
+        ctx.save();
+        ctx.scale(1, breath);
+        body('curl', [[-13, -13.5, -1, 6], [-7, -15.5, -1, 7], [-1, -16, -1, 7]]);
+        ctx.restore();
+        paintCatHead(ctx, c, 11, -7.4, { asleep: true, tilt: 0.22, ear: time % 6.3 < 0.18 ? 1.8 : 0 });
+        furLine(ctx, c, c.fur, 4, () => {
+            ctx.moveTo(-18, -4);
+            ctx.quadraticCurveTo(-13, -1.6, 2 + sway * 0.6, -2.2);
+        });
+        return;
+    }
+    if (act === 'perk') {
+        furLine(ctx, c, c.fur, 4, () => {
+            ctx.moveTo(-15, -3);
+            ctx.quadraticCurveTo(-25, -2.4, -25 + sin(time * 9) * 1.5, -10);
+        });
+        body('loaf', [[-12, -13, -1, 6], [-6, -15, -1, 7], [0, -15.5, -1, 7]]);
+        const up = smooth01(t / 0.25);
+        paintCatHead(ctx, c, 11, -13 - 7 * up, { wide: true });
+        return;
+    }
+    if (act === 'sit' || act === 'watch') {
+        furLine(ctx, c, c.fur, 4, () => {
+            ctx.moveTo(-10, -3);
+            ctx.quadraticCurveTo(-20, -1, -22 + sway * 1.5, -8 - sway * 2);
+        });
+        body('sit', [[-10, -11, 5, 2], [-7.5, -16, 5, 2], [-11, -6, 5, 1.5]]);
+        ctx.fillStyle = c.pale;
+        discs(ctx, [[6, -15, 3.2, 1.7], [4, -1.4, 3, 0.55], [8.6, -1.4, 3, 0.55]]);
+        ctx.fillStyle = c.collar;
+        ctx.fillRect(-2.5, -24.2, 11.5, 2.4);
+        ctx.fillStyle = c.brass;
+        discs(ctx, [[5, -21, 1.5]]);
+        const down = act === 'watch' ? 0.3 * smooth01(t / 0.3) : 0;
+        paintCatHead(ctx, c, 4, -29.5 + down * 6, { asleep: blink && !down, wide: !!down, tilt: down + (act === 'sit' ? 0.07 * sin(time * 0.5) : 0), ear: time % 5.3 < 0.18 ? 1.8 : 0 });
+        return;
+    }
+
+    // On its feet: walking, trotting, waiting its moment, or in the air
+    const leap = act === 'leap', trot = act === 'chase' && moving;
+    const step = leap ? 0 : trot ? t * 13 : moving ? t * 7.5 : 0;
+    const bob = leap ? 0 : abs(sin(step)) * (trot ? 1.6 : 0.7);
+    const leg = (hip, phase, far) => furLine(ctx, c, far ? c.dark : c.fur, 3.8, () => {
+        const swing = leap ? (hip > 0 ? 9 : -9) : moving ? sin(step + phase) * (trot ? 8 : 5) : 0;
+        const lift = leap ? 4 : moving ? max(0, cos(step + phase)) * (trot ? 4 : 2.4) : 0;
+        ctx.moveTo(hip, -12 - bob);
+        ctx.quadraticCurveTo(hip + swing * 0.2 - 1.5, -6 - lift, hip + swing, -1.9 - lift);
+    });
+    if (leap) ctx.rotate(lerp(-0.25, 0.25, t / 0.6));
+    furLine(ctx, c, c.fur, 4, () => {
+        ctx.moveTo(-16, -17 - bob);
+        ctx.bezierCurveTo(-24, -18, -23, -27, -27 + sway * 2, trot ? -28 : -32);
+    });
+    leg(-11, PI * 0.9, true);
+    leg(11, 0.1, true);
+    ctx.translate(0, -bob);
+    body('side', [[-12, -21, -1, 7], [-6, -22.4, -1, 8], [0, -22.6, -1, 8], [6, -22.6, -1, 7]]);
+    ctx.translate(0, bob);
+    leg(-13, 0, false);
+    leg(9, PI, false);
+    ctx.fillStyle = c.collar;
+    ctx.fillRect(10.5, -23.5 - bob, 3, 8);
+    paintCatHead(ctx, c, 18, -25 - bob, { wide: trot || act === 'chase', asleep: blink && act === 'walk', tilt: 0.08 });
+}
+
+function paintMouse(ctx, tone, mouse, time) {
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const up = mouse.act === 'pause';
+    const dash = mouse.act === 'dash';
+    const fur = rgbCss([202, 188, 176].map(v => v * tone)), line = rgbCss([56, 42, 38]);
+    const pink = rgbCss([224, 160, 152].map(v => v * tone));
+    ctx.strokeStyle = pink;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-6, -1.6);
+    ctx.quadraticCurveTo(-12, dash ? -3 : 0.4, -18, (dash ? -5 : -3) + sin(time * (dash ? 24 : 3)) * 1.6);
+    ctx.stroke();
+    if (dash) {
+        ctx.strokeStyle = line;
+        ctx.beginPath();
+        for (let x of [-4, 4]) {
+            ctx.moveTo(x, -1.5);
+            ctx.lineTo(x + sin(time * 38 + x) * 3.4, 0.3);
+        }
+        ctx.stroke();
+        ctx.translate(0, -abs(sin(time * 19)) * 1.4 - 0.4);
+        ctx.scale(1.12, 0.92);
+    }
+    const shape = catPath(up ? 'mouseUp' : 'mouse');
+    ctx.fillStyle = fur;
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 0.9;
+    ctx.fill(shape);
+    ctx.stroke(shape);
+    const y = up ? -11 : -6.6;
+    discs(ctx, [[1.4, y, 2.9]]);
+    ctx.stroke();
+    ctx.fillStyle = pink;
+    discs(ctx, [[1.6, y + 0.1, 1.7], [up ? 8.4 : 9.8, up ? -7.6 + sin(time * 17) * 0.3 : -1.3, 0.9]]);
+    ctx.fillStyle = 'rgb(20, 14, 14)';
+    discs(ctx, [[up ? 5.2 : 6, up ? -8.6 : -3.6, 0.9]]);
+}
+
+function drawAnimals(p, places, tone) {
+    const ctx = drawingContext;
+    const still = reducedMotion.matches;
+    const { cat, mouse, time } = barnLife;
+    const animal = (x, y, face, paint) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(places.size * face, places.size);
+        paint();
+        ctx.restore();
+    };
+    const shade = (x, y, r) => {
+        ctx.fillStyle = 'rgba(8, 5, 4, 0.38)';
+        discs(ctx, [[x, y, r * places.size, 0.1]]);
+    };
+    if (mouse && !still) {
+        // It comes up from behind the drawers and drops back there, or uses the holes
+        const out = mouse.act === 'rise' ? smooth01(mouse.t / mouse.secs) : mouse.act === 'hide' ? 1 - smooth01(mouse.t / mouse.secs) : 1;
+        const x = places.at(mouse.u), y = mouse.low ? places.foot : places.floor;
+        ctx.save();
+        if (mouse.low) ctx.globalAlpha = out;
+        else {
+            ctx.beginPath();
+            ctx.rect(0, 0, width, y + 0.5);
+            ctx.clip();
+        }
+        if (out === 1) shade(x, y, 9);
+        animal(x, y + (mouse.low ? 0 : (1 - out) * 16 * places.size), mouse.face, () => paintMouse(ctx, tone, mouse, time));
+        ctx.restore();
+    }
+    const c = Object.fromEntries(Object.entries({ ...CAT_COAT, brass: BRASS }).map(([name, colour]) => [name, rgbCss(colour.map(v => v * tone))]));
+    const { x, y } = still ? places.shelf : catPlace(places);
+    if (still || cat.act !== 'leap') shade(x, y, 21);
+    if (still) animal(x, y, places.shelf.left === undefined ? -1 : 1, () => paintCat(ctx, c, 'nap', 0, 1, false));
+    else animal(x, y, cat.act === 'nap' ? (places.shelf.left === undefined ? -1 : 1) : cat.face, () => paintCat(ctx, c, cat.act, cat.t, time, cat.act === 'walk' || cat.moving));
+}
+
+// --- What else moves ---
+function drawFan(p, { fan }) {
+    if (!fan) return;
+    const { x, y, r } = fan;
+    const scale = 2;
+    const size = ceil(r * scale);
+    const blades = landCanvas('fanBlades', '', size, size, ctx => {
+        ctx.translate(size / 2, size / 2);
+        ctx.scale(size / 2, size / 2);
+        for (let i = 0; i < 4; i++) {
+            ctx.rotate(HALF_PI);
+            ctx.fillStyle = toned(STEEL, i % 2 ? 0.86 : 0.98);
+            ctx.beginPath();
+            ctx.moveTo(0.1, -0.1);
+            ctx.bezierCurveTo(0.35, -0.5, 0.75, -0.5, 0.9, -0.2);
+            ctx.bezierCurveTo(0.8, 0.02, 0.4, 0.12, 0.1, 0.1);
+            ctx.fill();
+        }
+        ctx.fillStyle = toned(BRASS, 0.9);
+        discs(ctx, [[0, 0, 0.17]]);
+    });
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(reducedMotion.matches ? 0.4 : barnLife.time * 1.9 % TWO_PI); // About three seconds a turn
+    ctx.drawImage(blades, -r * 0.9, -r * 0.9, r * 1.8, r * 1.8);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(20, 22, 22, 0.8)'; // The guard
+    ctx.lineWidth = max(1, r * 0.05);
+    ctx.beginPath();
+    for (let ring of [0.4, 0.7]) {
+        ctx.moveTo(x + r * ring, y);
+        ctx.arc(x, y, r * ring, 0, TWO_PI);
+    }
+    ctx.moveTo(x - r * 0.95, y);
+    ctx.lineTo(x + r * 0.95, y);
+    ctx.stroke();
+}
+
+function drawPlantTag(p, { tag }, tone) {
+    const { k } = p;
+    const ctx = drawingContext;
+    const t = barnLife.time;
+    ctx.save();
+    ctx.translate(tag.x, tag.y);
+    ctx.rotate(reducedMotion.matches ? 0 : sin(t * 1.15) * 0.1 + sin(t * 0.47) * 0.07);
+    ctx.strokeStyle = rgbCss([206, 184, 140].map(v => v * tone));
+    ctx.lineWidth = max(0.8, 0.9 * k);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 8 * k);
+    ctx.stroke();
+    ctx.fillStyle = rgbCss([232, 214, 172].map(v => v * tone));
+    ctx.beginPath();
+    [[-3, 7], [3, 7], [6, 11], [6, 27], [-6, 27], [-6, 11]].forEach(([x, y]) => ctx.lineTo(x * k, y * k));
+    ctx.fill();
+    drawMenuIcon('leaf', 0, 19 * k, 10 * k, [52, 104, 62].map(v => v * tone));
+    ctx.restore();
+}
+
+// Specks turning over in the light of the lamps. Part of the same budget as the other effects.
+function drawDust(p) {
+    if (reducedMotion.matches) return;
+    const { k, slotW, lamp, feet } = p;
+    const ctx = drawingContext;
+    const t = barnLife.time;
+    const count = floor((min(width, height) < 520 ? 9 : 18) * fxShare());
+    ctx.save();
+    ctx.fillStyle = rgbCss(LAMP_LIGHT[p.led ? 'led' : 'shade']);
+    for (let i = 0; i < count; i++) {
+        const n = j => fxNoise(90 + j, i);
+        const drift = (n(1) + t * (0.012 + n(2) * 0.014)) % 1;
+        const x = slotW * (floor(n(3) * p.slots) + 0.5) + ((n(4) - 0.5) * 0.8 + sin(t * (0.2 + n(5) * 0.2) + i) * 0.12) * slotW;
+        ctx.globalAlpha = sin(drift * PI) * (0.35 + 0.3 * sin(t * (0.5 + n(6)) + i * 2));
+        discs(ctx, [[x, lerp(lamp + 6 * k, feet - 34 * k, drift), (0.8 + n(7) * 0.8) * k]]);
+    }
+    ctx.restore();
+}
+
+// Called with the window already clipped
+function drawWindowRain({ x, y, w, h }, k) {
+    const { rain, time } = barnLife;
+    if (rain <= 0) return;
+    const ctx = drawingContext;
+    ctx.fillStyle = `rgba(92, 106, 124, ${0.42 * rain})`;
+    ctx.fillRect(x, y, w, h);
+    const scale = pixelDensity();
+    const beads = landCanvas('windowBeads', k, w, h, c => {
+        for (let i = 0; i < 46; i++) {
+            const spot = [fxNoise(95, i) * w, fxNoise(96, i) * h, (0.7 + fxNoise(97, i) * 1.1) * k];
+            c.fillStyle = 'rgba(226, 240, 252, 0.55)';
+            discs(c, [spot]);
+        }
+    });
+    ctx.globalAlpha = rain;
+    ctx.drawImage(beads, x, y, beads.width / scale, beads.height / scale);
+    if (!reducedMotion.matches) {
+        ctx.strokeStyle = 'rgb(214, 232, 248)';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = max(1, 1.2 * k);
+        ctx.globalAlpha = 0.55 * rain;
+        ctx.beginPath();
+        const count = floor(22 * fxShare());
+        for (let i = 0; i < count; i++) { // Falling outside: quick and slanted
+            const fall = (time * (1.3 + fxNoise(98, i) * 0.6) + fxNoise(99, i)) % 1.15 - 0.1;
+            const dx = x + fxNoise(100, i) * w * 1.1 - fall * w * 0.08, dy = y + fall * h;
+            ctx.moveTo(dx, dy);
+            ctx.lineTo(dx - 1.6 * k, dy + 11 * k);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 0.75 * rain;
+        for (let i = 0; i < floor(5 * fxShare()); i++) { // And running down the glass
+            const run = (time * (0.07 + fxNoise(101, i) * 0.06) + fxNoise(102, i)) % 1;
+            const dx = x + w * (0.08 + 0.84 * fxNoise(103, i + floor(time * 0.05))) + sin(run * 19 + i) * 1.4 * k;
+            ctx.beginPath();
+            ctx.moveTo(dx, y + run * h - 9 * k);
+            ctx.lineTo(dx, y + run * h);
+            ctx.stroke();
+        }
+    }
+    ctx.globalAlpha = 1;
+}
+
+// The still parts, painted with the room
+function paintBarnFittings(ctx, p) {
+    const { k } = p;
+    const { shelf, fan, size } = barnPlaces(p);
+    if (shelf.left !== undefined) {
+        ctx.fillStyle = 'rgba(12, 7, 4, 0.45)';
+        ctx.fillRect(shelf.left + 2 * k, shelf.y + 4 * k, shelf.right - shelf.left, 4 * k);
+        for (let x of [shelf.left + 7 * k, shelf.right - 10 * k]) {
+            ctx.fillStyle = toned(WOOD.beam, 0.8);
+            ctx.beginPath();
+            [[0, 3], [4, 3], [4, 8], [0, 15]].forEach(([dx, dy]) => ctx.lineTo(x + dx * k, shelf.y + dy * k));
+            ctx.fill();
+        }
+        ctx.fillStyle = toned(WOOD.beam, 1.35);
+        ctx.fillRect(shelf.left, shelf.y, shelf.right - shelf.left, 4.5 * k);
+    }
+    ctx.fillStyle = toned([112, 62, 66], 1); // A folded blanket for the cat
+    ctx.beginPath();
+    ctx.roundRect(shelf.x - 23 * size, shelf.y - 1.5 * k, 46 * size, 4.5 * k, 2 * k);
+    ctx.fill();
+    if (fan) {
+        const { x, y, r } = fan;
+        ctx.fillStyle = toned(STEEL, 0.55);
+        ctx.beginPath();
+        ctx.roundRect(x - r * 1.16, y - r * 1.16, r * 2.32, r * 2.32, 3 * k);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(16, 18, 18)';
+        discs(ctx, [[x, y, r]]);
+        ctx.strokeStyle = toned(STEEL, 0.9);
+        ctx.lineWidth = max(1, r * 0.09);
+        ctx.stroke();
+    }
+    for (let u of mouseHoles(p)) { // Gnawed out of the foot of the drawers
+        const x = barnPlaces(p).at(u), foot = p.bench + 2 * k, r = 6.5 * size;
+        ctx.fillStyle = toned(WOOD.bench, 0.55);
+        ctx.beginPath();
+        ctx.arc(x, foot - r * 0.8, r * 1.2, PI, 0);
+        ctx.lineTo(x + r * 1.2, foot);
+        ctx.lineTo(x - r * 1.2, foot);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(12, 8, 7)';
+        ctx.beginPath();
+        ctx.arc(x, foot - r * 0.8, r, PI, 0);
+        ctx.lineTo(x + r, foot);
+        ctx.lineTo(x - r, foot);
+        ctx.fill();
+    }
+}
+
+function drawBarnLife(p, sky) {
+    const places = barnPlaces(p);
+    if (!gamePaused && !modal) updateBarnLife(min(deltaTime, 100) / 1000, p, places);
+    const tone = 0.74 + 0.26 * smooth01((sky.height + 0.3) / 0.75); // Dimmer by night, but still easy to see
+    drawFan(p, places);
+    drawPlantTag(p, places, tone);
+    drawAnimals(p, places, tone);
+    drawDust(p);
 }
 
 // The lamps are overhead, so each pot's shadow lies close about its foot
@@ -4701,7 +5299,8 @@ const CUE_GAP = 0.06; // Seconds before the same cue can start again
 const LOOPS = {
     rain: { gain: 1.1, secs: 12 },
     blizzard: { gain: 1.2, secs: 16 },
-    field: { gain: 0.6, secs: 20 }
+    field: { gain: 0.6, secs: 20 },
+    fan: { gain: 0.15, secs: 8, indoor: true } // Hardly more than a presence, under everything
 };
 const LOOP_LEAD = 0.25;
 
@@ -4710,6 +5309,7 @@ const cueLast = {}; // name -> { at, stop } of its latest start
 const loopVoices = {}; // name -> { source, gain } while audible
 let duckUntil = 0;
 let sceneLevel = 0; // 0..1, how much of the outdoors is heard
+let barnLevel = 0; // And of the barn
 let ambiencePreview = 0; // Until when Settings plays the ambience, so its volume can be judged
 
 function fetchAudio(url) {
@@ -4727,7 +5327,7 @@ function fetchAudio(url) {
 
 function loadClips() {
     if (!audioLoaded) return;
-    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(LOOPS)]) {
+    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(BARN_CUES), ...Object.keys(LOOPS)]) {
         fetchAudio(`${CLIP_ROOT}${name}.mp3`)
             .then(audio => { clips[name] = audio; })
             .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
@@ -4829,24 +5429,26 @@ function ambienceMix() {
     const blizzard = air ? smooth01((air.frost - 0.35) / 0.65) : 0;
     const wet = min(1, rain / 0.3) * (0.55 + 0.45 * rain);
     // Gusts are strongest when the snow slants most
-    return { rain: wet, blizzard: blizzard * (0.85 + 0.15 * sin(airTime * 0.35)), field: 1 - max(min(1, rain / 0.6), blizzard) };
+    return { rain: wet, blizzard: blizzard * (0.85 + 0.15 * sin(airTime * 0.35)), field: 1 - max(min(1, rain / 0.6), blizzard), fan: 1 };
 }
 
-// Called every frame. Ambience belongs to the outdoor field: full there, lower on screens that
-// cover it while time runs, and silent when paused, indoors or in the menus.
+// Called every frame. Ambience belongs to the place the player is in: full there, lower on screens
+// that cover it while time runs, and silent when paused or in the menus.
 function updateAmbience() {
     const preview = gameState === 'settings' && millis() < ambiencePreview;
-    const outside = !document.hidden && growLocation === 'outdoor' && PLAY_STATES.includes(gameState) && !gamePaused;
-    const want = preview ? 1 : !outside ? 0 : gameState === 'growing' ? 1 : 0.5;
+    const playing = !document.hidden && PLAY_STATES.includes(gameState) && !gamePaused ? (gameState === 'growing' ? 1 : 0.5) : 0;
     const step = min(deltaTime, 100) / 700;
-    sceneLevel = want > sceneLevel ? min(want, sceneLevel + step) : max(want, sceneLevel - step);
+    const towards = (level, want) => want > level ? min(want, level + step) : max(want, level - step);
+    sceneLevel = towards(sceneLevel, preview ? 1 : growLocation === 'outdoor' ? playing : 0);
+    barnLevel = towards(barnLevel, growLocation === 'indoor' ? playing : 0);
+    updateBarnCue();
 
     const ctx = liveAudio();
     if (!ctx) return;
-    const mix = preview && growLocation !== 'outdoor' ? { rain: 0, blizzard: 0, field: 1 } : ambienceMix();
+    const mix = preview && growLocation !== 'outdoor' ? { rain: 0, blizzard: 0, field: 1, fan: 1 } : ambienceMix();
     const duck = ctx.currentTime < duckUntil ? 0.45 : 1;
     for (let name in LOOPS) {
-        const level = mix[name] * sceneLevel * audioSettings.ambienceVolume;
+        const level = mix[name] * (LOOPS[name].indoor ? barnLevel : sceneLevel) * audioSettings.ambienceVolume;
         let voice = loopVoices[name];
         if (level <= 0) {
             if (voice) stopLoop(name, ctx);
@@ -4885,9 +5487,70 @@ function stopLoop(name, ctx) {
 // Frames stop in a background tab, so the ambience is let go here. It fades back in on return.
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
-    sceneLevel = 0;
+    sceneLevel = barnLevel = 0;
+    stopBarnCue();
     for (let name in loopVoices) stopLoop(name, getAudioContext());
 });
+
+// === BARN SOUNDS ===
+// The cat and the mouse, one sound at a time and only now and then. Like the dawn sounds they are part
+// of the ambience: its volume sets their level, and turning Sounds off silences them.
+const BARN_CUES = {
+    paws: { gain: 0.34 },
+    rustle: { gain: 0.14 },
+    chirp: { gain: 0.12 },
+    purr: { gain: 0.28 }
+};
+const BARN_CUE_REST = 5; // Seconds between any two
+const CARE_REST = 1.2; // And after any sound that tells the player something
+let barnVoice = null; // { name, source, gain, sent } while one is heard
+let barnHeard = -Infinity;
+
+const barnCueLevel = name => audioSettings.sfxEnabled && audioSettings.sfxVolume > 0 && gameState === 'growing' && !gamePaused
+    ? BARN_CUES[name].gain * audioSettings.ambienceVolume * barnLevel : 0;
+
+function playBarnCue(name) {
+    const ctx = !document.hidden && liveAudio();
+    const level = barnCueLevel(name);
+    if (!ctx || !clips[name] || level <= 0 || barnVoice) return;
+    const now = ctx.currentTime;
+    if (now - barnHeard < BARN_CUE_REST || Object.values(cueLast).some(({ at }) => now - at < CARE_REST)) return;
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    source.buffer = clips[name];
+    source.connect(gain);
+    gain.connect(audioOut(ctx));
+    const voice = barnVoice = { name, source, gain: gain.gain, sent: level };
+    source.onended = () => {
+        gain.disconnect();
+        if (barnVoice === voice) barnVoice = null;
+    };
+    source.start();
+    barnHeard = now;
+}
+
+// Called every frame. It follows the settings, gives way to other sounds and ends with the scene.
+function updateBarnCue() {
+    if (!barnVoice) return;
+    const now = getAudioContext().currentTime;
+    const level = barnCueLevel(barnVoice.name);
+    if (level <= 0) return stopBarnCue();
+    const to = level * (Object.values(cueLast).some(({ at }) => now - at < CARE_REST) ? 0.3 : 1);
+    if (abs(to - barnVoice.sent) < 0.004) return;
+    barnVoice.gain.setTargetAtTime(to, now, 0.05);
+    barnVoice.sent = to;
+}
+
+function stopBarnCue() {
+    if (!barnVoice) return;
+    const { source, gain } = barnVoice;
+    const { currentTime } = getAudioContext();
+    barnVoice = null;
+    gain.cancelScheduledValues(0);
+    gain.setTargetAtTime(0, currentTime, 0.06);
+    source.stop(currentTime + 0.4);
+}
 
 // === DAWN SOUNDS ===
 // Now and then a sunrise over the player's field has a sound of its own, or none. They are part of
