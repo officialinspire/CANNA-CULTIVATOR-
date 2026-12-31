@@ -5270,8 +5270,8 @@ class Plant {
                 put(insect, at.x, at.y, size, at.angle + (at.walking && !still && k < pestsMoving() ? sin(t * 16 + k) * 0.13 : 0));
                 return;
             }
-            // One after another, and each only once its own puff has reached it
-            const since = spray.share - 0.35 * (k - left) / (count - left);
+            // One after another, and each only once its own puff has reached it. All at once if nothing moves.
+            const since = spray.share - (still ? 0 : 0.35 * (k - left) / (count - left));
             hit.push({ ...at, since });
             const gone = still ? 0.55 : constrain((since - 0.22) / 0.4, 0, 1);
             if (gone < 1) put(insect, at.x, at.y + (still ? 0 : gone * gone * 34 * unit), size, at.angle + (still ? 0 : gone * 3), 1 - gone);
