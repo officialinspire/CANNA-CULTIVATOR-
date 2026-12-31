@@ -5987,9 +5987,27 @@ const ACHIEVEMENTS = [
     { id: 'lifetime-sales', name: 'Cash Crop', text: 'Earn $25,000 from sales', frame: 'lifetime-sales', icon: 'cash', target: 25000, unit: '$', progress: s => s.salesTotal },
     { id: 'lifetime-yield', name: 'Bumper Crop', text: 'Harvest 2,500g in total', frame: 'lifetime-yield', icon: 'supplies', target: 2500, unit: 'g', progress: s => s.yieldTotal },
     { id: 'max-lights', name: 'Full Power', text: 'Upgrade lights to 150%', frame: 'max-lights', icon: 'light', target: 1, progress: (s, owner) => owner.inventory.lights.power >= 150 ? 1 : 0 },
-    { id: 'season-cycle', name: 'Four Seasons', text: `Play through ${YEAR_DAYS} days, a full year`, frame: 'seasons', icon: 'recent', target: YEAR_DAYS, unit: 'days', progress: s => s.days }
+    { id: 'season-cycle', name: 'Four Seasons', text: `Play through ${YEAR_DAYS} days, a full year`, frame: 'seasons', icon: 'recent', target: YEAR_DAYS, unit: 'days', progress: s => s.days },
+    { id: 'pest-control', name: 'Clean Leaves', text: 'Spray a plant until it has no pests', icon: 'pests', target: 1, progress: s => s.pestsCleared },
+    { id: 'premium-sale', name: 'Top Dollar', text: 'Sell to a buyer paying over base price', icon: 'buyer', target: 1, progress: s => s.premiumSales },
+    { id: 'order-filled', name: 'Special Delivery', text: "Fill a buyer's whole order", icon: 'order', target: 1, progress: s => s.ordersFilled },
+    { id: 'frost-five', name: 'Winter Garden', text: 'Harvest 5 different strains as FROST+', icon: 'frost', target: 5, unit: 'strains', progress: (s, owner) => frostPlusStrains(owner).length },
+    { id: 'canna-gold', name: 'Gold Standard', text: 'Breed CANNA GOLD', icon: 'goal', strain: 'CANNA GOLD', target: 1, progress: (s, owner) => owner.unlockedStrains.includes('CANNA GOLD') ? 1 : 0 },
+    { id: 'full-collection', name: 'Living Library', text: 'Discover every strain', icon: 'journal', target: Object.keys(strainDatabase).length, unit: 'strains', progress: (s, owner) => owner.unlockedStrains.length },
+    { id: 'fifth-tray', name: 'Room to Grow', text: 'Buy the fifth tray', icon: 'tray', target: 1, progress: (s, owner) => owner.inventory.extraTray ? 1 : 0 },
+    { id: 'full-house', name: 'Full House', text: 'Harvest while all 5 trays are in use', icon: 'supplies', target: 1, progress: s => s.fullHarvests }
 ];
-const ACHIEVEMENT_STATS = ['planted', 'harvests', 'indoorHarvests', 'outdoorHarvests', 'frostHarvests', 'yieldTotal', 'sales', 'salesTotal', 'hybrids', 'days'];
+const ACHIEVEMENT_STATS = ['planted', 'harvests', 'indoorHarvests', 'outdoorHarvests', 'frostHarvests', 'yieldTotal', 'sales', 'salesTotal', 'hybrids', 'days',
+    'pestsCleared', 'premiumSales', 'ordersFilled', 'fullHarvests'];
+
+// Counts added after the first ones, as far as the rest of a save proves them. The journal lists
+// orders that were filled, and an open order that has taken something was sold to. Cleared pests and
+// harvests from a full farm left no trace, so those start at nothing.
+function provenOrderStats(owner) {
+    const filled = owner.journal.log.filter(event => event.kind === 'order').length;
+    const begun = (owner.market || []).filter(order => order.left >= 1 && order.left < order.size).length;
+    return { ordersFilled: filled, premiumSales: filled + begun };
+}
 
 // What a save from before achievements proves, and no more. Money starts at $500 and only sales
 // add to it, so anything above that, plus the light upgrade, is a floor for lifetime sales.
@@ -6015,7 +6033,7 @@ function legacyAchievementStats(owner, plantCount) {
 function achievementRecord(owner, plantCount = 0) {
     const saved = owner.achievements;
     const known = saved && typeof saved === 'object' && saved.stats && typeof saved.stats === 'object';
-    const from = known ? saved.stats : legacyAchievementStats(owner, plantCount);
+    const from = { ...provenOrderStats(owner), ...(known ? saved.stats : legacyAchievementStats(owner, plantCount)) };
     const stats = {};
     for (let key of ACHIEVEMENT_STATS) stats[key] = Number.isFinite(from[key]) ? constrain(from[key], 0, 1e15) : 0;
     const earned = known && saved.earned && typeof saved.earned === 'object' && !Array.isArray(saved.earned)
@@ -6063,7 +6081,9 @@ function helpIfStuck() {
 }
 
 function announceAchievements(list, suffix) {
-    const names = list.map(a => a.name).join(', ');
+    const many = list.length > 3;
+    if (many) list = [...list].reverse(); // The later ones take longer to earn, so those are named
+    const names = many ? `${list[0].name}, ${list[1].name} and ${list.length - 2} more` : list.map(a => a.name).join(', ');
     addNotification(list.length === 1 ? `Achievement: ${names}${suffix}` : `${list.length} achievements${suffix}: ${names}`,
         'achievement', null, list[0].id);
 }
@@ -6111,7 +6131,8 @@ function drawAchievementIcon(a, x, y, size, locked = false) {
     const art = achievementIcons[a.frame];
     push();
     if (locked) ctx.globalAlpha *= 0.4;
-    if (art) {
+    if (a.strain) drawStrainBadge(a.strain, x, y, size * 0.96);
+    else if (art) {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(art, x - size / 2, y - size / 2, size, size);
     } else {
@@ -6131,11 +6152,14 @@ function achievementAmount(value, a) {
     return a.unit === '$' ? `$${n}` : a.unit === 'g' ? `${n}g` : n;
 }
 
+let trophyTab = 'all'; // 'all', 'earned' or 'progress'
 let titleAchievements = null; // { owner, record } shown when opened from the title screen
 
 function openAchievements(from) {
     playButtonSFX();
     previousGameState = from;
+    trophyTab = 'all';
+    for (let tab of ['all', 'earned', 'progress']) delete pageAnchors['achievements-' + tab];
     titleAchievements = null;
     if (from === 'titleScreen') {
         const save = readSave();
@@ -6154,28 +6178,43 @@ function drawAchievementsScreen() {
 
     const m = metrics();
     const { owner, record } = titleAchievements || { owner: player, record: player.achievements || achievementRecord(player) };
-    const area = drawHeader('', ' ');
-    area.h -= m.btn + m.gap;
-    const grid = gridLayout(area, ACHIEVEMENTS.length, 265 * m.k, 78 * m.k, 420 * m.k, 120 * m.k);
-    const { page, items } = pageOf('achievements', ACHIEVEMENTS.length, grid);
-    const count = ACHIEVEMENTS.filter(a => a.id in record.earned).length;
-    drawHeader('Achievements', `Earned: ${count} / ${ACHIEVEMENTS.length}`);
-
-    for (let { index, cell } of items) {
-        const a = ACHIEVEMENTS[index];
+    const states = ACHIEVEMENTS.map(a => {
         const earned = a.id in record.earned;
-        drawAchievementCard(cell, a, earned, record.earned[a.id], min(a.target, a.progress(record.stats, owner)));
+        return { a, earned, progress: earned ? a.target : min(a.target, a.progress(record.stats, owner)) };
+    });
+    const done = states.filter(state => state.earned);
+    // Nearest to being earned first
+    const open = states.filter(state => !state.earned).sort((p, q) => q.progress / q.a.target - p.progress / p.a.target);
+    const area = drawHeader('Achievements', `Earned: ${done.length} / ${states.length}`);
+    const used = drawTabs(area.y, [
+        { id: 'all', label: `[achievements] All ${states.length}` }, { id: 'earned', label: `[done] Earned ${done.length}` }, { id: 'progress', label: `[goal] In Progress ${open.length}` }
+    ], trophyTab, id => { trophyTab = id; });
+    area.y += used;
+    area.h -= used + m.btn + m.gap;
+
+    const list = { all: states, earned: done, progress: open }[trophyTab];
+    const key = 'achievements-' + trophyTab;
+    const grid = gridLayout(area, max(1, list.length), 200 * m.k, 66 * m.k, 420 * m.k, 104 * m.k);
+    const { page, items } = pageOf(key, list.length, grid);
+    if (!list.length) {
+        fill(...UI.ink);
+        textFont(UI_FONT);
+        fitParagraph(trophyTab === 'earned' ? 'Nothing earned yet. Plant your first seed to begin.' : 'Every achievement is earned!', area, 18 * m.k);
+    }
+    for (let { index, cell } of items) {
+        const { a, earned, progress } = list[index];
+        drawAchievementCard(cell, a, earned, record.earned[a.id], progress);
     }
 
     const from = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
-    drawFooter(grid, page, 'achievements', { label: '[back] Back', action: () => {
+    drawFooter(grid, page, key, { label: '[back] Back', action: () => {
         playButtonSFX('close');
         gameState = from;
     } });
     pop();
 }
 
-// Earned: solid gold edge, check mark and "EARNED". Locked: dashed edge, padlock and progress.
+// Earned: solid gold edge, check mark and "EARNED". Otherwise a dashed edge, and how far along it is.
 function drawAchievementCard(r, a, earned, day, progress) {
     const m = metrics();
     push();
@@ -6199,13 +6238,13 @@ function drawAchievementCard(r, a, earned, day, progress) {
     textStyle(BOLD);
     textAlign(LEFT, CENTER);
     fill(...UI.ink);
-    fitText(a.name, x, row(0.17), w, 16 * m.k);
+    fitText(a.name, x, row(0.14), w, 16 * m.k);
     textStyle(NORMAL);
     fill(...UI.soft);
-    fitText(a.text, x, row(0.44), w, 13 * m.k);
+    fitParagraph(a.text, { x, y: row(0.27), w, h: row(0.66) - row(0.27) }, 13 * m.k, 9, LEFT); // Two lines on a narrow card
 
     const full = earned ? a.target : progress;
-    const bar = { x, y: row(0.61), w, h: 6 * m.k };
+    const bar = { x, y: row(0.69), w, h: 5 * m.k };
     fill(8, 12, 10);
     rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
     if (full > 0) {
@@ -6213,11 +6252,16 @@ function drawAchievementCard(r, a, earned, day, progress) {
         rect(bar.x, bar.y, max(bar.h, bar.w * full / a.target), bar.h, bar.h / 2);
     }
     fill(...UI.ink);
-    const status = earned ? (Number.isFinite(day) ? `[done] EARNED • Day ${day}` : '[done] EARNED') : '[lock] LOCKED';
-    fitText(status, x, row(0.87), w * 0.52, 12 * m.k);
-    textAlign(RIGHT, CENTER);
-    const units = a.unit && a.unit.length > 1 ? ` ${a.unit}` : '';
-    fitText(`${achievementAmount(full, a)} / ${achievementAmount(a.target, a)}${units}`, x + w, row(0.87), w * 0.46, 12 * m.k);
+    const status = earned ? (Number.isFinite(day) ? `[done] EARNED • Day ${day}` : '[done] EARNED') : full > 0 ? `[recent] ${constrain(floor(full / a.target * 100), 1, 99)}%` : '[lock] NOT YET';
+    if (earned) fitText(status, x, row(0.89), w, 12 * m.k);
+    else { // The amount has first call on the room
+        const amount = `${achievementAmount(full, a)} / ${achievementAmount(a.target, a)}${a.unit && a.unit.length > 1 ? ` ${a.unit}` : ''}`;
+        textSize(10);
+        const share = wordsWidth(status) / (wordsWidth(status) + textWidth(amount) + 8);
+        fitText(status, x, row(0.89), w * share, 12 * m.k);
+        textAlign(RIGHT, CENTER);
+        fitText(amount, x + w, row(0.89), w * (1 - share) - 4, 12 * m.k);
+    }
     pop();
 }
 
@@ -7727,6 +7771,7 @@ function setupGrowingButtons(g) {
                 plant.treatPests();
                 actionDone('spray');
                 inv.pesticide -= 1;
+                if (plant.pests <= 0) recordAchievement({ pestsCleared: 1 }); // Saves the run too
             })
     ];
     if (growLocation === 'outdoor') {
@@ -7859,6 +7904,7 @@ function drawPlantDetails(plant, r) {
 
 function harvestPlant(plant) {
     actionDone('snip');
+    const full = plants.length > BASE_TRAYS; // Every tray in use, the fifth one too
     // FROST+ (see FROST above) passes on through this harvest's seeds. Seeds from a cross start without it.
     const frostPlus = plant.isFrostPlus();
     const mark = frostPlus ? { frostPlus: true } : {};
@@ -7926,6 +7972,7 @@ function harvestPlant(plant) {
         harvests: 1,
         [plant.location === 'indoor' ? 'indoorHarvests' : 'outdoorHarvests']: 1,
         frostHarvests: frostPlus ? 1 : 0,
+        fullHarvests: full ? 1 : 0,
         yieldTotal: plant.gender === 'female' ? plant.yield : 0
     });
 }
@@ -8208,14 +8255,15 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const payout = grams * (batch.price + premium);
     if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
     else batch.amount -= grams;
+    const filled = !!buyer && buyer.left >= 1 && buyer.left - grams < 1;
     if (buyer) {
         buyer.left -= grams;
-        if (buyer.left < 1) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
+        if (filled) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
     }
     player.money += payout;
     actionDone('sale');
     addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', batch.strain);
-    recordAchievement({ sales: 1, salesTotal: payout }); // Saves the cash, stock and order together
+    recordAchievement({ sales: 1, salesTotal: payout, premiumSales: buyer ? 1 : 0, ordersFilled: filled ? 1 : 0 }); // Saves the cash, stock and order together
     return true;
 }
 

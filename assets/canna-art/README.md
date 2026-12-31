@@ -18,4 +18,4 @@ No screen code changes. Transparent margins are cropped automatically. A strain 
 
 ## Adding achievement art
 
-The game cuts achievement medals from the atlas by frame ID. `lifetime-sales`, `lifetime-yield` and `max-lights` have no frame yet and show a drawn medal. To add them, extend the atlas and list the new IDs, rows and columns in the manifest.
+The game cuts achievement medals from the atlas by frame ID. Achievements without a `frame` in `ACHIEVEMENTS`, or with one that is not in the atlas such as `lifetime-sales`, `lifetime-yield` and `max-lights`, show a drawn medal with an icon. `canna-gold` shows its strain's badge. To add them, extend the atlas and list the new IDs, rows and columns in the manifest.
