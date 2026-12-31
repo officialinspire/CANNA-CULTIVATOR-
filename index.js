@@ -6125,20 +6125,27 @@ const MUSIC = {
     night: { file: 'gameplay.mp3', loop: [6.24, 102.24], gain: 0.86 }, // Until night has a track of its own
     oldTitle: { file: 'menu.mp3', loop: [6.58, 150.5799], gain: 0.74 }
 };
-const MUSIC_SETTLE_MS = 400; // A change must last this long, so passing through a screen changes nothing
-const MUSIC_HOLD_MS = 45000; // Days and weather pass in seconds, so a field track plays at least this long before another
+const MUSIC_SETTLE_MS = 250; // A change must last this long, so passing through a screen changes nothing
+const MUSIC_HOLD_MS = 45000; // Days and weather pass in seconds, so a field track is heard at least this long before another
+const MUSIC_BACK_MS = 15000; // And at least this long after coming back to it
 const FIELD_MUSIC = ['day', 'night', 'rain', 'frost'];
-const MUSIC_FADE = 0.5; // Time constant in seconds: about 2 seconds to cross over
-const MUSIC_KEEP_SECS = 360; // Decoded music held in memory, about 23 MB a minute
+// Seconds a level takes to change
+const MUSIC_HANDOFF = 1.2; // From one screen's track to another's
+const MUSIC_DRIFT = 3; // As the sky or the weather turns
+const MUSIC_DIM = 0.6; // For a pause, or the end of one
+const MUSIC_PAUSED = 0.45; // Level of the field's music while paused
+const MUSIC_KEEP_SECS = 500; // Decoded music held in memory, about 23 MB a minute: enough for the store's and the field's together
 const MUSIC_RETRY_MS = 60000; // Before asking again for a file that failed
 
 const musicFiles = {}; // name -> { audio, used, loading, failedAt }
-const musicVoices = {}; // name -> { source, gain, from, at, endAt } while audible. Never two of one track.
+// name -> { source, gain, from, at, endAt, ramp } while audible. Never two of one track.
+// ramp: { low, to, began, secs }, the level's last change
+const musicVoices = {};
 const musicSpot = {}; // name -> seconds, where it left off
 let musicWant = null; // What the game calls for now
 let musicWantAt = 0;
 let musicNow = null; // What is playing, which may be a spare
-let musicSince = 0; // When it started
+let fieldTrack = null; // { name, place, heard: milliseconds } the field's choice, kept while the player is in the store or a menu
 let musicBus = null; // Volume and ducking, for all tracks together
 let musicLevel = -1; // Last sent to musicBus
 let musicDuckUntil = 0;
@@ -6151,12 +6158,28 @@ function fieldMusic() {
     return skyPhase() === 'night' ? 'night' : 'day';
 }
 
+// The field's track, held long enough to be music. The sky turns every few seconds, and a visit to the
+// store must not change what the player comes back to.
+function heldFieldMusic() {
+    const suits = fieldMusic();
+    if (!fieldTrack || fieldTrack.place !== growLocation || (fieldTrack.heard >= MUSIC_HOLD_MS && fieldTrack.name !== suits)) {
+        fieldTrack = { name: suits, place: growLocation, heard: 0 };
+    }
+    return fieldTrack.name;
+}
+
 function musicForScreen() {
     if (gameState === 'openingCredits') return null; // The intro has its own sound
-    if (gameState === 'titleScreen') return 'title';
-    if (['strainSelect', 'strainList', 'hybridization'].includes(gameState)) return 'menus';
     // Time holds while paused, and so does the track
-    if (['growing', 'shop', 'seedSelect', 'paused', 'photo'].includes(gameState)) return fieldMusic();
+    if (['growing', 'seedSelect', 'paused', 'photo'].includes(gameState)) return heldFieldMusic();
+    if (gameState === 'titleScreen') {
+        fieldTrack = null; // The next game chooses afresh
+        return 'title';
+    }
+    if (['strainSelect', 'strainList', 'hybridization', 'shop'].includes(gameState)) {
+        if (fieldTrack) fieldTrack.heard = min(fieldTrack.heard, MUSIC_HOLD_MS - MUSIC_BACK_MS);
+        return 'menus';
+    }
     return musicWant; // Settings and the like keep what they were opened over
 }
 
@@ -6208,12 +6231,38 @@ function trimMusic() {
     }
 }
 
+// How loud a track should be on this screen. Settings plays it in full, for judging the volume by.
+function musicGain(name) {
+    return MUSIC[name].gain * (gamePaused && gameState !== 'settings' && FIELD_MUSIC.includes(name) ? MUSIC_PAUSED : 1);
+}
+
+// The level a voice has reached. Worked out, as browsers differ in what they report during a ramp.
+function musicLevelAt({ ramp }, now) {
+    return ramp.low + (ramp.to - ramp.low) * rampShape(ramp, constrain((now - ramp.began) / ramp.secs, 0, 1));
+}
+
+// A rise and a fall together keep the loudness even: the squares of the two sum to one
+function rampShape({ low, to }, t) {
+    return to > low ? sin(t * HALF_PI) : 1 - cos(t * HALF_PI);
+}
+
+// Take a voice from wherever it is to a new level. Nothing is ever heard to jump, however soon the
+// last change was.
+function rampMusic(voice, to, secs, now) {
+    const { gain } = voice;
+    const ramp = voice.ramp = { low: musicLevelAt(voice, now), to, began: now, secs };
+    gain.cancelScheduledValues(0);
+    gain.setValueAtTime(ramp.low, now);
+    for (let i = 1; i <= 12; i++) gain.linearRampToValueAtTime(ramp.low + (to - ramp.low) * rampShape(ramp, i / 12), now + secs * i / 12);
+}
+
 function startMusic(name, ctx) {
     const now = ctx.currentTime;
+    const secs = FIELD_MUSIC.includes(name) && FIELD_MUSIC.includes(musicNow) ? MUSIC_DRIFT : MUSIC_HANDOFF;
     // The outgoing track fades. Any that were still fading before it go at once, so no more than
     // two are ever heard however fast things change.
     for (let other in musicVoices) {
-        if (other === musicNow) fadeMusic(other, ctx, MUSIC_FADE);
+        if (other === musicNow) fadeMusic(other, ctx, secs);
         else if (other !== name) dropMusic(other, ctx);
     }
     let voice = musicVoices[name];
@@ -6230,21 +6279,18 @@ function startMusic(name, ctx) {
         source.onended = () => gain.disconnect();
         const from = musicSpot[name] || 0;
         source.start(0, from);
-        voice = musicVoices[name] = { source, gain: gain.gain, from, at: now };
+        voice = musicVoices[name] = { source, gain: gain.gain, from, at: now, ramp: { low: 0, to: 0, began: now, secs } };
     }
     voice.endAt = 0;
-    voice.gain.cancelScheduledValues(now);
-    voice.gain.setTargetAtTime(MUSIC[name].gain, now, MUSIC_FADE);
+    rampMusic(voice, musicGain(name), secs, now);
     musicNow = name;
-    musicSince = performance.now();
 }
 
-function fadeMusic(name, ctx, ease) {
+function fadeMusic(name, ctx, secs) {
     const voice = musicVoices[name], now = ctx.currentTime;
-    const endAt = now + ease * 5;
+    const endAt = now + secs;
     if (voice.endAt && voice.endAt <= endAt) return; // Already on its way
-    voice.gain.cancelScheduledValues(now);
-    voice.gain.setTargetAtTime(0, now, ease);
+    rampMusic(voice, 0, secs, now);
     voice.endAt = endAt;
 }
 
@@ -6259,7 +6305,7 @@ function endMusic(name, ctx, at = ctx.currentTime) {
 }
 
 function dropMusic(name, ctx) {
-    fadeMusic(name, ctx, 0.04); // Just enough not to click
+    fadeMusic(name, ctx, 0.15); // Just enough not to click
     endMusic(name, ctx, ctx.currentTime + 0.2);
 }
 
@@ -6279,6 +6325,7 @@ function updateMusic() {
     if (!audioLoaded || document.hidden) return;
     if (!audioSettings.musicEnabled || want === null) {
         if (musicNow) stopMusic(getAudioContext());
+        fieldTrack = null; // Whatever suits when it is turned on again
         if (audioSettings.musicEnabled) loadMusic('title'); // Ready for when the intro ends
         return;
     }
@@ -6304,12 +6351,15 @@ function updateMusic() {
         const { endAt } = musicVoices[name];
         if (endAt && ctx.currentTime >= endAt) endMusic(name, ctx);
     }
-    if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
-    // After the hold, whatever suits the field at that moment comes next
-    const held = performance.now() - musicSince < MUSIC_HOLD_MS;
-    if (held && FIELD_MUSIC.includes(musicNow) && FIELD_MUSIC.includes(want)) return;
-    const name = readyMusic(want);
+    if (musicNow) {
+        const voice = musicVoices[musicNow], level = musicGain(musicNow);
+        if (voice.ramp.to !== level) rampMusic(voice, level, MUSIC_DIM, ctx.currentTime);
+    }
+    if (fieldTrack && !gamePaused && want === fieldTrack.name) fieldTrack.heard += min(deltaTime, 100);
+
+    const name = readyMusic(want); // Asked for at once. The track before it plays on until it is there.
     if (name) musicFiles[name].used = performance.now();
+    if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
     if (name && name !== musicNow) startMusic(name, ctx);
     trimMusic();
 }
