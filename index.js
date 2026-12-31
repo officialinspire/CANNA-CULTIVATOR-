@@ -1,5 +1,5 @@
 // === GAME STATE ===
-let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData
+let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData, photo
 const newPlayer = () => ({
     money: 500,
     inventory: {
@@ -836,7 +836,7 @@ const sprays = new WeakMap(); // Plant -> { before, after, at }: a treatment bei
 
 function sprayOn(plant) {
     const spray = sprays.get(plant);
-    const share = spray ? (millis() - spray.at) / SPRAY_MS : 1;
+    const share = spray ? ((photo ? photo.at : millis()) - spray.at) / SPRAY_MS : 1;
     return share < 1 ? { ...spray, share } : null;
 }
 
@@ -4748,7 +4748,7 @@ class Plant {
         const budget = fxBudget();
         const light = plantLight(this.location);
         const lit = light.x < 0 ? -1 : 1;
-        const t = reducedMotion.matches ? 0 : millis() / 1000;
+        const t = reducedMotion.matches ? 0 : (photo ? photo.at : millis()) / 1000;
 
         // Gentle sway: nothing at the soil, most at the tip, never wider than the leaves reach
         const reach = this.width * (this.location === 'outdoor' ? 0.06 : 0.035);
@@ -4763,7 +4763,7 @@ class Plant {
         scale(this.viewScale);
 
         // Selection highlight with glow
-        if (this.selected) {
+        if (this.selected && gameState !== 'photo') {
             noFill();
             stroke(255, 255, 100, 200);
             strokeWeight(4);
@@ -5135,32 +5135,8 @@ class Plant {
     }
 
     drawLabels(cues) {
-        // Labels stay at a readable size whatever the plant is scaled to
+        // They stay at a readable size whatever the plant is scaled to
         const unit = this.labelH / 44;
-        push();
-        translate(0, 26 * this.viewScale);
-        this.drawHealthBar(min(60 * unit, this.slotW - 10), 8 * unit);
-        fill(255, 255, 255, 230);
-        stroke(20, 14, 10, 190); // Keeps the words clear of snow, fog and splashes
-        strokeWeight(2.5 * unit);
-        strokeJoin(ROUND);
-        textFont(UI_FONT);
-        textAlign(CENTER, CENTER);
-        fitText(this.stage.toUpperCase(), 0, 19 * unit, this.slotW - 6, 11 * unit);
-        fill(...(this.gender === 'female' ? [255, 150, 200] : [150, 150, 255]));
-        const name = `${this.gender === 'female' ? '♀' : '♂'} ${this.strain}`;
-        const nameW = this.slotW - 6;
-        textSize(9);
-        if (textWidth(name) <= nameW) fitText(name, 0, 33 * unit, nameW, 11 * unit);
-        else {
-            // Too long for one readable line: break at the space nearest the middle
-            const spaces = [...name].flatMap((ch, i) => ch === ' ' && i > 1 ? [i] : []);
-            const cut = spaces.sort((a, b) => abs(a - name.length / 2) - abs(b - name.length / 2))[0] || name.length;
-            fitText(name.slice(0, cut), 0, 29 * unit, nameW, 9 * unit);
-            fitText(name.slice(cut + 1), 0, 38.5 * unit, nameW, 9 * unit);
-        }
-        pop();
-
         // Worded tags, so no state depends on colour or movement alone
         const tags = [];
         if (mishapScene && mishapScene.plant === this) tags.push(['[bite] NIBBLED', [232, 150, 84], [44, 18, 0]]);
@@ -5199,31 +5175,12 @@ class Plant {
         });
     }
 
-    drawHealthBar(barWidth, barHeight) {
-        // Background
-        fill(50);
-        noStroke();
-        rect(-barWidth / 2, 2, barWidth, barHeight, 2);
-
-        // Health
-        let healthColor = this.health > 70 ? [100, 255, 100] :
-                         this.health > 40 ? [255, 255, 100] : [255, 100, 100];
-        fill(healthColor[0], healthColor[1], healthColor[2]);
-        rect(-barWidth / 2, 2, (barWidth * this.health) / 100, barHeight, 2);
-
-        // Border
-        noFill();
-        stroke(255);
-        strokeWeight(1);
-        rect(-barWidth / 2, 2, barWidth, barHeight, 2);
-    }
-
     // Widest reach of pot and leaves either side of the stem, unscaled
     halfWidth() {
         return this.width * 1.3 + 17;
     }
 
-    // On-screen box of the plant and its labels; this is also the hit area
+    // On-screen box of the plant down to the foot of its place in the tray strip; this is also the hit area
     bounds() {
         const w = min(this.slotW, max(48, this.halfWidth() * 2 * this.viewScale));
         const top = this.y - (this.height + 20) * this.viewScale;
@@ -5298,6 +5255,7 @@ const MENU_ICONS = {
     outdoor: 'M12 2.5A5 5 0 0 1 16.5 6.2A4 4 0 0 1 15.5 14H8.5A4 4 0 0 1 7.5 6.2A5 5 0 0 1 12 2.5Z|M2.5 20.5H21.5M12 20.5V9.5M12 13.5L9 11',
     menu: '|M13 3.5H4.5V20.5H13M10 12H21M17 7.5L21.5 12L17 16.5',
     // Moving about
+    photo: 'M3 7.5H7.5L9 5H15L16.5 7.5H21V19H3Z|M12 9.5A3.5 3.5 0 1 1 12 16.5A3.5 3.5 0 1 1 12 9.5Z',
     pause: '|M8 4.5V19.5M16 4.5V19.5',
     play: 'M7 3.5L20 12L7 20.5Z|',
     back: '|M20.5 12H4M10.5 5.5L4 12L10.5 18.5',
@@ -6198,7 +6156,7 @@ function musicForScreen() {
     if (gameState === 'titleScreen') return 'title';
     if (['strainSelect', 'strainList', 'hybridization'].includes(gameState)) return 'menus';
     // Time holds while paused, and so does the track
-    if (['growing', 'shop', 'seedSelect', 'paused'].includes(gameState)) return fieldMusic();
+    if (['growing', 'shop', 'seedSelect', 'paused', 'photo'].includes(gameState)) return fieldMusic();
     return musicWant; // Settings and the like keep what they were opened over
 }
 
@@ -8409,6 +8367,8 @@ function drawFrame() {
         drawShop();
     } else if (gameState === 'paused') {
         drawPauseMenu();
+    } else if (gameState === 'photo') {
+        drawPhotoView();
     } else if (gameState === 'settings') {
         drawSettingsMenu();
     } else if (gameState === 'saveData') {
@@ -8447,7 +8407,7 @@ let fadeLeft = 0;
 
 function beginTransition(from) {
     // Pausing and resuming already shade or clear the field themselves
-    const pausing = [from, gameState].every(state => state === 'growing' || state === 'paused');
+    const pausing = [from, gameState].every(state => ['growing', 'paused', 'photo'].includes(state));
     fadeLeft = reducedMotion.matches || pausing ? 0 : FADE_MS;
 }
 
@@ -9405,6 +9365,10 @@ function drawPlantStats(stats, r, cols, boxed = false) {
 // the field, split into a plant area and a reserved plant-details panel.
 function growingLayout() {
     const m = metrics();
+    if (gameState === 'photo') { // The whole window is the field
+        const field = { x: 0, y: 0, w: width, h: height };
+        return { hudH: 0, controlsH: 0, controlsY: height, field, plantArea: field };
+    }
     const row = m.btn + 6;
     const hudH = row + (m.portrait ? 42 * m.k : 0);
     const pause = { x: width - 56 * m.k - m.pad, y: 3, w: 56 * m.k, h: m.btn };
@@ -9478,6 +9442,7 @@ function drawGrowingScreen() {
     drawMishap();
     drawSceneLight(g.field);
     drawMishapLight(g.field);
+    if (gameState === 'photo') return; // Only the picture
     for (let plant of plants) {
         push();
         translate(plant.x, plant.y);
@@ -9485,6 +9450,7 @@ function drawGrowingScreen() {
         pop();
     }
 
+    drawTrayStrip();
     drawTopUI(g);
     drawPlantDetails(selectedPlant, g.details);
     drawControlPanel(g);
@@ -9548,6 +9514,134 @@ function drawTopUI(g) {
     }
 }
 
+// === TRAY STRIP ===
+// A card under each pot with its strain, its health and the one thing most worth knowing. It has the
+// band that is kept clear below the pots, as wide as the tray's own slot, so it always fits however
+// many trays there are, and takes nothing from the field or the care buttons.
+const TRAY_WORDS = { water: 'Water', nitrogen: 'Feed N', phosphorus: 'Feed P', potassium: 'Feed K', warm: 'Frost' };
+const TRAY_TAB = { water: 'status', nitrogen: 'status', phosphorus: 'status', potassium: 'status', pesticide: 'stats', warm: 'stats' }; // Which shows it
+
+// { words: the same thing, longest first, tint, solid }
+function trayState(plant) {
+    const { action, level, title } = plantNeed(plant);
+    if (level === 'ready') return { words: ['Ready to harvest', 'Ready'], tint: UI.mint, solid: true };
+    const tint = level === 'urgent' ? UI.warn : UI.amber, solid = level === 'urgent';
+    if (action === 'pesticide' || (level === 'fine' && plant.pests > 0)) {
+        const share = pestPercent(plant.pests);
+        return { words: [`Pests ${share}`, `[pests] ${share}`, '[pests]'], tint: action ? tint : UI.soft, solid };
+    }
+    if (level !== 'fine') return { words: [action === 'warm' ? 'Frost damage' : title, TRAY_WORDS[action], `[${action === 'warm' ? 'frost' : action}]`], tint, solid };
+    const word = `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
+    return { words: [`${word} ${plantProgress(plant)}%`, word, 'Fine'], tint: UI.ink, solid: false };
+}
+
+function trayCard(plant) {
+    const unit = plant.labelH / 44;
+    const w = min(plant.slotW - 3, 190 * unit);
+    return { x: plant.x - w / 2, y: plant.y + 26 * plant.viewScale + unit, w, h: plant.labelH - 3 * unit, unit };
+}
+
+function drawTrayStrip() {
+    push();
+    textFont(UI_FONT);
+    for (let plant of plants) {
+        const { x, y, w, h, unit } = trayCard(plant);
+        const { words, tint, solid } = trayState(plant);
+        const chosen = plant === selectedPlant;
+        const narrow = w < 130 * unit;
+        noStroke();
+        fill(...(chosen ? UI.raised : UI.surface), 240);
+        stroke(...(chosen ? UI.mint : solid ? tint : UI.edge));
+        strokeWeight(chosen ? 2.5 : 1.5);
+        rect(x + 1, y + 1, w - 2, h - 2, 8);
+        noStroke();
+
+        // Health, along the foot
+        const inset = 6 * unit, barH = 4 * unit, barY = y + h - barH - 4 * unit, barW = w - inset * 2;
+        fill(...UI.bg);
+        rect(x + inset, barY, barW, barH, 2);
+        fill(...(plant.health > 70 ? [100, 235, 120] : plant.health > 40 ? [250, 225, 90] : [255, 105, 95]));
+        rect(x + inset, barY, barW * plant.health / 100, barH, 2);
+
+        const top = y + 3 * unit, bodyH = barY - top - 1 * unit;
+        const badge = narrow ? 18 * unit : bodyH;
+        drawStrainBadge(plant.strain, x + inset * 0.7 + badge / 2, top + badge / 2, badge, plant.isFrostPlus());
+        const left = x + inset * 0.7 + badge + 4 * unit, right = x + w - 4 * unit;
+        const first = top + (narrow ? badge / 2 : bodyH * 0.3), second = narrow ? top + badge + (bodyH - badge) / 2 : top + bodyH * 0.77;
+        textAlign(CENTER, CENTER);
+        textStyle(BOLD);
+        if (solid) {
+            fill(...tint);
+            rect(left - 1, first - 8 * unit, right - left + 2, 16 * unit, 5);
+        }
+        fill(...(solid ? [20, 20, 12] : tint));
+        textSize(10 * unit);
+        const word = words.find(w => wordsWidth(w) <= right - left - 4) || words[words.length - 1];
+        fitText(word, (left + right) / 2, first + 0.5, right - left - 4, 12.5 * unit, 8.5);
+        textStyle(NORMAL);
+        fill(...(plant.gender === 'female' ? [255, 170, 210] : [170, 175, 255]));
+        const name = `${plant.gender === 'female' ? '♀' : '♂'} ${plant.strain}`;
+        if (narrow) fitText(name, x + w / 2, second, w - 7, 10 * unit, 8.5);
+        else fitText(name, (left + right) / 2, second, right - left, 11 * unit);
+    }
+    pop();
+}
+
+// Over what drawTrayStrip() draws. The plants themselves can be pressed as well: see handlePress().
+function trayButtons() {
+    return plants.map((plant, i) => {
+        const { x, y, w, h } = trayCard(plant);
+        const btn = new Button(x, y, w, h, plant.strain, () => {
+            selectPlant(plant);
+            plantTab = TRAY_TAB[plantNeed(plant).action] || plantTab; // Open where its state is shown
+        }, 'quiet', 'plant-slot-' + i);
+        btn.ghost = true;
+        return btn;
+    });
+}
+
+// === PHOTO VIEW ===
+// The field or the barn alone, filling the window, held still for a screenshot. The game stays paused,
+// and nothing about it changes: the plant that was selected still is.
+const PHOTO_HINT_MS = 2600;
+let photo = null; // While it is open: { at: the moment it holds, left: of the hint, in milliseconds }
+
+function openPhotoView() {
+    playButtonSFX('confirm');
+    photo = { at: millis(), left: PHOTO_HINT_MS };
+    gameState = 'photo';
+}
+
+function drawPhotoView() {
+    drawGrowingScreen();
+    toastZone = null; // Messages wait
+    const close = new Button(0, 0, width, height, 'Back to the pause menu', () => {
+        playButtonSFX('close');
+        photo = null;
+        gameState = 'paused';
+    }, 'quiet', 'escape');
+    close.display = () => {}; // All of the window, and nothing to see
+    buttons = [close];
+    focusId = 'escape'; // So Enter and Space go back too
+    focusState = gameState;
+
+    if (photo.left <= 0) return;
+    const m = metrics();
+    push();
+    drawingContext.globalAlpha = reducedMotion.matches ? 1 : min(1, photo.left / 400);
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textSize(15 * m.k);
+    const hint = '[photo] Tap or press Escape to go back';
+    const w = min(width - m.pad * 2, wordsWidth(hint) + 32 * m.k), h = 40 * m.k;
+    drawCard({ x: (width - w) / 2, y: height - h - m.pad * 2, w, h }, [...UI.bg, 225]);
+    fill(...UI.ink);
+    textAlign(CENTER, CENTER);
+    fitText(hint, width / 2, height - h / 2 - m.pad * 2, w - 16 * m.k, 15 * m.k);
+    pop();
+    photo.left -= min(deltaTime, 100);
+}
+
 function drawControlPanel(g) {
     const m = metrics();
     push();
@@ -9570,7 +9664,7 @@ function setupGrowingButtons(g) {
     const plant = selectedPlant;
     const need = plant && plantNeed(plant);
     const growing = plants.length;
-    buttons = [];
+    buttons = trayButtons();
 
     buttons.push(new Button(g.pause.x, g.pause.y, g.pause.w, g.pause.h, '[pause] Pause', () => {
         playButtonSFX();
@@ -10558,6 +10652,7 @@ function drawPauseMenu() {
             gamePaused = false;
         }],
         ['save', '[save] Save game', 'secondary', requestSave],
+        ['photo', '[photo] Photo View', 'secondary', openPhotoView],
         ['strains', '[journal] Field Journal', 'secondary', () => {
             playButtonSFX();
             previousGameState = 'paused';
@@ -10580,17 +10675,17 @@ function drawPauseMenu() {
         ['menu', '[menu] Main menu', 'quiet', requestQuit]
     ];
 
-    const cols = m.short ? 2 : 1;
-    const wide = cols === 2 && entries.length % 2 === 1; // Resume takes a whole row
+    const cols = m.short ? 3 : 1;
+    const spare = (cols - entries.length % cols) % cols; // Resume takes what would be left over
     const rows = ceil(entries.length / cols);
-    const inner = drawPanel((cols === 2 ? 560 : 400) * m.k, (cols === 2 ? 300 + max(0, rows - 4) * 52 : 470 + (entries.length - 7) * 54) * m.k);
+    const inner = drawPanel((cols > 1 ? 640 : 400) * m.k, (cols > 1 ? 300 : 470 + (entries.length - 7) * 54) * m.k);
     const area = drawHeader('Paused', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
     buttons = entries.map(([id, label, look, action, dimmed], i) => {
-        const cell = wide && i > 0 ? i + 1 : i;
+        const cell = i > 0 ? i + spare : 0;
         const btn = new Button(area.x + (cell % cols) * (w + m.gap), area.y + floor(cell / cols) * (h + m.gap),
-            wide && i === 0 ? area.w : w, h, label, action, look, id);
+            i === 0 ? w + spare * (w + m.gap) : w, h, label, action, look, id);
         btn.dimmed = btn.locked = !!dimmed;
         return btn;
     });
@@ -11783,13 +11878,7 @@ function selectPlant(plant) {
 
 // Everything the keyboard can reach on the current screen
 function focusTargets() {
-    const targets = buttons.filter(b => b.enabled);
-    if (gameState === 'growing' && !modal) {
-        plants.forEach((plant, i) => targets.unshift({
-            id: 'plant-slot-' + i, ...plant.bounds(), action: () => selectPlant(plant)
-        }));
-    }
-    return targets;
+    return buttons.filter(b => b.enabled);
 }
 
 function handleKey(e) {
@@ -11837,7 +11926,7 @@ function handleKey(e) {
 }
 
 function drawFocusRing() {
-    if (!focusVisible || focusId === null || focusState !== gameState) return;
+    if (!focusVisible || focusId === null || focusState !== gameState || gameState === 'photo') return;
     const t = focusTargets().find(t => t.id === focusId);
     if (!t) return;
     push();
