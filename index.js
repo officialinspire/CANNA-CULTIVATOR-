@@ -8292,10 +8292,13 @@ function leaveNotifications(earlier) {
         (gameState !== 'titleScreen' && (isAlert(n) || (n.type !== 'error' && n.seen > 0))));
 }
 
-// Warnings come first, then the answer to a refused press, then the rest in order
+// Warnings come first, each to its end and in order. The answer to a refused press comes next, or
+// before a warning that has been seen for long enough. Then the rest in order.
 function toastRank(n) {
-    if (isWarning(n)) return n.seen < TOAST.settled ? 3 : 1;
-    return n.type === 'error' ? 2 : 0;
+    if (isWarning(n)) return 2;
+    if (n.type !== 'error') return 0;
+    const warning = notifications.find(isWarning);
+    return warning && warning.seen < TOAST.settled ? 1 : 3;
 }
 
 // Move the messages' clocks on and choose those to show
