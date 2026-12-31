@@ -127,7 +127,7 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 2. 🌱 **Feed N** - 5 nitrogen, +30%
 3. 🌸 **Feed P** - 5 phosphorus, +30%
 4. 🍌 **Feed K** - 5 potassium, +30%
-5. 🔫 **Spray** - 1 pest spray, −50% pests
+5. 🔫 **Spray** - 1 pest spray, −50% pests. Pests are Light up to 20%, Medium up to 40%, Heavy up to 70%, then Severe; you are told when they appear or get a step worse, and more insects show on the plant
 6. 🔥 **Warm** (outdoor only) - Treat frost damage, free
 
 ### Management buttons:
