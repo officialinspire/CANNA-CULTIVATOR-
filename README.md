@@ -130,6 +130,7 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 
 ### UI Enhancements:
 - **Top bar**: cash, day and phase, weather (outdoor) or grow light and reservoir (indoor), messages, Pause
+- **Tray strip**: a card under each pot with the strain's badge, its health and the one thing most worth knowing, such as Needs water, Pests 55% or Ready. Tap a card, or the plant itself, to select it. A card opens the plant panel on the stats its state is about
 - **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels with a bar each (the notch is the least the plant needs, and what was just added lights up), with a Stats button for the rest on small screens
 - **Frost damage %** in the plant details
 - **FROST+** badge for resistant plants
@@ -153,6 +154,9 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 
 An action that would do nothing, such as watering a full plant, is refused and costs nothing.
 On very narrow screens, **More** pages through the care buttons.
+
+### Photo View (pause menu):
+Hides every bar, label and message, and fills the window with the field or the barn, held still. A short hint shows first; wait for it to go, then take your screenshot. Tap anywhere or press Escape to go back to the pause menu, with the same plant selected.
 
 ### Farm Store:
 - **Supplies**: what you have, the pack size and the price
