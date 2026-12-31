@@ -106,8 +106,8 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - **Enhanced trichomes** on harvest-ready buds
 
 ### UI Enhancements:
-- **Top bar**: cash, day and phase, weather (outdoor) or grow light (indoor), messages, Pause
-- **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels, with a Stats button for the rest on small screens
+- **Top bar**: cash, day and phase, weather (outdoor) or grow light and reservoir (indoor), messages, Pause
+- **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels with a bar each (the notch is the least the plant needs, and what was just added lights up), with a Stats button for the rest on small screens
 - **Frost damage %** in the plant details
 - **FROST+** badge for resistant plants
 - **Care and management buttons in separate groups**, each showing its cost or why it cannot be used
@@ -121,6 +121,7 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 4. 🍌 **Feed K** - 5 potassium, +30%
 5. 🔫 **Spray** - 1 pest spray, −50% pests. Pests are Light up to 20%, Medium up to 40%, Heavy up to 70%, then Severe; you are told when they appear or get a step worse, and more insects show on the plant
 6. 🔥 **Warm** (outdoor only) - Treat frost damage, free
+7. 🛢️ **Refill** (indoor, with a reservoir) - Move water from your stock into the reservoir
 
 ### Management buttons:
 1. ✂️ **Harvest** - Turns amber when the selected plant is ready
@@ -133,10 +134,25 @@ On very narrow screens, **More** pages through the care buttons.
 ### Farm Store:
 - **Supplies**: what you have, the pack size and the price
 - **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
-- **Upgrades**: each is bought once. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed. The *fifth tray* ($15,000) lets you grow five plants at once instead of four, indoors and outdoors
+- **Upgrades**: each is bought once. The barn's own three are under **Indoor upgrades** below. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed. The *fifth tray* ($15,000) lets you grow five plants at once instead of four, indoors and outdoors
 - **Market**: the Harvest Market. The base buyer takes any harvest at its normal price, with no limit. Sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
-  - Two more buyers at a time each want one thing: high quality, a strain you have unlocked, or FROST+. They pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
+  - Two more buyers are open at a time, out of four: *Top Shelf Co.* wants high quality, *Strain Hunter* a strain you have unlocked, *Frost Cellar* FROST+, and *Lamplight Co.* a harvest **grown indoors** at 85%, 90% or 95% quality or more, for $3, $5 or $7 a gram extra. They all pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer
+
+  - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Lamplight Co.
+
+### Indoor upgrades:
+| Upgrade | Price | What it does | Water |
+|---------|-------|--------------|-------|
+| **Better lights** | $200 | Grow light power 150%, and indoor plants grow 25% faster | Uses none |
+| **Water reservoir** | $1,500 | Waters any indoor plant that falls under 60% | Holds 200. 10 units give +30%, as by hand |
+| **Drip feed** (needs the reservoir) | $6,000 | Keeps indoor plants at 85% water and 88% N, P and K, for better quality | 1 unit gives +3%, from the reservoir. 1 N, P or K from your stock gives +6%, as by hand |
+
+- The reservoir starts empty. **Refill** fills it from the water you own, and the water in it is no longer in your stock
+- It turns amber under 40 and tells you when it is empty. Then watering and the drip feed both stop until you refill it. The drip feed also names any feed you have run out of
+- Nothing is watered or fed while the game is paused, in a menu or outdoors, and you can always care for plants by hand
+- A crop of four uses about 220 water and 260 feed with the drip feed
+- Pests come indoors too, about 40% less often than outdoors. Neither upgrade treats them
 
 ### Genetics Lab (pause menu):
 - Put two harvest-stage plants in the parent slots. One is enough to see every strain it can make.
@@ -148,7 +164,8 @@ On very narrow screens, **More** pages through the care buttons.
 ### Field Journal (title or pause menu):
 - **Collection**: all 37 strains, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
-- **Recent Activity**: your last 30 crosses, first FROST+ harvests and filled market orders
+- **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
+- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal and filled market orders
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
 **Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
@@ -175,6 +192,7 @@ On very narrow screens, **More** pages through the care buttons.
 - Spray bottle watering: **50% cheaper** (5 vs 10 water)
 - Frost-resistant weed: **Extra $5/gram**
 - Light upgrade: **$200** for 150% power and 25% faster growth indoors
+- Water reservoir: **$1,500**. Drip feed: **$6,000**
 - Frost cover: **$150**, halves frost damage outdoors
 - Balanced resource costs
 
@@ -183,7 +201,7 @@ On very narrow screens, **More** pages through the care buttons.
 ### Indoor Growing:
 1. **Keep lights ON** - Plants can't grow in darkness
 2. **Use spray bottle** - Save money on water
-3. **Upgrade lights early** - Better growth = bigger yields
+3. **Upgrade lights early** - Better growth = bigger yields. The reservoir and the drip feed come next
 4. **No weather worries** - Consistent environment
 
 ### Outdoor Growing:

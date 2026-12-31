@@ -14,12 +14,15 @@ const newPlayer = () => ({
         water: 100,
         lights: { type: 'basic', power: 100 },
         frostCover: false,
-        extraTray: false
+        extraTray: false,
+        reservoir: false,
+        tank: 0, // Water in the reservoir, apart from the stock above
+        dripFeed: false
     },
-    harvestedWeed: [], // Batches: {id, strain, amount, quality, price}. An id is never used twice in a run
+    harvestedWeed: [], // Batches: {id, strain, amount, quality, price, location}. An id is never used twice in a run
     nextBatch: 1,
     market: [], // Harvest Market orders that are open now. See refreshMarket()
-    journal: { pin: null, log: [] }, // See FIELD JOURNAL
+    journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -2612,6 +2615,8 @@ function workshopPlan() {
         front: feet + 7 * k, // The bench's near edge. Labels are on the dark boards below it.
         lamp: max(beamFoot + 17 * k, feet - 300 * k), // The lamps' lower edge
         led: player.inventory.lights.power >= 150,
+        reservoir: player.inventory.reservoir, drip: player.inventory.dripFeed,
+        water: ceil(player.inventory.tank / RESERVOIR.holds * 20) / 20, // How full the tank is drawn
         window: { x: (area - ww) / 2, y: sill - wh, w: ww, h: wh }
     };
 }
@@ -3049,6 +3054,103 @@ function paintTray(ctx, p, i) {
     for (let side of [-1, 1]) discs(ctx, [[x + side * (half - 5 * k), lip + 3.4 * k, 1.4 * k]]);
 }
 
+// --- Watering ---
+// The reservoir: a tank with a window in its side that shows the water, on the free end of the bench,
+// or on a shelf by the window in portrait. A hose runs from it along the back of the bench with a
+// tap at every tray. The drip feed adds bottles of N, P and K, and a stake that bends over each pot.
+const FEED_COLOURS = { nitrogen: [104, 176, 92], phosphorus: [196, 110, 170], potassium: [226, 160, 62] };
+function tankPlace(p) {
+    const { k, area, w, window: win } = p;
+    if (area < w) {
+        const h = min(74 * k, p.feet - p.beamFoot - 22 * k);
+        return { x: area + 20 * k, y: p.feet - 2 * k - h, w: 52 * k, h };
+    }
+    const x = win.x + win.w + 13 * k, wide = min(46 * k, w - x - 14 * k);
+    return { x: x + (w - 12 * k - x - wide) / 2, y: p.lamp + 12 * k, w: wide, h: min(58 * k, (p.drawers - p.lamp) * 0.3), shelf: true };
+}
+
+function paintWatering(ctx, p) {
+    const { k, slotW, bench, feet } = p;
+    const t = tankPlace(p);
+    const hose = p.drip ? [96, 170, 120] : [44, 58, 54];
+    const y = bench + 2.5 * k;
+    const pipe = (colour, width, ...points) => {
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        points.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+        ctx.stroke();
+    };
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const out = [t.x + t.w * (t.shelf ? 0.5 : 0.12), t.y + t.h - 5 * k];
+    const run = [[slotW * 0.5 - 20 * k, y], [out[0], y], out];
+    pipe('rgba(14, 8, 5, 0.5)', 4.5 * k, ...run.map(([px, py]) => [px + k, py + 2 * k]));
+    pipe(toned(hose, 0.75), 4 * k, ...run);
+    pipe(toned(hose, 1.25), 1.2 * k, ...run.map(([px, py]) => [px, py - 0.8 * k]));
+    for (let i = 0; i < p.slots; i++) {
+        const x = slotW * (i + 0.5), side = min(slotW * 0.4, 50 * k);
+        ctx.fillStyle = toned(BRASS, 1.05); // The tap
+        ctx.fillRect(x - side - 2.5 * k, y - 3 * k, 5 * k, 7 * k);
+        if (!p.drip) continue;
+        const top = feet - 46 * k;
+        ctx.strokeStyle = toned(hose, 1.1);
+        ctx.lineWidth = 2.4 * k;
+        ctx.beginPath();
+        ctx.moveTo(x - side, y);
+        ctx.lineTo(x - side, top + 8 * k);
+        ctx.quadraticCurveTo(x - side, top, x - side + 9 * k, top);
+        ctx.lineTo(x - side + 16 * k, top + 4 * k);
+        ctx.stroke();
+        if (p.water > 0) {
+            ctx.fillStyle = 'rgb(150, 214, 240)';
+            discs(ctx, [[x - side + 17 * k, top + 9 * k, 2 * k, 1.4]]);
+        }
+    }
+
+    // The tank
+    ctx.fillStyle = 'rgba(12, 7, 4, 0.45)';
+    if (t.shelf) ctx.fillRect(t.x - 5 * k, t.y + t.h + 3 * k, t.w + 12 * k, 4 * k);
+    else discs(ctx, [[t.x + t.w / 2 + 3 * k, t.y + t.h, t.w * 0.62, 0.12]]);
+    if (t.shelf) {
+        ctx.fillStyle = toned(WOOD.beam, 1.25);
+        ctx.fillRect(t.x - 6 * k, t.y + t.h - k, t.w + 12 * k, 4 * k);
+    }
+    const body = ctx.createLinearGradient(t.x, 0, t.x + t.w, 0);
+    [[0, 0.6], [0.25, 1.25], [0.6, 0.95], [1, 0.5]].forEach(([at, by]) => body.addColorStop(at, toned([92, 134, 140], by)));
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.roundRect(t.x, t.y, t.w, t.h, 5 * k);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(16, 26, 28, 0.5)';
+    for (let at of [0.1, 0.86]) ctx.fillRect(t.x, t.y + t.h * at, t.w, 1.6 * k);
+    ctx.fillStyle = toned(BRASS, 0.9);
+    ctx.fillRect(t.x + t.w * 0.36, t.y - 4 * k, t.w * 0.28, 4.5 * k);
+    const glass = { x: t.x + t.w * 0.3, y: t.y + t.h * 0.18, w: t.w * 0.4, h: t.h * 0.62 };
+    ctx.fillStyle = 'rgb(18, 28, 32)';
+    ctx.fillRect(glass.x - 1.5 * k, glass.y - 1.5 * k, glass.w + 3 * k, glass.h + 3 * k);
+    ctx.fillStyle = p.water * RESERVOIR.holds > RESERVOIR.low ? 'rgb(88, 184, 226)' : 'rgb(240, 172, 70)';
+    ctx.fillRect(glass.x, glass.y + glass.h * (1 - p.water), glass.w, glass.h * p.water);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    for (let i = 1; i < 4; i++) ctx.fillRect(glass.x, glass.y + glass.h * i / 4, glass.w * 0.35, max(1, k));
+
+    if (!p.drip) return;
+    FEEDS.forEach((feed, i) => {
+        const w = t.shelf ? t.w * 0.26 : 13 * k, h = w * 1.7;
+        const x = t.shelf ? t.x + t.w * (0.5 + (i - 1) * 0.34) : t.x + t.w + (13 + i * 17) * k;
+        const foot = t.shelf ? t.y + t.h + 5 * k + h : feet;
+        ctx.fillStyle = toned(FEED_COLOURS[feed], 0.95);
+        ctx.beginPath();
+        ctx.roundRect(x - w / 2, foot - h, w, h, 2 * k);
+        ctx.fill();
+        ctx.fillRect(x - w * 0.2, foot - h - 3.5 * k, w * 0.4, 4 * k);
+        ctx.fillStyle = 'rgb(250, 243, 224)';
+        ctx.font = `800 ${w * 0.8}px ${UI_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(FEED_LETTERS[feed], x, foot - h * 0.45);
+    });
+}
+
 // --- Lamps ---
 // The starter lamps are old enamel shades with amber bulbs, one over each tray, and each lights its own.
 // Better lights are two long LED bars, whose cleaner light runs together over the whole bench.
@@ -3162,6 +3264,7 @@ function paintRoom(ctx, p, sky) {
         ctx.drawImage(art, 0, 0, art.width / scale, art.height / scale);
     };
     part('workshop', key, c => paintWorkshop(c, p));
+    if (p.reservoir) paintWatering(ctx, p);
 
     // What comes in at the window: bright by day, warm at either end of it, and a little from the moon.
     // The far side of the glass keeps its own light.
@@ -3189,7 +3292,7 @@ function drawWorkshop() {
     const sky = skyState();
     drawWindowView(p);
     const hour = [floor(dayNightCycle / TWO_PI * ROOM_STEPS), reducedMotion.matches].join();
-    drawLandLayer('room', [workshopKey(p), p.led, hour].join(), 0, p.h, c => paintRoom(c, p, sky));
+    drawLandLayer('room', [workshopKey(p), p.led, p.reservoir, p.drip, p.water, hour].join(), 0, p.h, c => paintRoom(c, p, sky));
 }
 
 // The lamps are overhead, so each pot's shadow lies close about its foot
@@ -3242,6 +3345,67 @@ function frostResistance(strain) {
 // How much faster indoor plants gain height under the better lights. Taller plants yield more; the
 // time they take to ripen does not change.
 const LIGHT_BOOST = 1.25;
+
+// Chance of more pests on a plant each tick. The barn keeps some out, but never all.
+const PEST_CHANCE = { outdoor: 0.0005, indoor: 0.0003 };
+
+// === BARN WATERING ===
+// The reservoir waters indoor plants from its own tank, which the player fills from the water in
+// stock. The drip feed gives small steady doses instead, and takes N, P and K from stock. Both give
+// what the same units give by hand, and nothing is given that was not there to take.
+const WATER_PER_UNIT = 3, FEED_PER_UNIT = 6; // Percent
+const RESERVOIR = { holds: 200, below: 60, dose: 10, low: 40 };
+const DRIP = { water: 85, feed: 88 }; // Kept at this. Below 90% water, so that no plant is soaked.
+const FEEDS = ['nitrogen', 'phosphorus', 'potassium'];
+
+// One tick of it, after the plants have had theirs. It runs only where and when they grow.
+function waterBarn() {
+    const inv = player.inventory;
+    if (!inv.reservoir || growLocation !== 'indoor') return;
+    const before = inv.tank;
+    const give = (plant, units) => {
+        const used = min(units, inv.tank);
+        inv.tank -= used;
+        plant.water = min(100, plant.water + used * WATER_PER_UNIT);
+    };
+    for (let plant of plants) {
+        if (inv.tank <= 0) break; // Feed goes on in water, so that stops too
+        if (!inv.dripFeed) {
+            if (plant.water >= RESERVOIR.below) continue;
+            const was = plant.water;
+            give(plant, RESERVOIR.dose);
+            plant.lastWatered = gameTime;
+            if (plant === selectedPlant && !recentChange(plant)) showChange(plant, 'water', was, plant.water);
+            continue;
+        }
+        for (let feed of FEEDS) {
+            const stock = inv.nutrients[feed];
+            if (stock <= 0 || plant.nutrients[feed] >= DRIP.feed) continue;
+            const used = min(1, stock);
+            inv.nutrients[feed] -= used;
+            plant.nutrients[feed] = min(100, plant.nutrients[feed] + used * FEED_PER_UNIT);
+            if (inv.nutrients[feed] <= 0) addNotification(`[${feed}] The drip feed is out of ${feed}. Buy more in the store`, 'warning');
+        }
+        if (plant.water < DRIP.water) give(plant, 1);
+    }
+    if (before > 0 && inv.tank <= 0) addNotification('[reservoir] The reservoir is empty. Refill it, or water by hand', 'warning');
+    else if (before >= RESERVOIR.low && inv.tank < RESERVOIR.low) addNotification(`[reservoir] The reservoir is low: ${floor(inv.tank)} of ${RESERVOIR.holds}. Refill it soon`, 'warning');
+}
+
+// Move water from stock into the tank, as much as there is and as fits. Returns how much.
+function fillReservoir() {
+    const inv = player.inventory;
+    const moved = inv.reservoir ? max(0, min(inv.water, RESERVOIR.holds - inv.tank)) : 0;
+    inv.water -= moved;
+    inv.tank += moved;
+    return moved;
+}
+
+// How the watering stands: { level: 'empty' | 'low' | 'fine', out: feeds the drip feed has none of }, or null without a reservoir
+function barnWater(inv = player.inventory) {
+    if (!inv.reservoir) return null;
+    return { level: inv.tank <= 0 ? 'empty' : inv.tank < RESERVOIR.low ? 'low' : 'fine', out: inv.dripFeed ? FEEDS.filter(feed => inv.nutrients[feed] <= 0) : [] };
+}
 
 // === PLANT CLASS ===
 function stageAt(strain, age) {
@@ -3445,7 +3609,7 @@ class Plant {
         }
 
         // Pest increase - much slower
-        if (random() < 0.0005) {
+        if (random() < PEST_CHANCE[this.location]) {
             const before = pestBand(this.pests);
             this.pests = min(100, this.pests + random(3, 8));
             const band = pestBand(this.pests);
@@ -4163,6 +4327,8 @@ const MENU_ICONS = {
     harvest: 'M6 3.5A2.9 2.9 0 1 1 6 9.3A2.9 2.9 0 1 1 6 3.5ZM6 14.7A2.9 2.9 0 1 1 6 20.5A2.9 2.9 0 1 1 6 14.7Z|M8.5 8.2L20.5 19M8.5 15.8L20.5 5',
     plant: 'M12 13C12 8 8 5.5 3.5 5.5C3.5 10.5 7 13 12 13ZM12 10.5C12 6.5 15.5 3.5 20.5 3.5C20.5 8 17 10.5 12 10.5Z|M12 21V10M7 21H17',
     cover: 'M2.5 20H21.5L12 4Z|M12 4V2.5M12 11L8 20M12 11L16 20',
+    reservoir: 'M5 5.5H19V21H5Z|M5 11C7.3 9.3 9.7 12.7 12 11C14.3 9.3 16.7 12.7 19 11M9 2.5H15M12 2.5V5.5M8.5 17H15.5',
+    drip: 'M12 11C10 13.8 8.8 15.3 8.8 17.5A3.2 3.2 0 0 0 15.2 17.5C15.2 15.3 14 13.8 12 11Z|M2.5 4.5H21.5M12 4.5V7.5M5 4.5V8M19 4.5V8',
     tray: 'M4 11H20V14H4ZM12 7C12 4.5 10 3 7.5 3C7.5 5.5 9.5 7 12 7ZM12 7C12 4.5 14 3 16.5 3C16.5 5.5 14.5 7 12 7Z|M5.5 14L7.5 21H16.5L18.5 14M12 11V7',
     // Trade
     supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5Z|M3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
@@ -5178,7 +5344,9 @@ function updateWeather() {
 // unreadable, and only the player can choose to replace those.
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
-const SAVE_VERSION = 4; // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants
+// 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
+// 4: no reservoir or drip feed, and batches without a location
+const SAVE_VERSION = 5;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -5255,10 +5423,14 @@ function normalizeSave(data, raw) {
             water: num(stock.water, 0),
             lights: { type: stock.lights.power >= 150 ? 'advanced' : 'basic', power: num(stock.lights.power, 100, 100, 150) },
             frostCover: stock.frostCover === true,
-            extraTray: stock.extraTray === true
+            extraTray: stock.extraTray === true,
+            reservoir: stock.reservoir === true || stock.dripFeed === true, // The one cannot be bought without the other
+            tank: stock.reservoir === true ? num(stock.tank, 0, 0, RESERVOIR.holds) : 0,
+            dripFeed: stock.dripFeed === true
         },
         harvestedWeed: from.harvestedWeed.map(weed => ({
-            id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed)
+            id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed),
+            ...(['indoor', 'outdoor'].includes(weed.location) ? { location: weed.location } : {}) // Older batches do not say, and that stays so
         })).filter(weed => weed.amount > 0), // Older versions could keep an empty harvest
         completedFirstHarvest: from.completedFirstHarvest === true,
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
@@ -7796,7 +7968,8 @@ function requestMove() {
     openModal({
         title: `Move ${to}s?`,
         text: `Your cash, supplies, seeds, harvest and strains come with you. ${to === 'indoor' ? 'Weather cannot reach plants indoors.' : 'Outdoors, plants face the weather.'}`,
-        rows: [['Cash', `$${player.money.toLocaleString('en-US')}`], ['Seeds', `${seeds.length}`], ['Harvest in stock', `${player.harvestedWeed.length}`]],
+        rows: [['Cash', `$${player.money.toLocaleString('en-US')}`], ['Seeds', `${seeds.length}`], ['Harvest in stock', `${player.harvestedWeed.length}`],
+            ...(to === 'outdoor' && player.inventory.reservoir ? [['Stays in the barn', `${floor(player.inventory.tank)} water in the reservoir`]] : [])],
         confirm: `[${to}] Move ${to}s`, run: () => moveTo(to), focusAfter: 'escape'
     });
 }
@@ -7912,7 +8085,7 @@ function controlGroups(g) {
         return { gap, care: { x, y, w, h: m.btn }, manage: { x, y: y + m.btn + m.pad, w, h: m.btn } };
     }
     const between = 20 * m.k;
-    const careW = (w - between) * (growLocation === 'outdoor' ? 0.62 : 0.59);
+    const careW = (w - between) * (growLocation === 'outdoor' || player.inventory.reservoir ? 0.62 : 0.59);
     return { gap, care: { x, y, w: careW, h: m.btn }, manage: { x: x + careW + between, y, w: w - careW - between, h: m.btn } };
 }
 
@@ -8020,10 +8193,10 @@ function plantStats(plant) {
     const percent = v => `${floor(v)}%`;
     const n = plant.nutrients;
     const vitals = [
-        { id: 'water', icon: 'water', name: 'Water', value: percent(plant.water) },
-        { id: 'nitrogen', icon: 'nitrogen', name: 'Feed N', value: percent(n.nitrogen) },
-        { id: 'phosphorus', icon: 'phosphorus', name: 'Feed P', value: percent(n.phosphorus) },
-        { id: 'potassium', icon: 'potassium', name: 'Feed K', value: percent(n.potassium) }
+        { id: 'water', icon: 'water', name: 'Water', value: percent(plant.water), bar: plant.water, least: 20 },
+        { id: 'nitrogen', icon: 'nitrogen', name: 'Feed N', value: percent(n.nitrogen), bar: n.nitrogen, least: 30 },
+        { id: 'phosphorus', icon: 'phosphorus', name: 'Feed P', value: percent(n.phosphorus), bar: n.phosphorus, least: 30 },
+        { id: 'potassium', icon: 'potassium', name: 'Feed K', value: percent(n.potassium), bar: n.potassium, least: 30 }
     ];
     const others = [
         { icon: 'light', name: 'Light', value: percent(plant.light), low: plant.light < 70 }, // Costs health below this
@@ -8044,6 +8217,7 @@ function plantStats(plant) {
             const diff = floor(change.after) - floor(change.before);
             stat.level = 'changed';
             stat.word = `${diff < 0 ? '−' : '+'}${abs(diff)}`;
+            stat.from = change.before;
         } else if (by > 1) {
             stat.level = 'critical';
             stat.word = 'CRIT';
@@ -8072,7 +8246,8 @@ function drawPlantStats(stats, r, cols, boxed = false) {
     const narrow = w < 100 * m.k;
     const inset = boxed ? 4 * m.k : 0;
     const gap = (narrow ? 3 : 4) * m.k;
-    const icon = min((narrow ? 17 : boxed ? 20 : 17) * m.k, h - (boxed ? 3 : 1));
+    const barH = max(2, round(2.5 * m.k));
+    const icon = min((narrow ? 17 : boxed ? 20 : 17) * m.k, h - (boxed ? 4 + barH : 1));
     push();
     textFont(UI_FONT);
     textStyle(BOLD);
@@ -8093,7 +8268,7 @@ function drawPlantStats(stats, r, cols, boxed = false) {
     stats.forEach((stat, i) => {
         const x = r.x + (i % cols) * (w + between);
         const y = r.y + floor(i / cols) * (h + gapY);
-        const mid = y + h / 2;
+        const mid = y + (boxed && stat.bar !== undefined ? h - barH - 1 : h) / 2;
         const tint = { changed: UI.mint, critical: UI.warn, low: UI.amber }[stat.level];
         if (boxed || tint) {
             const out = boxed ? 0 : 3; // Rows without boxes get one while something is up
@@ -8104,6 +8279,20 @@ function drawPlantStats(stats, r, cols, boxed = false) {
             rect(x - out, y + 0.5, w + out * 2, h - 1, 5);
         }
         noStroke();
+        if (boxed && stat.bar !== undefined) { // How full it is, what was just added, and the least it needs
+            const track = { x: x + 5, y: y + h - barH - 2, w: w - 10 };
+            const until = share => track.w * constrain(share, 0, 100) / 100;
+            fill(...UI.edge);
+            rect(track.x, track.y, track.w, barH);
+            fill(...(tint || UI.mint));
+            rect(track.x, track.y, until(stat.bar), barH);
+            if (stat.from < stat.bar) {
+                fill(...UI.ink);
+                rect(track.x + until(stat.from), track.y, until(stat.bar) - until(stat.from), barH);
+            }
+            fill(...UI.bg);
+            rect(track.x + until(stat.least) - 1, track.y, 2, barH);
+        }
         drawMenuIcon(stat.icon, x + inset + icon / 2, mid, icon, tint || UI.amber);
         let left = x + inset + icon + gap;
         const right = x + w - inset;
@@ -8198,7 +8387,10 @@ function drawGrowingScreen() {
 
     // This is also the backdrop of the pause menu, where plants must hold still
     if (!gamePaused && !modal) {
-        for (let i = 0; i < frameTicks; i++) for (let plant of plants) plant.update();
+        for (let i = 0; i < frameTicks; i++) {
+            for (let plant of plants) plant.update();
+            waterBarn();
+        }
     }
     layoutPlants(g.plantArea);
     if (growLocation === 'outdoor') drawPlantShadows(g);
@@ -8252,7 +8444,18 @@ function drawTopUI(g) {
         const frost = weather.current === 'frost';
         drawHudTile(g.tiles[2], frost ? 'Frost warning' : 'Weather', WEATHER_LABELS[weather.current] || WEATHER_LABELS.clear,
             UI.ink, frost ? UI.warn : null);
-    } else drawHudTile(g.tiles[2], 'Grow light', `[light] ${player.inventory.lights.power}%`, UI.ink);
+    } else {
+        const { lights, tank } = player.inventory;
+        const water = barnWater();
+        if (!water) drawHudTile(g.tiles[2], 'Grow light', `[light] ${lights.power}%`, UI.ink);
+        else {
+            const { level, out } = water;
+            const name = level === 'empty' ? 'Refill reservoir' : level === 'low' ? 'Reservoir low'
+                : out.length ? `No feed ${out.map(feed => FEED_LETTERS[feed]).join(', ')}` : `Grow light ${lights.power}%`;
+            drawHudTile(g.tiles[2], name, `[reservoir] ${level === 'empty' ? 'Empty' : `${floor(tank)}/${RESERVOIR.holds}`}`, UI.ink,
+                level === 'empty' ? UI.warn : level === 'low' || out.length ? UI.amber : null);
+        }
+    }
 
     // The message area says what to do next when there is no message
     if (!gamePaused && !notifications.length && seasonCardTime <= 0 && !selectedPlant) {
@@ -8366,6 +8569,16 @@ function setupGrowingButtons(g) {
             });
         warm.suggested = !!need && need.action === 'warm';
         tools.push(warm);
+    } else if (inv.reservoir) {
+        const room = RESERVOIR.holds - inv.tank;
+        const refill = action('refill', '[reservoir] Refill', room < 1 ? 'Full' : inv.water < 1 ? 'No water' : `+${floor(min(room, inv.water))}`,
+            room < 1 ? 'The reservoir is already full' : inv.water < 1 ? 'No water in stock to refill it with. Buy more in the store.' : null, () => {
+                const moved = fillReservoir();
+                actionDone('water');
+                addNotification(`[reservoir] Added ${floor(moved)} water. The reservoir holds ${floor(inv.tank)} of ${RESERVOIR.holds}`, 'success');
+            });
+        refill.suggested = barnWater().level !== 'fine' && inv.water >= 1;
+        tools.push(refill);
     }
 
     const ready = plant && plant.stage === 'harvest';
@@ -8385,7 +8598,9 @@ function setupGrowingButtons(g) {
     ];
     if (ready) manage[0].strain = plant.strain;
     // Out of what the plant needs: the way forward is the store
-    manage[2].suggested = tools.some(t => need && need.action === t.id && t.note.startsWith('Have '));
+    const water = growLocation === 'indoor' && barnWater();
+    manage[2].suggested = tools.some(t => need && need.action === t.id && t.note.startsWith('Have ')) ||
+        (!!water && (water.out.length > 0 || (water.level !== 'fine' && inv.water < 1)));
 
     const groups = controlGroups(g);
     const place = (area, items, shares) => {
@@ -8506,6 +8721,7 @@ function harvestPlant(plant) {
             amount: harvestedAmount,
             quality: quality,
             price: pricePerGram,
+            location: plant.location, // Where it grew, wherever the player goes later
             ...mark
         });
 
@@ -8648,13 +8864,30 @@ const SUPPLIES = [
     { name: 'Pest spray', icon: 'pests', pack: 5, unit: 'uses', cost: 40, stock: inv => [inv, 'pesticide'] }
 ];
 
-// Each is bought once and lasts the whole game. place: where it does its work, or null for both places
+// Each is bought once and lasts the whole game. place: where it does its work, or null for both places.
+// needs: the id of one that has to come first. water: what it holds or uses, for the indoor ones.
+// The barn's three are priced to come one after another: the lamps from starting cash, the reservoir
+// from part of a first good harvest, and the drip feed from one or two more. All cost less than the tray.
 const UPGRADES = [
     {
         id: 'lights', name: 'Better lights', icon: 'light', cost: 200, place: 'indoor',
-        effect: `Raises grow light power to 150%. Indoor plants grow ${Math.round((LIGHT_BOOST - 1) * 100)}% faster, for bigger harvests.`,
+        effect: `Raises grow light power to 150%. Indoor plants grow ${Math.round((LIGHT_BOOST - 1) * 100)}% faster, for bigger harvests.`, water: 'uses none',
         owned: inv => inv.lights.power >= 150,
         give: inv => { inv.lights = { type: 'advanced', power: 150 }; }
+    },
+    {
+        id: 'reservoir', name: 'Water reservoir', icon: 'reservoir', cost: 1500, place: 'indoor',
+        effect: `Holds ${RESERVOIR.holds} water. Any indoor plant under ${RESERVOIR.below}% gets ${RESERVOIR.dose} units (+${RESERVOIR.dose * WATER_PER_UNIT}%) from it. Refill it from your water.`,
+        water: `holds ${RESERVOIR.holds}, uses ${RESERVOIR.dose} each time`,
+        owned: inv => inv.reservoir,
+        give: inv => { inv.reservoir = true; }
+    },
+    {
+        id: 'drip', name: 'Drip feed', icon: 'drip', cost: 6000, place: 'indoor', needs: 'reservoir',
+        effect: `Keeps indoor plants at ${DRIP.water}% water and ${DRIP.feed}% N, P and K, for better quality. Takes 1 reservoir water per ${WATER_PER_UNIT}% and 1 of your feed per ${FEED_PER_UNIT}%.`,
+        water: `1 unit per ${WATER_PER_UNIT}%, from the reservoir`,
+        owned: inv => inv.dripFeed,
+        give: inv => { inv.dripFeed = true; }
     },
     {
         id: 'cover', name: 'Frost cover', icon: 'cover', cost: 150, place: 'outdoor',
@@ -8684,7 +8917,8 @@ const ORDER_DAYS = 6;
 const BUYERS = [ // In turn, so the two that are open always differ
     { kind: 'grade', name: 'Top Shelf Co.', icon: 'quality', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
     { kind: 'strain', name: 'Strain Hunter', icon: 'plant', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
-    { kind: 'frost', name: 'Frost Cellar', icon: 'frost', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus }
+    { kind: 'frost', name: 'Frost Cellar', icon: 'frost', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus },
+    { kind: 'indoor', name: 'Lamplight Co.', icon: 'indoor', wants: o => `Grown indoors, ${o.quality}% or more`, takes: (o, batch) => batch.location === 'indoor' && batch.quality >= o.quality }
 ];
 
 const today = () => floor(gameTime / DAY_TICKS);
@@ -8707,9 +8941,12 @@ function textDice(text) {
     };
 }
 
-function makeOrder(id, run, strains) {
+// other: the kind that is open beside it. One left from before there were four buyers may be the
+// same, and then the next buyer takes this turn.
+function makeOrder(id, run, strains, other) {
     const first = floor(textDice(`${run}:buyers`)() * BUYERS.length);
-    const { kind } = BUYERS[(id + 1 + first) % BUYERS.length]; // The first order of a run is number -1
+    const turn = id + 1 + first; // The first order of a run is number -1
+    const { kind } = [turn, turn + 1].map(n => BUYERS[n % BUYERS.length]).find(buyer => buyer.kind !== other);
     const roll = textDice(`${run}:order:${id}`);
     const pick = list => list[floor(roll() * list.length)];
     const size = 40 + 10 * floor(roll() * 9); // 40g to 120g, less than a good harvest
@@ -8717,6 +8954,9 @@ function makeOrder(id, run, strains) {
     if (kind === 'grade') {
         order.quality = pick([85, 90, 95]);
         order.premium = { 85: 2, 90: 3, 95: 4 }[order.quality];
+    } else if (kind === 'indoor') { // Asks for two things, so it pays more than for quality alone
+        order.quality = pick([85, 90, 95]);
+        order.premium = { 85: 3, 90: 5, 95: 7 }[order.quality];
     } else if (kind === 'strain') {
         order.strain = pick(strains);
         order.premium = max(2, round(strainDatabase[order.strain].price * (0.1 + roll() * 0.05)));
@@ -8733,12 +8973,14 @@ function refreshMarket() {
     const before = player.market || [];
     let changed = !player.market;
     // An order keeps its place on the screen while the other one is replaced
-    const orders = [newest - 1, newest].sort((a, b) => (a & 1) - (b & 1)).map(id => {
+    const orders = [];
+    for (let id of [newest - 1, newest]) {
         const open = before.find(order => order.id === id);
         if (!open) changed = true;
-        return open || makeOrder(id, runId, player.unlockedStrains);
-    });
-    player.market = orders;
+        const beside = orders[0] || before.find(order => order.id === newest);
+        orders.push(open || makeOrder(id, runId, player.unlockedStrains, beside && beside.kind));
+    }
+    player.market = orders.sort((a, b) => (a.id & 1) - (b.id & 1));
     return changed;
 }
 
@@ -8747,10 +8989,10 @@ function savedMarket(list) {
     const good = o => o !== null && typeof o === 'object' && Number.isSafeInteger(o.id) && BUYERS.some(({ kind }) => kind === o.kind) &&
         Number.isInteger(o.premium) && o.premium > 0 && o.premium <= 100 && Number.isInteger(o.size) && o.size > 0 && o.size <= 120 &&
         Number.isFinite(o.left) && o.left >= 0 && o.left <= o.size &&
-        (o.kind !== 'grade' || Number.isFinite(o.quality)) &&
+        (!['grade', 'indoor'].includes(o.kind) || Number.isFinite(o.quality)) &&
         (o.kind !== 'strain' || (typeof o.strain === 'string' && Object.hasOwn(strainDatabase, o.strain)));
     return (Array.isArray(list) ? list : []).filter(good).map(({ id, kind, strain, quality, premium, size, left }) =>
-        ({ id, kind, premium, size, left, ...(kind === 'grade' ? { quality } : kind === 'strain' ? { strain } : {}) }));
+        ({ id, kind, premium, size, left, ...(kind === 'grade' || kind === 'indoor' ? { quality } : kind === 'strain' ? { strain } : {}) }));
 }
 
 const findOrder = id => (player.market || []).find(order => order.id === id && orderOpen(order));
@@ -8807,8 +9049,12 @@ function buySeed(name) {
         inv => inv.seeds.push({ strain: name, gender: null, quality: 1 }), () => `Bought a ${name} seed. You have ${seedsOf(name)}.`);
 }
 
+// The upgrade that has to be bought before this one, or null
+const upgradeBefore = item => UPGRADES.find(other => other.id === item.needs && !other.owned(player.inventory)) || null;
+
 function buyUpgrade(item) {
-    return purchase(item.cost, item.owned(player.inventory) ? `You already own ${item.name.toLowerCase()}` : null,
+    const first = upgradeBefore(item);
+    return purchase(item.cost, item.owned(player.inventory) ? `You already own ${item.name.toLowerCase()}` : first ? `Buy the ${first.name.toLowerCase()} first` : null,
         item.give, () => `${item.name} bought. ${item.effect}`);
 }
 
@@ -8839,6 +9085,11 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const filled = !!buyer && buyer.left >= 1 && buyer.left - grams < 1;
     if (buyer) {
         buyer.left -= grams;
+        if (buyer.kind === 'indoor' && player.journal.indoor === null) {
+            player.journal.indoor = today();
+            logJournal({ kind: 'indoor', strain: batch.strain, quality: floor(batch.quality) });
+            addNotification('[quality] Field Journal goal complete: a premium indoor batch', 'success');
+        }
         if (filled) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
     }
     player.money += payout;
@@ -8967,6 +9218,11 @@ function drawUpgrades(area) {
             btn.enabled = false;
             btn.done = true;
             buttons.push(btn);
+        } else if (upgradeBefore(item)) {
+            const { name } = upgradeBefore(item);
+            const btn = new Button(r.x + inset, btnY, w, m.btn, `[lock] Needs ${name.toLowerCase()}`, () => addNotification(`Buy the ${name.toLowerCase()} first`, 'error'), 'primary', 'upgrade-' + item.id);
+            btn.dimmed = btn.locked = true;
+            buttons.push(btn);
         } else buyButton(r.x + inset, btnY, w, 'upgrade-' + item.id, item.cost, '[buy] Buy', () => confirmUpgrade(item));
     }
     drawStoreFooter(grid, page);
@@ -8978,7 +9234,7 @@ function confirmUpgrade(item) {
     openModal({
         title: `Buy ${item.name.toLowerCase()}?`,
         text: `${item.effect} Bought once, and yours for the rest of this game.`,
-        rows: [['Works', upgradePlace(item)], ['Price', money(item.cost)], ['Cash after', money(player.money - item.cost)]],
+        rows: [['Works', upgradePlace(item)], ...(item.water ? [['Water', item.water]] : []), ['Price', money(item.cost)], ['Cash after', money(player.money - item.cost)]],
         confirm: `[buy] Buy for ${money(item.cost)}`, run: () => buyUpgrade(item), focusAfter: 'escape'
     });
 }
@@ -9004,7 +9260,7 @@ function drawBatch(batch, r, order) {
         left += tagW + 6;
     }
     fill(...UI.soft);
-    fitText(`Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
+    fitText(`${batch.location ? `[${batch.location}] ${batch.location === 'indoor' ? 'Indoor' : 'Outdoor'} • ` : ''}Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
     fitText(`${batch.amount}g at ${money(batch.price)}${order ? ` + ${money(order.premium)}` : ''}/g`, x, y + lineH, w, size);
 }
 
@@ -9355,14 +9611,15 @@ function drawSettingsMenu() {
 }
 
 // === FIELD JOURNAL ===
-// Three views of one run: the strain collection, the strain being worked towards, and what has
-// happened. player.journal is { pin, log }: a strain name or null, and the latest events, newest
-// first. Only what was really recorded is in the log; nothing is made up for older saves.
+// Four views of one run: the strain collection, the strain being worked towards, a lesson in growing
+// a batch for the indoor buyer, and what has
+// happened. player.journal is { pin, indoor, log }: a strain name or null, the day the indoor goal was
+// reached or null, and the latest events, newest first. Only what was really recorded is in the log; nothing is made up for older saves.
 const JOURNAL_LIMIT = 30;
-let journalView = 'collection'; // 'collection', 'tracked' or 'activity'
+let journalView = 'collection'; // 'collection', 'tracked', 'indoor' or 'activity'
 let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
-// event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain } or
+// event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality } or
 // { kind: 'order', strain, buyer, size }. Call before recordAchievement(), which saves the run.
 function logJournal(event) {
     player.journal.log = [{ ...event, day: today() }, ...player.journal.log].slice(0, JOURNAL_LIMIT);
@@ -9372,13 +9629,15 @@ function savedJournal(from) {
     const known = name => typeof name === 'string' && Object.hasOwn(strainDatabase, name);
     const good = e => e !== null && typeof e === 'object' && known(e.strain) && Number.isSafeInteger(e.day) && e.day >= 0 && (
         e.kind === 'frost' ||
+        (e.kind === 'indoor' && Number.isInteger(e.quality) && e.quality >= 0 && e.quality <= 100) ||
         (e.kind === 'cross' && Array.isArray(e.parents) && e.parents.length === 2 && e.parents.every(known)) ||
         (e.kind === 'order' && BUYERS.some(({ kind }) => kind === e.buyer) && Number.isInteger(e.size) && e.size > 0 && e.size <= 120));
-    const { pin, log } = from !== null && typeof from === 'object' ? from : {};
+    const { pin, indoor, log } = from !== null && typeof from === 'object' ? from : {};
     return {
         pin: known(pin) && strainDatabase[pin].parents ? pin : null,
-        log: (Array.isArray(log) ? log : []).filter(good).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size }) =>
-            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : {}) }))
+        indoor: Number.isSafeInteger(indoor) && indoor >= 0 ? indoor : null,
+        log: (Array.isArray(log) ? log : []).filter(good).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality }) =>
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : {}) }))
     };
 }
 
@@ -9582,11 +9841,11 @@ function drawStrainListMenu() {
     const total = Object.keys(strainDatabase).length;
     const area = drawHeader('Field Journal', `Discovered: ${owner.unlockedStrains.length} / ${total}`);
     const used = drawTabs(area.y, [
-        { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'activity', label: '[recent] Recent Activity' }
+        { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'indoor', label: '[quality] Indoor Goal' }, { id: 'activity', label: '[recent] Recent Activity' }
     ], journalView, id => { journalView = id; });
     area.y += used;
     area.h -= used + m.btn + m.gap;
-    ({ collection: drawCollection, tracked: drawTracked, activity: drawActivity })[journalView](area, owner, fromTitle);
+    ({ collection: drawCollection, tracked: drawTracked, indoor: drawIndoorGoal, activity: drawActivity })[journalView](area, owner, fromTitle);
     pop();
 }
 
@@ -9794,6 +10053,133 @@ function drawGoalStep(box, steps, at, move) {
     });
 }
 
+// --- The indoor goal ---
+// Grow a batch the indoor buyer takes, and sell it to them. Worked out like goalSteps(), from what
+// is owned and growing now; only the day it was reached is kept.
+const INDOOR_GRADE = 90; // Aimed for while no order says otherwise
+
+function indoorGoal(owner = player) {
+    const live = owner === player;
+    const order = (owner.market || []).find(o => o.kind === 'indoor' && o.left >= 1 && (!live || orderOpen(o))) || null;
+    const want = order ? order.quality : INDOOR_GRADE;
+    const batch = owner.harvestedWeed.filter(b => b.location === 'indoor').sort((a, b) => b.quality - a.quality)[0] || null;
+    // The ripe plant that is good enough, or else the healthiest
+    const rank = p => p.health + (p.stage === 'harvest' && p.health >= want ? 100 : 0);
+    const plant = live && plants.filter(p => p.location === 'indoor' && p.gender === 'female').sort((a, b) => rank(b) - rank(a))[0] || null;
+    const stocked = !!batch && batch.quality >= want;
+    const over = owner.journal.indoor !== null;
+    const good = !!plant && floor(plant.health) >= want;
+    const steps = [
+        { text: 'Grow a female plant in the barn', done: over || stocked || !!plant },
+        { text: `Raise it to ${want}% quality`, done: over || stocked || good },
+        { text: 'Harvest it when it is ripe', done: over || stocked },
+        { text: 'Sell it to Lamplight Co.', done: over }
+    ];
+    return { live, order, want, batch, plant, stocked, over, steps };
+}
+
+// What to do now: { text, to }. to: 'upgrades', 'market' or 'lab' when that is the place to go.
+function indoorMove({ order, want, batch, plant, stocked, over }) {
+    if (over) return { to: 'lab', text: 'Goal reached. The same care earns more on a strain with a higher price: choose one to breed in the Genetics Lab.' };
+    if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Lamplight Co. They pay ${money(order.premium)} a gram over its price.` }
+        : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Lamplight Co. has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
+    if (growLocation !== 'indoor') return { text: plants.length ? 'Harvest every tray, then move indoors from the pause menu.' : 'Move indoors from the pause menu, then plant there.' };
+    if (!plant) return plants.length >= trayCount() ? { text: 'Every tray holds a male plant, and those give only seeds. Harvest one and plant again.' }
+        : { text: 'Plant a seed. About half grow into female plants, which give the harvest.' };
+    const next = UPGRADES.find(item => item.water && !item.owned(player.inventory));
+    const ripe = plant.stage === 'harvest';
+    if (floor(plant.health) >= want) return { text: ripe ? `Harvest the ${plant.strain} now, while it is at ${floor(plant.health)}%.`
+        : `The ${plant.strain} is good enough now. Keep it there: its health on the day you harvest is the quality.` };
+    const n = plant.nutrients;
+    const [worst] = [['Water it', 100 - plant.water], ['Feed it N, P and K', 100 - (n.nitrogen + n.phosphorus + n.potassium) / 3], ['Spray it', plant.pests]].sort((a, b) => b[1] - a[1]);
+    return { to: next && 'upgrades', text: `${worst[0]}: that will raise the ${plant.strain} most.${ripe ? ' It is ripe, and will wait.' : ''}${next ? ` ${next.name} (${money(next.cost)}) would help the barn next.` : ''}` };
+}
+
+// Go there. Worked out again here, as in followGoal().
+function followIndoorGoal() {
+    const goal = indoorGoal();
+    const { to } = indoorMove(goal);
+    if (!to) return;
+    playButtonSFX(to === 'lab' ? 'lab' : undefined);
+    previousGameState = 'paused';
+    gamePaused = false;
+    if (to === 'lab') {
+        clearLab();
+        gameState = 'hybridization';
+        return;
+    }
+    openStore();
+    storeTab = to === 'market' ? 'sell' : 'upgrades';
+    if (to === 'market') marketBuyer = goal.order.id;
+}
+
+function drawIndoorGoal(area, owner, readOnly) {
+    const m = metrics();
+    const goal = indoorGoal(owner);
+    const { steps, plant, batch, want, order, over } = goal;
+    const inv = owner.inventory;
+    const move = readOnly ? null : indoorMove(goal);
+    const inset = 9 * m.k;
+    const [left, right] = m.portrait ? [{ ...area, h: area.h * 0.45 }, { ...area, y: area.y + area.h * 0.45 + m.gap, h: area.h * 0.55 - m.gap }]
+        : [{ ...area, w: area.w * 0.5, h: min(area.h, 340 * m.k) }, { ...area, x: area.x + area.w * 0.5 + m.gap, w: area.w * 0.5 - m.gap, h: min(area.h, 340 * m.k) }];
+
+    // What to do, and the four steps
+    drawCard(left, UI.raised, over ? UI.mint : UI.amber, 2);
+    const box = { x: left.x + inset, y: left.y + 5, w: left.w - inset * 2, h: left.h - 10 };
+    const titleH = min(24 * m.k, box.h * 0.17), textH = min(62 * m.k, box.h * 0.36);
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    fill(...(over ? UI.mint : UI.amber));
+    fitText(over ? `[done] Premium indoor batch • Day ${owner.journal.indoor}` : '[quality] Grow a premium indoor batch', box.x, box.y + titleH / 2, box.w, 17 * m.k);
+    textStyle(NORMAL);
+    fill(...UI.ink);
+    fitParagraph(move ? move.text : over ? 'Goal reached in this game.' : 'Continue this game to see how your plants are doing.', { x: box.x, y: box.y + titleH, w: box.w, h: textH }, 14.5 * m.k, 9, LEFT);
+    const stepH = min((box.h - titleH - textH) / steps.length, 32 * m.k);
+    const at = steps.findIndex(step => !step.done);
+    steps.forEach((step, i) => {
+        textAlign(LEFT, CENTER);
+        textStyle(i === at ? BOLD : NORMAL);
+        fill(...(step.done ? UI.mint : i === at ? UI.amber : UI.soft));
+        fitText(`${step.done ? '[check]' : i === at ? '[next]' : '[more]'} ${step.text}`, box.x, box.y + titleH + textH + stepH * (i + 0.5), box.w, min(15 * m.k, stepH * 0.8));
+    });
+
+    // The plant that is closest, what its quality is made of, and what the barn has to keep it up
+    drawCard(right);
+    const r = { x: right.x + inset, y: right.y + 5, w: right.w - inset * 2, h: right.h - 10 };
+    const rows = [];
+    // Water, feed and pests share what may be missing; one of them can take up to half of it
+    const spare = (100 - want) * 2;
+    const part = (icon, name, value, short) => rows.push([`[${icon}] ${name}`, value, short <= spare]);
+    if (plant && !goal.stocked) {
+        const n = plant.nutrients;
+        rows.push([`[plant] ${plant.strain}`, `${floor(plant.health)}% of ${want}%`, floor(plant.health) >= want]);
+        part('water', 'Water', `${floor(plant.water)}%`, 100 - plant.water);
+        for (let feed of FEEDS) part(feed, CARE_NAMES[feed], `${floor(n[feed])}%`, 100 - n[feed]);
+        part('pests', 'Pests', pestPercent(plant.pests), plant.pests);
+    } else if (batch) rows.push([`[harvest] ${batch.strain}, indoors`, `${floor(batch.quality)}% of ${want}%`, batch.quality >= want]);
+    else rows.push(['[plant] Female plant indoors', 'none yet', false]);
+    const kit = UPGRADES.filter(u => u.water);
+    const next = kit.find(u => !u.owned(inv));
+    const fits = r.h / (rows.length + kit.length + 1) >= 15 * m.k; // Else only the next one to buy
+    for (let item of kit.filter(u => fits || u === next)) {
+        rows.push([`[${item.icon}] ${item.name}`, !item.owned(inv) ? money(item.cost) : item.id === 'reservoir' ? `${floor(inv.tank)} of ${RESERVOIR.holds}` : 'owned', item.owned(inv) ? true : null]);
+    }
+    rows.push(['[indoor] Lamplight Co.', order ? `${order.quality}%+, +${money(order.premium)}/g, ${readOnly ? `${floor(order.left)}g` : daysLeft(order)}` : 'no order now', order ? true : null]);
+    const rowH = min(r.h / rows.length, 32 * m.k), mark = 18 * m.k, size = min(15 * m.k, rowH * 0.82);
+    rows.forEach(([label, value, ok], i) => {
+        const y = r.y + rowH * (i + 0.5);
+        textAlign(LEFT, CENTER);
+        textStyle(BOLD);
+        textSize(size);
+        fill(...(ok ? UI.mint : ok === null ? UI.soft : UI.warn)); // Upgrades and orders help, but nothing is wrong without them
+        drawWords(ok ? '[check]' : ok === null ? '[more]' : '[cross]', r.x, y);
+        drawStat(label, value, r.x + mark, y, r.w - mark, size);
+    });
+
+    const go = { upgrades: '[upgrade] See upgrades', market: '[sell] Open the Market', lab: '[breed] Open the Lab' };
+    drawJournalFooter(null, 0, 'indoor', move && move.to ? { id: 'follow', label: go[move.to], action: followIndoorGoal } : null);
+}
+
 function drawActivity(area, owner) {
     const m = metrics();
     const { log } = owner.journal;
@@ -9801,7 +10187,7 @@ function drawActivity(area, owner) {
     const { page, items } = pageOf('activity', log.length, grid);
     if (!log.length) {
         fill(...UI.ink);
-        fitParagraph('Nothing here yet. Crosses, first FROST+ harvests and filled market orders are written down as they happen. Strains found earlier are in the Collection.',
+        fitParagraph('Nothing here yet. Crosses, first FROST+ harvests, the indoor goal and filled market orders are written down as they happen. Strains found earlier are in the Collection.',
             { ...area, x: area.x + m.pad, w: area.w - m.pad * 2 }, 17 * m.k);
     }
     for (let { index, cell: r } of items) {
@@ -9809,6 +10195,7 @@ function drawActivity(area, owner) {
         const [title, detail] = {
             cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
             frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
+            indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
             order: () => [`[order] Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
         }[e.kind]();
         drawCard(r);
