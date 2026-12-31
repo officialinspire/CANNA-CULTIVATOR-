@@ -69,6 +69,21 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - The field has a barn, a windmill, hedges and crop rows behind it. Low sun and moonlight edge them, and shadows lengthen toward dusk
 - A little mist lies in the fields at every dawn. **Dawn fog** gathers on humid days that are not frosty. It is scenery only
 
+### Farm Mishaps (Outdoor)
+Weather and pests are the regular challenge. Now and then something sillier happens as well:
+
+| | When | Chance | What it costs |
+|---|---|---|---|
+| **A hungry goat** | By day, dawn or dusk | 5% a day | One plant loses 30% of its height, and 30% of its harvest if it is ripe |
+| **A plant goes missing** | At night, with two or more plants out | 3% a day | One plant. One seed of it is left behind |
+| **A police raid** | Any time from the 40th day outdoors, with two or more plants out and a harvest behind you | 0.4% a day | One plant and 5% of your cash, $250 at most. They miss one seed of it |
+
+- One roll per in-game day, only while you are in the field with something growing. Nothing is rolled in the store, the Lab, a menu or the barn
+- The first **20 days** outdoors in a new game are safe, and so are the **10 days** after any mishap. After a raid there are no raids for **60 days**
+- Never more than one plant at a time, never a seedling, and never on a frosty day. A theft or a raid never takes your last plant
+- Each one has its own scene, a message and an entry in the Field Journal
+- What happens is settled and saved at once. The dice come from the run and the day, so loading the game again never rolls differently or charges twice
+
 ## ❄️ Frost Genetics System
 
 ### How It Works:
@@ -173,7 +188,7 @@ On very narrow screens, **More** pages through the care buttons.
 - **Collection**: all 37 strains, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
 - **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
-- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal and filled market orders
+- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal, filled market orders and farm mishaps
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
 **Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
@@ -195,6 +210,7 @@ On very narrow screens, **More** pages through the care buttons.
 - Outdoor weather is rolled **once per in-game day**
 - **60%** clear, **25%** cloudy, **15%** rain
 - Then each flowering or harvest-ready plant has a **5% chance** of turning the day to frost, with one warning
+- Farm mishaps have a roll of their own: see [Farm Mishaps](#farm-mishaps-outdoor)
 
 ### Economic Balance:
 - Spray bottle watering: **50% cheaper** (5 vs 10 water)
@@ -292,6 +308,7 @@ Pictures and sounds come first and the long music last. If the download is cut o
 A new version downloads beside the one you are playing. Files that have not changed are copied, not downloaded again. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
 ### For developers
+- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, rain, frost and pests. They are not part of the published game
 
 `sw.js` holds the list of files kept offline, with their hashes. After changing any game file run this, and commit `sw.js` with the change:
 
