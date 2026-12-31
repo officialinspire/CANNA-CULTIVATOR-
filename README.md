@@ -269,7 +269,9 @@ The game installs as an app and then opens without a connection. Choose **Instal
 
 The first visit downloads the whole game in the background, about 28 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
 
-A new version downloads beside the one you are playing. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
+Pictures and sounds come first and the long music last. If the download is cut off, it goes on from where it stopped, by itself or with **Retry download** in Save data. If the device runs out of room, the game says how much it needs. A file the browser has cleared is fetched again, and used only if it matches this version.
+
+A new version downloads beside the one you are playing. Files that have not changed are copied, not downloaded again. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
 ### For developers
 
@@ -279,7 +281,7 @@ A new version downloads beside the one you are playing. When it is complete, an 
 node tools/build-pack.mjs
 ```
 
-Players with the game installed get an update only when that list changes. `node tools/build-pack.mjs --check` fails if it is out of date. Icons are drawn from the SVG files in `assets/icons`. p5.js 1.7.0 and p5.sound are in `assets/lib`, under the LGPL 2.1.
+Players with the game installed get an update only when that list changes. `node tools/build-pack.mjs --check` fails if it is out of date. `--list` shows what the pack is made of and its largest files. It also stops if a sound or strain picture the game names does not exist, or if anything would load from another address. Icons are drawn from the SVG files in `assets/icons`. p5.js 1.7.0 and p5.sound are in `assets/lib`, under the LGPL 2.1.
 
 ## 🔊 Sound and Vibration
 
