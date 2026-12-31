@@ -5080,7 +5080,8 @@ function drawSaveDataScreen() {
     const entries = [
         ['export', playing ? '[export] Export this game' : '[export] Export save', 'secondary', exportSave, playing || !!slot.raw],
         ['import', '[install] Import a file', 'secondary', chooseImport, true],
-        ...(backup && parseBackup(backup) ? [['restore', '[restore] Restore backup', 'primary', offerRestore, true]] : []),
+        ...(backup && parseBackup(backup) ? [['restore', '[restore] Restore backup', 'primary', offerRestore, true]]
+            : app.offline === 'failed' ? [['retry', '[update] Retry download', 'secondary', retryDownload, true]] : []),
         ['escape', '[back] Back', 'quiet', () => {
             playButtonSFX('close');
             gameState = saveDataFrom;
@@ -5111,7 +5112,9 @@ const RETRY_MS = 60 * 1000; // After a download that failed. Doubles each time, 
 
 const app = {
     offline: 'serviceWorker' in navigator ? 'starting' : 'unsupported', // starting, downloading, ready, failed, unsupported
-    progress: '',
+    progress: '', // Of the first download, or of a repair
+    updating: '', // Of a new release, while this one goes on working
+    trouble: null, // Why a download stopped: { reason: 'space' or 'connection', left: bytes to go }
     version: '',
     update: '', // 'waiting' for the player's word, or 'reload' once another tab has given it
     applying: false,
@@ -5120,7 +5123,9 @@ const app = {
 };
 let registration = null;
 let lastUpdateCheck = 0;
-let failedDownloads = 0; // In a row
+let failedDownloads = 0; // In a row, without getting any further
+let bestDownload = 0; // Bytes there when one last failed
+let toldNoSpace = false;
 const watchedWorkers = new WeakSet();
 let appNotices = []; // Held until the title is on screen, where they can be read
 
@@ -5146,10 +5151,42 @@ async function startApp() {
         controlled = true;
     });
     workers.addEventListener('message', ({ data }) => {
-        if (data.type === 'progress') app.progress = `${data.done} of ${data.total}`;
+        if (data.type === 'progress') {
+            const far = `${floor(data.bytes / 1e6)} of ${round(data.size / 1e6)} MB`;
+            if (app.offline === 'ready' && data.version !== app.version) app.updating = far;
+            else app.progress = far;
+        }
+        if (data.type === 'failed') downloadStopped(data);
     });
     await registerWorker();
     setInterval(checkForUpdate, RETRY_MS);
+}
+
+// The worker says why before it gives up. What had arrived is kept.
+function downloadStopped({ reason, left, bytes }) {
+    app.trouble = { reason, left };
+    app.updating = '';
+    if (bytes > bestDownload) failedDownloads = 0; // It got further, so a slow connection need not wait longer each time
+    bestDownload = bytes;
+    if (reason !== 'space' || toldNoSpace) return;
+    toldNoSpace = true;
+    const need = `about ${ceil(left / 1e6)} MB`;
+    tellPlayer(app.offline === 'ready' ? `[warning] The new version needs ${need} of free space. This one still works offline.`
+        : `[warning] Offline play needs ${need} more free space. Everything else works.`, 'warning');
+}
+
+// The player's own way to try again, without waiting for the next try
+function retryDownload() {
+    playButtonSFX();
+    if (!navigator.onLine) {
+        addNotification('[warning] No connection. The download goes on by itself once there is one.', 'warning');
+        return;
+    }
+    failedDownloads = 0;
+    toldNoSpace = false;
+    lastUpdateCheck = 1;
+    checkForUpdate();
+    app.offline = 'starting';
 }
 
 // Also starts a first download over: the browser forgets a worker that never finished installing.
@@ -5173,6 +5210,7 @@ async function registerWorker() {
         }
         console.log('Offline play unavailable:', e);
         app.offline = 'failed';
+        app.trouble = null;
         failedDownloads++;
     }
 }
@@ -5195,7 +5233,9 @@ function watchDownload(worker) {
     worker.addEventListener('statechange', () => {
         if (worker.state === 'installed') {
             arrived = true;
-            failedDownloads = 0;
+            failedDownloads = bestDownload = 0;
+            app.updating = '';
+            app.trouble = null;
             if (!first) offerUpdateSoon('waiting');
         }
         if (worker.state === 'activated') checkPack(worker, first);
@@ -5212,6 +5252,7 @@ function checkPack(worker, isNews) {
     port1.onmessage = ({ data }) => {
         app.version = data.version;
         app.offline = data.failed ? 'failed' : data.missing ? 'downloading' : 'ready';
+        app.trouble = data.failed ? { reason: data.reason, left: data.left } : null;
         if (app.offline === 'ready' && isNews) tellPlayer('[done] Offline ready. The whole game is on this device.', 'success');
         isNews = true; // Anything after the first answer is a repair finishing
     };
@@ -5219,11 +5260,13 @@ function checkPack(worker, isNews) {
 }
 
 function offlineLabel() {
+    const { reason, left } = app.trouble || {};
+    const need = `${ceil(left / 1e6)} MB`;
     return {
         starting: 'Checking…',
         downloading: `Downloading ${app.progress}`,
-        ready: `Ready • version ${app.version.slice(0, 6)}`,
-        failed: 'Not downloaded yet',
+        ready: app.updating ? `Ready • update ${app.updating}` : reason === 'space' ? `Ready • update needs ${need}` : `Ready • version ${app.version.slice(0, 6)}`,
+        failed: reason === 'space' ? `No room: needs ${need} more` : reason ? `Stopped with ${need} to go` : 'Not downloaded yet',
         unsupported: 'Not available in this browser'
     }[app.offline];
 }
@@ -6521,7 +6564,7 @@ const REPEAT_MS = 300; // Presses closer together than this are repeats
 const REPEAT_REACH = 40; // As are taps this close together
 const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
 const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$/; // Ids of controls that spend or use something up
-const LAYOUT_CHANGES = /^(sell|part)-\d+$|^sale-commit$|^escape$/; // These put other controls under the finger
+const LAYOUT_CHANGES = /^(sell|part)-\d+$|^sale-commit$|^escape$|^retry$/; // These put other controls under the finger
 let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
 
 // by: the press that was just accepted. limit: how long repeats can go on stretching the guard.
