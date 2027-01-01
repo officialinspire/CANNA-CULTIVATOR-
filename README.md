@@ -147,11 +147,19 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 
 ## 🎯 Gameplay Features
 
+### Story and Free Grow:
+**New game** asks how you want to play. The farm and its rules are the same either way.
+- **Story**: Earl "Cornbread" Mercer, who runs a fictional crew on a backwoods Michigan farm, takes you round it: picking a plant, water, N, P and K, pests and spray, when to harvest, indoors against outdoors, the Store, and replanting. Each step is done with the real controls, ends when it has really happened, and rings the one control it is about. After that he speaks up now and then: about equipment when you can first buy it, the Genetics Lab, what goes on in the field, and himself. Some of what he suspects is wrong, and you can tell him so
+- **Free Grow**: no tour and no talk. Games from before Story was added carry on as Free Grow
+- **Story in the pause menu** shows your milestones, turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
+
+The step you are on, what Earl has already said, your answers and your milestones are part of the save.
+
 ### Care buttons (for the selected plant):
 1. 💧 **Water** - 10 water, +30%
-2. 🌱 **Feed N** - 5 nitrogen, +30%
-3. 🌸 **Feed P** - 5 phosphorus, +30%
-4. 🍌 **Feed K** - 5 potassium, +30%
+2. 🌱 **Feed N** - 5 nitrogen, +30%. For leafy growth: at 60% or more, a seedling or vegetative plant grows 15% faster
+3. 🌸 **Feed P** - 5 phosphorus, +30%. For flowering: at 60% or more when the plant ripens, it gives 10% more harvest
+4. 🍌 **Feed K** - 5 potassium, +30%. For resilience: at 60% or more, new pests and frost do 25% less to the plant
 5. 🔫 **Spray** - 1 pest spray, −50% pests. Pests are Light up to 20%, Medium up to 40%, Heavy up to 70%, then Severe; you are told when they appear or get a step worse, and more insects show on the plant
 6. 🔥 **Warm** (outdoor only) - Treat frost damage, free
 7. 🛢️ **Refill** (indoor, with a reservoir) - Move water from your stock into the reservoir

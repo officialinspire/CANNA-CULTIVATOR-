@@ -6,6 +6,9 @@
     "height": 1080,
     "focusX": 0.675
   },
+  "story": {
+    "earl": "story/earl-cornbread.webp"
+  },
   "plantEffects": {
     "image": "plant/canna-plant-fx-atlas.webp",
     "columns": 2,
