@@ -23,6 +23,7 @@
         Goat: event('animal'),
         Theft: event('theft'),
         Raid: event('raid'),
+        Ladybug: () => ladybugVisit(Math.random) ? '' : 'needs a plant outdoors, and no ladybug there yet',
         Rain: () => weatherTo('rainy', { cloudCover: 0.9, rainIntensity: 0.7 }),
         Frost: () => weatherTo('frost', { cloudCover: 0.7, frostWarning: true }),
         Clear: () => weatherTo('clear'),
@@ -30,6 +31,7 @@
         Night: () => { dayNightCycle = floor(dayNightCycle / TWO_PI) * TWO_PI + PI * 1.5; },
         Day: () => { dayNightCycle = floor(dayNightCycle / TWO_PI) * TWO_PI + PI * 0.5; },
         'End grace': () => Object.assign(player.mishaps, { safe: 0, raidSafe: 0 }),
+        'End guard': () => plants.forEach(plant => { if (plant.guardUntil) plant.guardUntil = gameTime; }),
         '+1 day': () => { gameTime += DAY_TICKS; }
     };
     const panel = document.createElement('details');

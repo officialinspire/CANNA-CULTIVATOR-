@@ -84,6 +84,14 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 - Each one has its own scene, a message and an entry in the Field Journal
 - What happens is settled and saved at once. The dice come from the run and the day, so loading the game again never rolls differently or charges twice
 
+### Ladybug Guard (Outdoor)
+Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard** tag shows how many days she will stay.
+
+- For **3 in-game days** no new pests come to that plant and its pests do not get worse. Pests it already has still need **Spray**
+- One roll per in-game day, 6%, only while you are in the field with something growing, and never on a frosty day. The first 4 days outdoors have none, nor do the **10 days** after a visit
+- She leaves with the plant if you harvest it or lose it. The visit and its end are saved, so loading the game again never rolls anew or adds time
+- The barn has no ladybugs
+
 ## ❄️ Frost Genetics System
 
 ### How It Works:
@@ -312,7 +320,7 @@ Pictures and sounds come first and the long music last. If the download is cut o
 A new version downloads beside the one you are playing. Files that have not changed are copied, not downloaded again. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
 ### For developers
-- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, rain, frost and pests. They are not part of the published game
+- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, a ladybug, rain, frost and pests. They are not part of the published game
 
 `sw.js` holds the list of files kept offline, with their hashes. After changing any game file run this, and commit `sw.js` with the change:
 
