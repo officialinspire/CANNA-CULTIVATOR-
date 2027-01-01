@@ -75,7 +75,7 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 
 | | When | Chance | What it costs |
 |---|---|---|---|
-| **A hungry goat** | By day, dawn or dusk | 5% a day | One plant loses 30% of its height, and 30% of its harvest if it is ripe |
+| **A hungry goat or deer** | By day, dawn or dusk | 5% a day for the two together, half of them goats and half deer | One plant loses 30% of its height, and 30% of its harvest if it is ripe |
 | **A plant goes missing** | At night, with two or more plants out | 3% a day | One plant. One seed of it is left behind |
 | **A police raid** | Any time from the 40th day outdoors, with two or more plants out and a harvest behind you | 0.4% a day | One plant and 5% of your cash, $250 at most. They miss one seed of it |
 
@@ -84,6 +84,15 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 - Never more than one plant at a time, never a seedling, and never on a frosty day. A theft or a raid never takes your last plant
 - Each one has its own scene, a message and an entry in the Field Journal. The scene only shows what has happened, so you can go on tending the other plants. With reduced motion on it is a still picture
 - What happens is settled and saved at once. The dice come from the run and the day, so loading the game again never rolls differently or charges twice
+
+### Something in the Night Sky (Outdoor)
+Very rarely, a meteor comes down beyond the fence.
+
+- Every night you spend in the field has a chance of **1 in 250**, in any weather and apart from the mishaps. It happens once in a game at most, and never during the first tour
+- It harms nothing. It leaves a glow: press **Investigate**, there or in the Field Journal, whenever you like
+- What you find there is the secret strain **Meteor Haze** and **one seed** of it, once. After that the Seed Store stocks it for $140. No cross makes it
+- It is counted apart from the 37 strains of the collection, so **Living Library** never depends on it
+- The night's roll comes from the game and the night, so loading again never rolls differently. The landing and the find are each saved at once
 
 ### Ladybug Guard (Outdoor)
 Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard** tag shows how many days she will stay.
@@ -210,10 +219,10 @@ Hides every bar, label and message, and fills the window with the field or the b
 - A cross gives 2 to 5 seeds and adds the strain to your collection. All 37 strains can be bred from the three starters
 
 ### Field Journal (title or pause menu):
-- **Collection**: all 37 strains, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
+- **Collection**: all 37 strains, and a secret one once you have found it, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
 - **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
-- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal, filled market orders and farm mishaps
+- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal, filled market orders, farm mishaps and anything that fell from the sky
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
 **Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
@@ -333,7 +342,7 @@ Pictures and sounds come first and the long music last. If the download is cut o
 A new version downloads beside the one you are playing. Files that have not changed are copied, not downloaded again. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
 ### For developers
-- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, a ladybug, rain, frost and pests. They are not part of the published game
+- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, a meteor, a ladybug, rain, frost and pests. They are not part of the published game
 
 `sw.js` holds the list of files kept offline, with their hashes. After changing any game file run this, and commit `sw.js` with the change:
 
@@ -372,7 +381,7 @@ Open **Achievements** from the title or pause menu to see progress. They are kep
 | Special Delivery | Fill a buyer's whole order |
 | Winter Garden | Harvest 5 different strains as FROST+ |
 | Gold Standard | Breed CANNA GOLD |
-| Living Library | Discover every strain (37 in all) |
+| Living Library | Discover every strain (37 in all, without the secret one) |
 | Room to Grow | Buy the fifth tray |
 | Full House | Harvest a plant while all 5 trays are in use |
 

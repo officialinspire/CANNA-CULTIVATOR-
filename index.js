@@ -25,6 +25,7 @@ const newPlayer = () => ({
     journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
     mishaps: newMishaps(), // See FARM MISHAPS
     ladybug: newLadybug(), // See LADYBUG GUARD
+    meteor: newMeteor(), // See METEOR
     story: newStory(), // See STORY
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
@@ -49,6 +50,16 @@ function newLadybug() {
     return {
         rest: LADYBUG.grace, // Days until one can come
         rolled: 0 // The last calendar day that had its chance
+    };
+}
+
+// And about the meteor, which comes down once in a run at most. Nights are counted by the sky, from 0.
+const METEOR = { chance: 1 / 250, strain: 'Meteor Haze' }; // chance: for each night watched in the field
+function newMeteor() {
+    return {
+        rolled: -1, // The last night that had its chance
+        landed: null, // The day it came down
+        claimed: null // The day the player brought home what it left
     };
 }
 let player = newPlayer();
@@ -90,7 +101,7 @@ const newWeather = () => ({
 let weather = newWeather();
 
 // === STRAIN DATABASE ===
-// 37 strains. parents and needs are the recipe: hints, the Genetics Lab and the cross itself all read
+// 37 strains and a secret one. parents and needs are the recipe: hints, the Genetics Lab and the cross itself all read
 // them through RECIPE_NEEDS. Several strains may share a pair of parents.
 const strainDatabase = {
     // === STARTER STRAINS (Always unlocked) ===
@@ -625,8 +636,31 @@ const strainDatabase = {
         leafShape: 'wide',
         budDensity: 'crystalline',
         needs: { place: 'indoor', health: 95, frostPlus: 'White Truffle' }
+    },
+
+    // === SECRET === (Found, never bred. Not shown or counted before that. See METEOR)
+    'Meteor Haze': {
+        color: [158, 112, 255],
+        growthRate: 0.8,
+        potency: 96,
+        price: 70,
+        flowering: 72,
+        difficulty: 'hard',
+        rarity: 'secret',
+        parents: null,
+        secret: true,
+        unlocked: false,
+        leafShape: 'medium',
+        budDensity: 'dense',
+        needs: {}
     }
 };
+// The strains a collection is made up of, and those of them a player has
+const ROSTER = Object.keys(strainDatabase).filter(name => !strainDatabase[name].secret);
+const rosterFound = owner => owner.unlockedStrains.filter(name => !strainDatabase[name].secret);
+const secretsFound = owner => owner.unlockedStrains.filter(name => strainDatabase[name].secret);
+// Every strain this player may be told of
+const strainsKnown = owner => [...ROSTER, ...secretsFound(owner)];
 
 let availableStrains = Object.keys(strainDatabase).filter(s => strainDatabase[s].unlocked);
 let unlockedStrains = ['Northern Lights', 'Sour Diesel', 'Purple Haze']; // Track what player has unlocked
@@ -1501,7 +1535,7 @@ function resetSkyCues() {
     air = shownCover = shownSeason = shownPhase = null;
     seasonCardTime = phaseCueTime = 0;
     barnLife = newBarnLife();
-    mishapScene = null;
+    mishapScene = meteorScene = null;
     raidCard = false;
 }
 
@@ -2669,6 +2703,7 @@ function drawOutdoorScene() {
         const grass = air && air.dust > 0 ? mixRgb(now.grass, dustedPalette().grass, air.dust) : now.grass;
         paintGrass(ctx, p, { grass, snow: max(now.snow, air ? air.dust * 0.75 : 0) }, calm ? [] : [2], true, (x, i) => windLean(x, 2.1, i * 0.9));
     }
+    drawCrater(p);
     drawFireflies(p);
     ctx.restore();
 
@@ -4225,9 +4260,10 @@ function paintLadybug(ctx, open, wing, step) {
 const MISHAPS = {
     raid: { chance: 0.004, least: 2 }, // At any hour, after the first harvest and its own rest
     theft: { chance: 0.03, least: 2, night: true },
-    animal: { chance: 0.05, least: 1, night: false }
+    animal: { chance: 0.05, least: 1, night: false } // A goat or a deer: one chance between them
 };
-const BITE = 0.3; // Share of its height a plant loses to the goat, and so of its harvest
+const DEER_SHARE = 0.5; // Of the animals that come
+const BITE = 0.3; // Share of its height a plant loses to the animal, and so of its harvest
 const RAID_FINE = { share: 0.05, most: 250 }; // Of the player's cash
 
 // Seedlings are too small to be worth anyone's while
@@ -4263,20 +4299,22 @@ function updateMishaps() {
 }
 
 // All of it, once: one plant, the player's cash if it is a raid, the journal and the save
-function startMishap(kind, dice) {
+// who: 'goat' or 'deer', to choose the animal. Left to the dice in play.
+function startMishap(kind, dice, who = null) {
     const targets = mishapTargets(kind);
     if (!targets.length) return false;
     const plant = targets[floor(dice() * targets.length)];
     const { strain } = plant;
     const event = { kind, strain };
-    mishapScene = { kind, t: 0, plant, slot: plants.indexOf(plant), was: 1 };
+    if (kind === 'animal' && (who || (dice() < DEER_SHARE ? 'deer' : 'goat')) === 'deer') event.who = 'deer'; // Older events say nothing, and were goats
+    mishapScene = { kind, t: 0, plant, slot: plants.indexOf(plant), was: 1, who: event.who };
     if (kind === 'animal') {
         mishapScene.was = plant.height;
         plant.height = max(20, plant.height * (1 - BITE));
         plant.width = plant.height * 0.4;
         mishapScene.was /= plant.height;
         plant.yield = floor(plant.yield * (1 - BITE)); // Nothing yet, unless it is ripe
-        addNotification(`[bite] A goat got into the field! It ate part of your ${strain}`, 'warning');
+        addNotification(event.who === 'deer' ? `[bite] A deer got into the field! She ate part of your ${strain}` : `[bite] A goat got into the field! It ate part of your ${strain}`, 'warning');
     } else {
         plants = plants.filter(other => other !== plant);
         if (selectedPlant === plant) selectedPlant = null;
@@ -4304,9 +4342,9 @@ function startMishap(kind, dice) {
 }
 
 // What it says in the journal, as a title and what was affected
-function mishapStory({ kind, strain, fine }) {
+function mishapStory({ kind, strain, fine, who }) {
     return {
-        animal: () => [`[bite] A goat ate some ${strain}`, `One plant ${BITE * 100}% shorter, and its harvest smaller`],
+        animal: () => [`[bite] A ${who === 'deer' ? 'deer' : 'goat'} ate some ${strain}`, `One plant ${BITE * 100}% shorter, and its harvest smaller`],
         theft: () => [`[theft] ${strain} went missing`, 'One plant gone overnight. One seed was left behind'],
         raid: () => [`[siren] Police raid took ${strain}`, `One plant${fine ? ` and a ${money(fine)} fine` : ''}. One seed was missed`]
     }[kind]();
@@ -4326,23 +4364,27 @@ function savedMishaps(from, day, good) {
 // came to was settled before the first frame.
 let mishapScene = null;
 let raidCard = false; // Whether its card is open, or has just been closed
-const MISHAP_SECS = { animal: 6.5, theft: 7, raid: 6.5 };
+const MISHAP_SECS = { animal: 6.5, deer: 7.1, theft: 7, raid: 6.5 };
+const mishapSecs = () => MISHAP_SECS[mishapScene.who || mishapScene.kind];
 // When each part comes, in seconds. near: arrived. still: the moment shown under reduced motion.
 const GOAT_BEATS = { near: 1.7, lower: 2.05, bites: [2.5, 3.2], up: 3.75, leave: 4.5, still: 3.3 };
+// The doe stands stock still from near to lower, and looks up again before she bounds off
+const DEER_BEATS = { near: 2, lower: 2.9, bites: [3.5, 4.2], up: 4.75, leave: 5.5, still: 4.35 };
 const THEFT_BEATS = { near: 1.9, crouch: 2.7, lift: 3.1, held: 3.7, leave: 4.1, still: 4 };
 const RAID_BEATS = { near: 2.2, out: 2.3, lift: 2.8, held: 3.2, load: 3.5, loaded: 4, leave: 4.5, still: 4.4 };
 const RAID_PULSE = 5; // Radians a second: under one turn, so it never flashes
 const LEAF_BITS = 6; // To a bite, at most
 
 const beat = (t, from, to) => smooth01((t - from) / (to - from));
-const mishapTime = () => reducedMotion.matches ? { animal: GOAT_BEATS, theft: THEFT_BEATS, raid: RAID_BEATS }[mishapScene.kind].still : mishapScene.t;
+const animalBeats = () => mishapScene.who === 'deer' ? DEER_BEATS : GOAT_BEATS;
+const mishapTime = () => reducedMotion.matches ? { animal: animalBeats(), theft: THEFT_BEATS, raid: RAID_BEATS }[mishapScene.kind].still : mishapScene.t;
 
 // Called every frame of the growing screen. Once the car has gone, a raid stops the game for a word.
 function updateMishapScene() {
     if (gamePaused || modal) return;
     if (mishapScene) {
         mishapScene.t += min(deltaTime, 100) / 1000;
-        if (mishapScene.t >= MISHAP_SECS[mishapScene.kind]) mishapScene = null;
+        if (mishapScene.t >= mishapSecs()) mishapScene = null;
         return;
     }
     const { news } = player.mishaps;
@@ -4373,7 +4415,7 @@ function updateMishapScene() {
 // A plant that was taken keeps its place among the trays while it is shown, 1 to 0, and then the rest close up
 function mishapGap() {
     if (!mishapScene || mishapScene.kind === 'animal' || plants.length >= trayCount()) return 0;
-    return reducedMotion.matches ? 1 : 1 - beat(mishapScene.t, MISHAP_SECS[mishapScene.kind] - 0.5, MISHAP_SECS[mishapScene.kind]);
+    return reducedMotion.matches ? 1 : 1 - beat(mishapScene.t, mishapSecs() - 0.5, mishapSecs());
 }
 
 // Those to draw in their trays: the player's, and one about to be carried off
@@ -4383,12 +4425,12 @@ function standingPlants() {
     return mishapTime() < (kind === 'theft' ? THEFT_BEATS : RAID_BEATS).lift + 0.02 ? [...plants, plant] : plants;
 }
 
-// The goat's plant is drawn at its old size until it is bitten. Only while draw runs: the plant is not changed.
+// The animal's plant is drawn at its old size until it is bitten. Only while draw runs: the plant is not changed.
 function showUneaten(draw) {
     const plant = mishapScene && mishapScene.kind === 'animal' ? mishapScene.plant : null;
     if (!plant) return draw();
-    const t = mishapTime();
-    const eaten = GOAT_BEATS.bites.reduce((sum, at) => sum + beat(t, at, at + 0.14) / GOAT_BEATS.bites.length, 0);
+    const t = mishapTime(), { bites } = animalBeats();
+    const eaten = bites.reduce((sum, at) => sum + beat(t, at, at + 0.14) / bites.length, 0);
     const { height, width } = plant;
     const grown = lerp(mishapScene.was, 1, eaten);
     plant.height *= grown;
@@ -4401,7 +4443,7 @@ function showUneaten(draw) {
     }
 }
 
-const mishapBitten = plant => !!mishapScene && mishapScene.plant === plant && mishapScene.kind === 'animal' && mishapTime() >= GOAT_BEATS.bites[0];
+const mishapBitten = plant => !!mishapScene && mishapScene.plant === plant && mishapScene.kind === 'animal' && mishapTime() >= animalBeats().bites[0];
 
 // Colours in the manner of the barn's cat: a fur or cloth, its shade, and a dark warm line round it
 const GOAT_COAT = { fur: 'rgb(246, 236, 216)', dark: 'rgb(160, 116, 82)', shade: 'rgba(122, 78, 62, 0.3)', line: 'rgb(62, 40, 30)' };
@@ -4715,7 +4757,7 @@ function paintPatrolCar(ctx, { roll, dip, moving, braking, lit, t, turn }) {
 // They come in by the field's far side, where there is always room, and leave by the near one.
 function mishapStage() {
     const p = landPlan(), { field, plantArea } = growingLayout();
-    const { plant, slot, kind } = mishapScene;
+    const { plant, slot, kind, who } = mishapScene;
     const size = p.k * constrain(p.mid / (62 * p.k), 0.85, 1.25);
     const tray = plants.includes(plant) ? plant.x : plantArea.x + p.slotW * (min(slot, p.slots - 1) + 0.5);
     const foot = field.y + p.feet - 9 * p.k;
@@ -4723,10 +4765,11 @@ function mishapStage() {
     const near = tray < width / 2 ? -1 : 1;
     const edge = (side, reach) => side < 0 ? -reach : width + reach;
     if (kind === 'animal') {
-        const gap = 40 * size + plant.halfWidth() * plant.viewScale * 0.42;
+        const reach = who === 'deer' ? 37 : 42; // From its middle to its mouth
+        const gap = (reach - 2) * size + plant.halfWidth() * plant.viewScale * 0.42;
         const room = near < 0 ? tray - gap > 24 * size : tray + gap < width - 24 * size;
         const side = room ? near : -near; // By the near side, if its whole length fits there
-        return { size, foot, tray, near, face: -side, stand: tray + side * gap, from: edge(side, 46 * size), to: edge(near, 46 * size) };
+        return { size, foot, tray, near, reach, face: -side, stand: tray + side * gap, from: edge(side, 46 * size), to: edge(near, 46 * size) };
     }
     const reach = kind === 'raid' ? 62 * size : 30 * size;
     const stand = tray - near * (pot + (kind === 'raid' ? 62 : 19) * size);
@@ -4762,7 +4805,7 @@ function drawMishap() {
     const t = mishapTime();
     const lit = (plantLight('outdoor').x < 0 ? -1 : 1) * stage.face;
     ctx.save();
-    ({ animal: drawGoatScene, theft: drawTheftScene, raid: drawRaidScene })[mishapScene.kind](ctx, stage, t, lit);
+    ({ animal: mishapScene.who === 'deer' ? drawDeerScene : drawGoatScene, theft: drawTheftScene, raid: drawRaidScene })[mishapScene.kind](ctx, stage, t, lit);
     ctx.restore();
 }
 
@@ -4787,9 +4830,12 @@ function drawGoatScene(ctx, { size, foot, tray, near, face, stand, from, to }, t
     if (t > bites[0]) paintMouthful(ctx, leaf, pose);
     paintGoat(ctx, pose);
     ctx.restore();
-    // Scraps of leaf, from where it bit
+    drawLeafScraps(ctx, leaf, bites, t, { x: stand + face * 42 * size, y: foot - 17 * size }, foot, size);
+}
+
+// Scraps of leaf, from where it bit
+function drawLeafScraps(ctx, leaf, bites, t, mouth, foot, size) {
     const bits = ceil(LEAF_BITS * fxShare());
-    const mouth = { x: stand + face * 42 * size, y: foot - 17 * size };
     ctx.fillStyle = leaf;
     ctx.beginPath();
     bites.forEach((at, bite) => {
@@ -4806,6 +4852,76 @@ function drawGoatScene(ctx, { size, foot, tray, near, face, stand, from, to }, t
         }
     });
     ctx.fill();
+}
+
+// The doe, from two pictures of her: alert and grazing. Both stand on the same feet, in a square of 512.
+const DOE = { scale: 0.172, x: 225, foot: 475, ears: 96, hip: 290, tilt: 120 };
+let doeArt = null; // { alert, grazing }, once loaded
+
+// Facing right, on 0. down: 0 head up, 1 at the plant. ears: 1 up, 0 laid back. stride: how far her legs are
+// apart, -1 to 1, with the hind and the fore pair against each other, as in a bound.
+function paintDoe(ctx, { down, ears, stride, chew }) {
+    const grazing = down >= 0.5;
+    const art = doeArt[grazing ? 'grazing' : 'alert'];
+    const S = 512, { x: cx, foot, hip, tilt } = DOE;
+    ctx.save();
+    ctx.scale(DOE.scale, DOE.scale);
+    ctx.translate(-cx, -foot);
+    ctx.imageSmoothingQuality = 'high';
+    // Her neck follows her head: columns in front of the shoulder slide down from the one picture, or up from the other
+    const neck = grazing ? { from: 262, drop: -(112 + 180 * (1 - down) * 2 - chew * 30) } : { from: 318, drop: down * 2 * 150 };
+    const slide = x => x < neck.from ? 0 : neck.drop * pow((x - neck.from) / (S - 50 - neck.from), 1.15);
+    const strip = (x, y, w, h, dx, dy) => ctx.drawImage(art, x, y, w, h, x + dx, y + dy, w + 0.8, h + 0.8);
+    // Body: as it is behind the shoulder, then in columns
+    const step = neck.drop ? 6 : S;
+    const earBack = grazing ? 0 : (1 - ears) * 34;
+    const head = x => {
+        if (!earBack) return strip(x, 0, step, hip, 0, slide(x));
+        strip(x, DOE.ears, step, hip - DOE.ears, 0, slide(x));
+    };
+    strip(0, 0, neck.from, hip, 0, 0);
+    if (neck.drop) for (let x = neck.from; x < S; x += step) head(x);
+    else strip(neck.from, earBack ? DOE.ears : 0, S - neck.from, hip - (earBack ? DOE.ears : 0), 0, 0);
+    if (earBack) for (let y = 0; y < DOE.ears; y += 4) strip(neck.from, y, S - neck.from, 4, -earBack * (1 - y / DOE.ears), slide(380) + (DOE.ears - y) * 0.25 * (1 - ears));
+    // Legs: rows that slide further the lower they are. Her head hangs in front of the fore pair.
+    const half = 250, front = grazing ? 372 : S;
+    for (let y = hip; y < S; y += 5) {
+        const swing = tilt * stride * pow((y - hip) / (foot - hip), 1.2), lift = -abs(stride) * 0.16 * (y - hip);
+        strip(0, y, half, 5, -swing, lift);
+        strip(half, y, front - half, 5, swing, lift);
+    }
+    if (grazing) for (let x = front; x < S; x += 6) strip(x, hip, 6, S - hip, 0, slide(x));
+    ctx.restore();
+}
+
+function drawDeerScene(ctx, { size, foot, near, reach, face, stand, from, to }, t) {
+    if (!doeArt) return; // The plant, its tag and the message still tell of it
+    const { near: arrived, lower, bites, up, leave } = DEER_BEATS;
+    const come = constrain(t / arrived, 0, 1), go = constrain((t - leave) / (MISHAP_SECS.deer - leave), 0, 1);
+    const x = go ? lerp(stand, to, pow(go, 1.35)) : lerp(from, stand, 1 - pow(1 - come, 1.7));
+    const turning = face === near ? 0 : beat(t, leave - 0.25, leave);
+    const way = face * lerp(1, -1, turning);
+    const walking = come < 1 ? 1 - beat(t, arrived - 0.3, arrived) : 0;
+    const pace = abs(x - from) / (15 * size);
+    // Away in long leaps: gathered on the ground, stretched in the air
+    const leap = go ? abs(x - stand) / (74 * size) : 0, air = go ? abs(sin(leap * PI)) : 0;
+    const wary = t > arrived && t < lower; // Only an ear moves
+    const flick = wary ? max(0, sin((t - arrived - 0.35) * 16)) * (t > arrived + 0.35 && t < arrived + 0.55 ? 0.5 : 0) : 0;
+    const biting = bites.reduce((most, at) => max(most, 1 - min(1, abs(t - at) / 0.17)), 0);
+    const down = beat(t, lower, lower + 0.45) * (1 - beat(t, up, up + 0.3));
+    drawActorShadow(ctx, x, foot, (27 - air * 7) * size, 0.3 - air * 0.14);
+    const leaf = rgbCss(mixRgb(mishapScene.plant.leafColor(), [206, 236, 128], 0.4));
+    ctx.save();
+    ctx.translate(x, foot - (air * 27 + walking * abs(sin(pace)) * 1.6) * size);
+    ctx.scale((abs(way) < 0.15 ? 0.15 * face : way) * size, size);
+    ctx.rotate(go ? -cos(leap * PI) * 0.16 * (sin(leap * PI) < 0 ? -1 : 1) : 0);
+    paintDoe(ctx, {
+        down: constrain(down, 0, 1), chew: biting + (t > bites[0] && t < up ? 0.25 * sin(t * 13) : 0),
+        ears: 1 - walking * 0.75 - flick - (go ? min(1, go * 6) : 0),
+        stride: go ? cos(leap * TWO_PI + PI) * -min(1, go * 8) : walking * sin(pace) * 0.28
+    });
+    ctx.restore();
+    drawLeafScraps(ctx, leaf, bites, t, { x: stand + face * reach * size, y: foot - 23 * size }, foot, size);
 }
 
 function drawTheftScene(ctx, { size, foot, tray, face, stand, from, to, faded, pot }, t, lit) {
@@ -4956,6 +5072,191 @@ function drawMishapLight(field) {
         }
     }
     ctx.restore();
+}
+
+// === METEOR ===
+// Once in a great while, a meteor comes down beyond the fence. Each night spent in the field gets one roll,
+// and the dice come from the run and the night, as for the mishaps, so a reload never rolls otherwise. After
+// it has landed there are no more rolls in that run. The landing is saved at once, and waits in the field and
+// in the journal until the player goes to look. That gives the strain and one seed, together and once.
+const meteorWaits = (owner = player) => owner.meteor.landed !== null && owner.meteor.claimed === null;
+
+// Called every tick of the clock outdoors
+function updateMeteor() {
+    const state = player.meteor;
+    const night = floor(dayNightCycle / TWO_PI);
+    if (state.landed !== null || night <= state.rolled || growLocation !== 'outdoor' || gameState !== 'growing' || skyPhase() !== 'night') return;
+    if (mishapScene || (player.story.step !== null && !player.story.replay)) return; // Later this night, or after the first tour
+    state.rolled = night;
+    if (textDice(`${runId}:meteor:${night}`)() < METEOR.chance) landMeteor();
+}
+
+function landMeteor() {
+    if (player.meteor.landed !== null) return false;
+    player.meteor.landed = today();
+    meteorScene = { t: 0 };
+    logJournal({ kind: 'landing', strain: METEOR.strain });
+    addNotification('[meteor] Something bright came down beyond the fence!', 'success', { about: 'meteor' });
+    checkpoint();
+    return true;
+}
+
+function investigateMeteor() {
+    if (!meteorWaits()) return;
+    openModal({
+        title: 'Beyond the fence', strain: METEOR.strain,
+        text: 'The grass is singed in a neat ring. In the middle sits a blue stone, still warm, and in a crack of it a seed that grows on no farm around here.',
+        rows: [['Secret strain', METEOR.strain], ['To take home', '1 seed']],
+        cancel: '[back] Leave it', confirm: '[seeds] Take it home', cue: 'confirm', focusAfter: 'escape', run: claimMeteor
+    });
+}
+
+// All of it at once, and only once: the strain, its seed, the journal and the save
+function claimMeteor() {
+    if (!meteorWaits()) return false;
+    const { strain } = METEOR;
+    player.meteor.claimed = today();
+    if (!player.unlockedStrains.includes(strain)) player.unlockedStrains.push(strain);
+    player.inventory.seeds.push({ strain, gender: null, quality: 1 });
+    logJournal({ kind: 'meteor', strain });
+    dropNotifications({ about: 'meteor', plant: null });
+    addNotification(`[ready] Secret strain found: ${strain}! You have its first seed`, 'success', { strain });
+    recordAchievement(); // Saves the run
+    return true;
+}
+
+// day, night: of the save. owner: has its strains and journal already.
+function savedMeteor(from, day, night, owner) {
+    const whole = (value, low, high) => Number.isFinite(value) ? floor(constrain(value, low, high)) : null;
+    const { rolled, landed, claimed } = from !== null && typeof from === 'object' ? from : {}; // Missing in older saves
+    const state = { rolled: whole(rolled, -1, night) ?? night, landed: whole(landed, 0, day), claimed: whole(claimed, 0, day) };
+    const has = owner.unlockedStrains.includes(METEOR.strain); // The strain proves the claim, and the claim the strain
+    if (has && state.claimed === null) state.claimed = state.landed ?? day;
+    if (state.claimed !== null && state.landed === null) state.landed = state.claimed;
+    if (state.claimed !== null && !has) owner.unlockedStrains.push(METEOR.strain);
+    return state;
+}
+
+// --- How it is shown ---
+// View only: { t: seconds } while it falls. The glow stays for as long as the landing is not seen to.
+let meteorScene = null;
+let meteorArt = null;
+const METEOR_BEATS = { hit: 1.5, end: 4.6, still: 0.86 }; // still: how far down it is shown under reduced motion
+
+// Called every frame of the growing screen
+function updateMeteorScene() {
+    if (gamePaused || modal || !meteorScene) return;
+    meteorScene.t += min(deltaTime, 100) / 1000;
+    if (meteorScene.t >= METEOR_BEATS.end) meteorScene = null;
+}
+
+// Where it lies, in field coordinates: on open ground where the plants leave room, else in a gap between two trays
+function craterPlace(p) {
+    const free = width - p.centre * 2;
+    return { x: free > 100 * p.k ? p.centre * 2 + free * 0.5 : p.slotW * min(2, p.slots - 1), y: p.horizon + p.mid * 0.34, size: constrain(p.mid / 62, 0.8, 1.7) };
+}
+
+// 0..1: how far the glow has come up. None before it has landed, or once the player has been there.
+function craterGlow() {
+    if (!meteorWaits()) return 0;
+    return !meteorScene || reducedMotion.matches ? 1 : smooth01((meteorScene.t - METEOR_BEATS.hit) / 0.5);
+}
+
+// On the land: the singed ring and the stone
+function drawCrater(p) {
+    const glow = craterGlow();
+    if (!glow) return;
+    const ctx = drawingContext;
+    const { x, y, size } = craterPlace(p);
+    ctx.save();
+    ctx.globalAlpha = glow;
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ctx.fillStyle = 'rgb(92, 64, 44)';
+    discs(ctx, [[0, 0, 21, 0.34]]);
+    ctx.fillStyle = 'rgb(34, 24, 30)';
+    discs(ctx, [[0, 0.8, 16, 0.3]]);
+    for (let [points, colour] of [[[-8, 1, -6, -8, 1, -12, 8, -7, 7, 2, 0, 4], 'rgb(38, 92, 158)'], [[-6, -8, 1, -12, 2, -4, -3, -1], 'rgb(150, 224, 255)'], [[2, -4, 1, -12, 8, -7], 'rgb(84, 168, 232)'], [[-3, -1, 2, -4, 7, 2, 0, 4], 'rgb(62, 130, 204)']]) {
+        ctx.fillStyle = colour;
+        ctx.beginPath();
+        for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+// Its light, over the night: the meteor on its way, one soft burst where it hits, and then the glow
+function drawMeteorLight(field) {
+    const glow = growLocation === 'outdoor' ? craterGlow() : 0;
+    if (!glow && !meteorScene) return;
+    const p = landPlan(), ctx = drawingContext;
+    const { x, y, size } = craterPlace(p);
+    const still = reducedMotion.matches;
+    const shine = (cx, cy, r, flat, colour, power) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, flat);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+        for (let at of [0, 0.3, 1]) g.addColorStop(at, rgbCss(colour, power * pow(1 - at, 2)));
+        ctx.fillStyle = g;
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.restore();
+    };
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(field.x, field.y, field.w, field.h);
+    ctx.clip();
+    ctx.translate(0, field.y);
+    ctx.globalCompositeOperation = 'screen';
+    if (glow) {
+        const breath = still ? 1 : 0.86 + 0.14 * sin(millis() / 900); // One breath in six seconds
+        shine(x, y - 4 * size, 62 * size, 0.62, [70, 170, 255], 0.85 * glow * breath);
+        shine(x, y - 30 * size, 70 * size, 1.5, [120, 120, 255], 0.3 * glow * breath);
+        shine(x, y - 5 * size, 15 * size, 1, [222, 246, 255], 0.9 * glow);
+    }
+    if (meteorScene) {
+        const { hit } = METEOR_BEATS;
+        const t = still ? 0 : meteorScene.t;
+        const along = still ? METEOR_BEATS.still : pow(constrain(t / hit, 0, 1), 1.25);
+        if (along < 1) {
+            const from = { x: max(x - max(width * 0.4, 270 * p.k), -60 * p.k), y: -40 * p.k };
+            const mx = lerp(from.x, x, along), my = lerp(from.y, y, along);
+            const long = lerp(0.75, 1, along) * constrain(p.horizon * 0.8, 110, 300);
+            shine(mx, my, long * 0.75, 1, [255, 176, 92], 0.5);
+            if (meteorArt) {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.translate(mx, my);
+                ctx.rotate(atan2(y - from.y, x - from.x) - 0.74); // The picture falls at this slope
+                const s = long / 512;
+                ctx.drawImage(meteorArt, -395 * s, -375 * s, 512 * s, 512 * s); // By the stone
+            }
+        } else {
+            const since = t - hit;
+            shine(x, y - 10 * size, lerp(60, 190, smooth01(since / 0.6)) * size, 0.8, [255, 214, 160], 0.9 * smooth01(since / 0.16) * pow(1 - min(1, since / 1.5), 2));
+            // Embers and earth thrown up, once
+            ctx.globalCompositeOperation = 'source-over';
+            const count = ceil(18 * fxShare());
+            for (let i = 0; i < count; i++) {
+                const n = k => fxNoise(140 + k, i), life = 0.8 + n(2) * 0.7;
+                if (since > life) continue;
+                const up = (70 + n(1) * 90) * since - 120 * since * since;
+                ctx.fillStyle = i % 3 ? `rgba(255, ${150 + floor(n(3) * 80)}, 80, ${1 - since / life})` : `rgba(70, 48, 36, ${1 - since / life})`;
+                discs(ctx, [[x + (n(0) - 0.5) * 120 * since * size, min(y + 3, y - up * size), (1.4 + n(3) * 1.8) * size]]);
+            }
+        }
+    }
+    ctx.restore();
+}
+
+// The way to it: over the glow where the field is open, or in the room above the plants
+function meteorButton(g) {
+    if (!meteorWaits() || growLocation !== 'outdoor' || (meteorScene && (reducedMotion.matches || meteorScene.t < METEOR_BEATS.hit + 0.6))) return null;
+    const m = metrics(), p = landPlan(), d = g.details;
+    const place = craterPlace(p), w = 148 * m.k, h = m.btn;
+    const box = m.portrait ? { x: d.x + (d.w - w) / 2, y: d.y + d.h - h } // In the details' place, over the plants
+        : { x: constrain(place.x - w / 2, 4, width - w - 4), y: max(g.field.y + 4, g.field.y + place.y - 30 * place.size - h) };
+    const behind = selectedPlant && box.x < d.x + d.w && box.x + w > d.x && box.y < d.y + d.h && box.y + h > d.y;
+    return behind ? null : new Button(box.x, box.y, w, h, '[meteor] Investigate', investigateMeteor, 'primary', 'meteor');
 }
 
 // === PLANT CLASS ===
@@ -5718,12 +6019,12 @@ class Plant {
     }
 
     // Her own leaf is low on the right, clear of the tags. She sits there under reduced motion.
-    // Ragged edges on the leaves nearest the goat's mouth
+    // Ragged edges on the leaves nearest the animal's mouth
     drawNibbles({ shape, bend, ...view }) {
         const stage = mishapStage(), unit = 1 / this.viewScale;
-        const mouth = { x: (stage.stand + stage.face * 42 * stage.size - this.x) * unit, y: (stage.foot - 20 * stage.size - this.y) * unit };
+        const mouth = { x: (stage.stand + stage.face * stage.reach * stage.size - this.x) * unit, y: (stage.foot - 20 * stage.size - this.y) * unit };
         const far = leaf => dist(leaf.x, leaf.y, mouth.x, mouth.y);
-        const count = mishapTime() < GOAT_BEATS.bites[1] ? 2 : 3;
+        const count = mishapTime() < animalBeats().bites[1] ? 2 : 3;
         const nearest = shape.leaves.map((leaf, i) => i).filter(i => shape.leaves[i].size > 6 * unit && shape.leaves[i].x * mouth.x > 0).sort((a, b) => far(shape.leaves[a]) - far(shape.leaves[b]));
         for (let i of nearest.slice(0, count)) {
             const size = shape.leaves[i].size * 0.32;
@@ -5963,6 +6264,7 @@ const MENU_ICONS = {
     ladybug: 'M12 6.5C16.5 6.5 19 10 19 14C19 18.5 16 21.5 12 21.5C8 21.5 5 18.5 5 14C5 10 7.5 6.5 12 6.5Z|M8.3 7.6A3.8 3.8 0 0 1 15.7 7.6M12 6.5V21.5M9 4L7.8 2.3M15 4L16.2 2.3M8.6 12H8.8M15.2 12H15.4M9 17H9.2M14.8 17H15',
     bite: 'M12 3.5C15 3.5 15.5 6 17.5 6.5C20.5 7.5 21 11 19.5 14.5C18 18.5 15 21 12 21C9 21 6 18.5 4.5 14.5C3.5 11 4 8 6.5 6.8C7.2 9 10 9.2 10.8 7.4C12.6 7.2 13 5 12 3.5Z|M8.5 14H8.7M12.5 12H12.7M12.5 16.5H12.7',
     theft: 'M8 3A2.8 4 0 1 1 8 11A2.8 4 0 1 1 8 3ZM16 9.5A2.8 4 0 1 1 16 17.5A2.8 4 0 1 1 16 9.5Z|M6.5 14.5H9.5M14.5 21H17.5',
+    meteor: 'M15 11.5A5 5 0 1 1 15 21.5A5 5 0 1 1 15 11.5Z|M10.5 12.5L2.5 2.5M14 9.5L10 3M8.8 16.5L3 11M13.5 15H13.7M17 17.5H17.2',
     siren: 'M6 17.5V13A6 6 0 0 1 18 13V17.5Z|M3.5 21H20.5M12 13V17.5M12 2.5V4.5M3.5 6L5.2 7.5M20.5 6L18.8 7.5',
     // Trade
     supplies: 'M3.5 7.5L12 3L20.5 7.5V16.5L12 21L3.5 16.5Z|M3.5 7.5L12 12L20.5 7.5M12 12V21M7.7 5.3L16.3 9.8',
@@ -7127,8 +7429,9 @@ function updateWeather() {
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
-// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story
-const SAVE_VERSION = 8;
+// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story.
+// 8: no meteor, and animals were all goats
+const SAVE_VERSION = 9;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -7222,6 +7525,7 @@ function normalizeSave(data, raw) {
     owner.journal = savedJournal(from.journal);
     owner.mishaps = savedMishaps(from.mishaps, floor(num(data.gameTime, 0) / DAY_TICKS), goodEvent);
     owner.ladybug = savedLadybug(from.ladybug, floor(num(data.gameTime, 0) / DAY_TICKS));
+    owner.meteor = savedMeteor(from.meteor, floor(num(data.gameTime, 0) / DAY_TICKS), floor(num(data.dayNightCycle, 0) / TWO_PI), owner);
     // FROST+ stock proves a FROST+ harvest, as its mark is only passed on by one
     const held = [...owner.inventory.seeds, ...owner.harvestedWeed, ...data.plants];
     const frosty = [...(Array.isArray(from.frostPlusStrains) ? from.frostPlusStrains.filter(known) : []),
@@ -8442,14 +8746,17 @@ function reachMilestone(id) {
 // The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
 // where: a screen it belongs to, other than the field. aim: as for the tour.
 const TALK_REST = 2;
-const lately = kind => player.journal.log.some(event => event.kind === kind && today() - event.day <= 2);
+const lately = (kind, who) => player.journal.log.some(event => event.kind === kind && event.who === who && today() - event.day <= 2);
 const gear = (id, money, place = null) => {
     const item = UPGRADES.find(other => other.id === id);
     return !item.owned(player.inventory) && !upgradeBefore(item) && player.money >= max(money, item.cost) && (!place || place === growLocation);
 };
 const stat = key => player.achievements ? player.achievements.stats[key] : 0;
 const STORY_TALKS = [
-    { id: 'goat', when: () => lately('animal'), lines: ['That goat stood there chewing while I hollered. I’ll give it this. It knows good product.'] },
+    { id: 'goat', when: () => lately('animal'), lines: ['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.'] },
+    { id: 'deer', when: () => lately('animal', 'deer'), lines: ['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.'] },
+    { id: 'meteor', when: () => meteorWaits() && growLocation === 'outdoor', aim: () => ['meteor'], lines: ['I saw that too. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we’re closed.'] },
+    { id: 'meteor-haze', when: () => player.meteor.claimed !== null, lines: ['Meteor Haze. All right. That name’s earned.'] },
     { id: 'theft', when: () => lately('theft'), lines: ['Took the plant and left a seed. That’s either a thief with manners or one in a hurry.', 'I already had three neighbours tried and sentenced before breakfast. Cat talked me down.'] },
     { id: 'raid', when: () => lately('raid'), lines: ['Well. Sit a minute. Sirens still put my back against a wall before I know I’ve stood up.', 'It passes. It always passes. Then you plant again, because the trays don’t care what kind of day you had.'] },
     { id: 'ladybug', when: () => anyPlant(isGuarded), lines: ['Leave that little red one alone. She’s the only help around here that works for lunch.'] },
@@ -8510,7 +8817,7 @@ const nextTalk = () => STORY_TALKS.find(talk => !talked(talk.id) && (talk.where 
 // Once a frame: see whether Earl has something to say here
 function updateStory() {
     const { story } = player;
-    if (runId === null || modal || gamePaused || pressed.held || mishapScene) return;
+    if (runId === null || modal || gamePaused || pressed.held || mishapScene || meteorScene) return;
     const step = tourStep();
     if (step) {
         if (gameState === 'shop' && step.dialog && tourWaits(step) && !storyTold.has(step.id)) openStoryDialog({ id: step.id, lines: step.dialog() }, () => storyTold.add(step.id));
@@ -8682,6 +8989,26 @@ function loadStoryArt(art) {
     img.src = STRAIN_ART_ROOT + art.earl;
 }
 
+// What comes to the field from outside: an atlas cut into its cells
+function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
+    const img = new Image();
+    img.onload = () => {
+        const cut = name => {
+            const i = frames.indexOf(name);
+            if (i < 0) return null;
+            const c = document.createElement('canvas');
+            c.width = cellWidth;
+            c.height = cellHeight;
+            c.getContext('2d').drawImage(img, i % columns * cellWidth, floor(i / columns) * cellHeight, cellWidth, cellHeight, 0, 0, cellWidth, cellHeight);
+            return c;
+        };
+        const alert = cut('doe-alert'), grazing = cut('doe-grazing');
+        doeArt = alert && grazing ? { alert, grazing } : null;
+        meteorArt = cut('meteor');
+    };
+    img.src = STRAIN_ART_ROOT + image;
+}
+
 // Earl in a box: his face, or all there is of the picture. Until it has loaded, his initials.
 function drawEarl(box, face) {
     if (earlArt) return drawArtImage(earlArt[face ? 'face' : 'whole'], box);
@@ -8846,6 +9173,7 @@ function loadStrainArt() {
             for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
             loadAchievementArt(manifest.achievements);
             if (manifest.story) loadStoryArt(manifest.story);
+            if (manifest.visitors) loadVisitorArt(manifest.visitors);
             STARTER_STRAINS.forEach(name => strainImage(name, 'card'));
         })
         .catch(error => console.log('Strain art manifest unavailable, using fallback art:', error));
@@ -9207,7 +9535,7 @@ const ACHIEVEMENTS = [
     { id: 'order-filled', name: 'Special Delivery', text: "Fill a buyer's whole order", icon: 'order', target: 1, progress: s => s.ordersFilled },
     { id: 'frost-five', name: 'Winter Garden', text: 'Harvest 5 different strains as FROST+', icon: 'frost', target: 5, unit: 'strains', progress: (s, owner) => frostPlusStrains(owner).length },
     { id: 'canna-gold', name: 'Gold Standard', text: 'Breed CANNA GOLD', icon: 'goal', strain: 'CANNA GOLD', target: 1, progress: (s, owner) => owner.unlockedStrains.includes('CANNA GOLD') ? 1 : 0 },
-    { id: 'full-collection', name: 'Living Library', text: 'Discover every strain', icon: 'journal', target: Object.keys(strainDatabase).length, unit: 'strains', progress: (s, owner) => owner.unlockedStrains.length },
+    { id: 'full-collection', name: 'Living Library', text: 'Discover every strain', icon: 'journal', target: ROSTER.length, unit: 'strains', progress: (s, owner) => rosterFound(owner).length },
     { id: 'fifth-tray', name: 'Room to Grow', text: 'Buy the fifth tray', icon: 'tray', target: 1, progress: (s, owner) => owner.inventory.extraTray ? 1 : 0 },
     { id: 'full-house', name: 'Full House', text: 'Harvest while all 5 trays are in use', icon: 'supplies', target: 1, progress: s => s.fullHarvests }
 ];
@@ -9230,7 +9558,7 @@ function legacyAchievementStats(owner, plantCount) {
     const stock = owner.harvestedWeed;
     const sold = max(0, owner.money + (owner.inventory.lights.power >= 150 ? 200 : 0) - 500);
     const frost = frostPlusStrains(owner).length > 0 || stock.some(w => w.frostPlus);
-    const hybrids = owner.unlockedStrains.filter(name => !STARTER_STRAINS.includes(name)).length;
+    const hybrids = rosterFound(owner).filter(name => !STARTER_STRAINS.includes(name)).length;
     const harvested = max(stock.length, owner.completedFirstHarvest || sold > 0 || frost ? 1 : 0);
     return {
         planted: max(plantCount, harvested, hybrids ? 2 : 0),
@@ -9707,6 +10035,7 @@ function drawFrame() {
                 updateWeather();
                 updateMishaps();
                 updateLadybug();
+                updateMeteor();
             }
         }
     }
@@ -10819,6 +11148,7 @@ function drawGrowingScreen() {
         }
     }
     updateMishapScene();
+    updateMeteorScene();
     showUneaten(() => drawCrops(g));
     if (gameState === 'photo') return; // Only the picture
     drawTrayStrip();
@@ -10845,6 +11175,7 @@ function drawCrops(g) {
     drawMishap();
     drawSceneLight(g.field);
     drawMishapLight(g.field);
+    drawMeteorLight(g.field);
     if (gameState === 'photo') return; // Only the picture
     for (let plant of standing) {
         push();
@@ -11067,6 +11398,9 @@ function setupGrowingButtons(g) {
         gamePaused = true;
         flushRun();
     }, 'quiet', 'escape'));
+
+    const meteor = meteorButton(g);
+    if (meteor) buttons.push(meteor);
 
     const { toggle } = plantPanel(g.details);
     if (plant && toggle) {
@@ -11913,7 +12247,7 @@ function buySupply(item) {
 
 // Store seeds are always ordinary: FROST+ has to be earned in the field
 function buySeed(name) {
-    return purchase(seedPrice(name), player.unlockedStrains.includes(name) ? null : `Breed ${name} before you can restock it`,
+    return purchase(seedPrice(name), player.unlockedStrains.includes(name) ? null : strainDatabase[name].secret ? 'That seed is not in stock' : `Breed ${name} before you can restock it`,
         inv => inv.seeds.push({ strain: name, gender: null, quality: 1 }), () => `Bought a ${name} seed. You have ${seedsOf(name)}.`);
 }
 
@@ -12037,7 +12371,7 @@ function drawSupplies(area) {
 
 function drawSeedStock(area) {
     const m = metrics();
-    const all = Object.keys(strainDatabase);
+    const all = strainsKnown(player);
     const inStock = name => player.unlockedStrains.includes(name);
     const shown = [...all.filter(inStock), ...all.filter(name => !inStock(name))];
     const cardW = (m.short || m.portrait ? 150 : 175) * m.k;
@@ -12494,7 +12828,8 @@ let journalView = 'collection'; // 'collection', 'tracked', 'indoor' or 'activit
 let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
 // event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality },
-// { kind: 'animal' or 'theft', strain }, { kind: 'raid', strain, fine } or
+// { kind: 'animal', strain, who: 'deer' if it was one }, { kind: 'theft', strain }, { kind: 'raid', strain, fine },
+// { kind: 'landing' or 'meteor', strain: the one it brings }, or
 // { kind: 'order', strain, buyer, size }. Call before recordAchievement(), which saves the run.
 function logJournal(event) {
     player.journal.log = [{ ...event, day: today() }, ...player.journal.log].slice(0, JOURNAL_LIMIT);
@@ -12505,6 +12840,7 @@ function goodEvent(e) {
     const known = knownStrain;
     return e !== null && typeof e === 'object' && known(e.strain) && Number.isSafeInteger(e.day) && e.day >= 0 && (
         ['frost', 'animal', 'theft'].includes(e.kind) ||
+        (['landing', 'meteor'].includes(e.kind) && e.strain === METEOR.strain) ||
         (e.kind === 'raid' && Number.isInteger(e.fine) && e.fine >= 0 && e.fine <= RAID_FINE.most) ||
         (e.kind === 'indoor' && Number.isInteger(e.quality) && e.quality >= 0 && e.quality <= 100) ||
         (e.kind === 'cross' && Array.isArray(e.parents) && e.parents.length === 2 && e.parents.every(known)) ||
@@ -12516,8 +12852,8 @@ function savedJournal(from) {
     return {
         pin: knownStrain(pin) && strainDatabase[pin].parents ? pin : null,
         indoor: Number.isSafeInteger(indoor) && indoor >= 0 ? indoor : null,
-        log: (Array.isArray(log) ? log : []).filter(goodEvent).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality, fine }) =>
-            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : {}) }))
+        log: (Array.isArray(log) ? log : []).filter(goodEvent).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality, fine, who }) =>
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : kind === 'animal' && who === 'deer' ? { who } : {}) }))
     };
 }
 
@@ -12718,8 +13054,8 @@ function drawStrainListMenu() {
     const m = metrics();
     const fromTitle = previousGameState === 'titleScreen'; // Then it shows the saved game, and only to read
     const owner = (fromTitle && titleSavedPlayer) || player;
-    const total = Object.keys(strainDatabase).length;
-    const area = drawHeader('Field Journal', `Discovered: ${owner.unlockedStrains.length} / ${total}`);
+    const secrets = secretsFound(owner).length;
+    const area = drawHeader('Field Journal', `Discovered: ${rosterFound(owner).length} / ${ROSTER.length}${secrets ? ` + ${secrets} secret` : ''}`);
     const used = drawTabs(area.y, [
         { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'indoor', label: '[quality] Indoor Goal' }, { id: 'activity', label: '[recent] Recent Activity' }
     ], journalView, id => { journalView = id; });
@@ -12730,6 +13066,8 @@ function drawStrainListMenu() {
 }
 
 function drawJournalFooter(grid, page, key, main) {
+    // A landing that was not seen to can be seen to from any page with no business of its own
+    if (!main && previousGameState !== 'titleScreen' && meteorWaits()) main = { id: 'meteor', label: '[meteor] Investigate', action: investigateMeteor };
     drawFooter(grid, page, key, { label: '[back] Back', action: () => {
         playButtonSFX('close');
         gameState = previousGameState === 'titleScreen' ? 'titleScreen' : 'paused';
@@ -12738,7 +13076,7 @@ function drawJournalFooter(grid, page, key, main) {
 
 function drawCollection(area, owner, readOnly) {
     const m = metrics();
-    const all = Object.keys(strainDatabase);
+    const all = strainsKnown(owner);
     const unlocked = all.filter(name => owner.unlockedStrains.includes(name));
     const locked = all.filter(name => !owner.unlockedStrains.includes(name));
     const frosty = all.filter(name => frostPlusStrains(owner).includes(name));
@@ -13076,11 +13414,14 @@ function drawActivity(area, owner) {
             cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
             frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
             indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
+            landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Still glowing beyond the fence. Nobody has looked yet' : 'A meteor, beyond the fence'],
+            meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One seed, from beyond the fence'],
             order: () => [`[order] Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
         }[e.kind]();
         drawCard(r);
         const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
-        drawStrainBadge(e.strain, r.x + 7 + badge / 2, r.y + r.h / 2, badge, e.kind === 'frost');
+        if (e.kind === 'landing') drawMenuIcon('meteor', r.x + 7 + badge / 2, r.y + r.h / 2, badge * 0.66, UI.amber);
+        else drawStrainBadge(e.strain, r.x + 7 + badge / 2, r.y + r.h / 2, badge, e.kind === 'frost');
         textAlign(LEFT, CENTER);
         textStyle(BOLD);
         fill(...UI.ink);
@@ -13130,7 +13471,7 @@ const RECIPE_NEEDS = {
 
 function recipeHint(name) {
     const { parents, needs } = strainDatabase[name];
-    if (!parents) return 'Starter strain - Always available';
+    if (!parents) return strainDatabase[name].secret ? 'Secret strain' : 'Starter strain - Always available';
     const [a, b] = parents.map(strain => (needs.frostPlus === strain ? 'FROST+ ' : '') + strain);
     const rest = Object.keys(needs).map(key => RECIPE_NEEDS[key].hint(needs[key])).filter(Boolean);
     return [a === b ? `Cross ${a} with itself` : `Cross ${a} + ${b}`, ...rest].join(' ');

@@ -9,6 +9,19 @@
   "story": {
     "earl": "story/earl-cornbread.webp"
   },
+  "visitors": {
+    "image": "story/deer-and-meteor-atlas.webp",
+    "columns": 2,
+    "rows": 2,
+    "cellWidth": 512,
+    "cellHeight": 512,
+    "frames": [
+      "doe-alert",
+      "doe-grazing",
+      "meteor",
+      "meteor-haze-badge"
+    ]
+  },
   "plantEffects": {
     "image": "plant/canna-plant-fx-atlas.webp",
     "columns": 2,
@@ -244,6 +257,12 @@
       "id": "canna-gold",
       "card": "strains/canna-gold-card.webp",
       "badge": "strains/canna-gold-badge.webp"
+    },
+    {
+      "name": "Meteor Haze",
+      "id": "meteor-haze",
+      "card": "strains/meteor-haze-card.webp",
+      "badge": "strains/meteor-haze-badge.webp"
     }
   ],
   "achievements": {
