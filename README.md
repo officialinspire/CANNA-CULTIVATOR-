@@ -405,7 +405,7 @@ A new version downloads beside the one you are playing. Files that have not chan
 node tools/build-pack.mjs
 ```
 
-Players with the game installed get an update only when that list changes. `node tools/build-pack.mjs --check` fails if it is out of date. `--list` shows what the pack is made of and its largest files. It also stops if a sound or strain picture the game names does not exist, or if anything would load from another address. Icons are drawn from the SVG files in `assets/icons`. p5.js 1.7.0 and p5.sound are in `assets/lib`, under the LGPL 2.1.
+Players with the game installed get an update only when that list changes. `node tools/build-pack.mjs --check` fails if it is out of date. `--list` shows what the pack is made of and its largest files. It also stops if a sound or strain picture the game names does not exist, or if anything would load from another address. A track in `assets/music` joins the pack once `index.js` names it. Icons are drawn from the SVG files in `assets/icons`. p5.js 1.7.0 and p5.sound are in `assets/lib`, under the LGPL 2.1.
 
 ## 🔊 Sound and Vibration
 
