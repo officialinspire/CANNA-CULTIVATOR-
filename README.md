@@ -67,6 +67,7 @@ Weather fades in and out, holds while paused, and is still but visible with redu
 - The top bar shows the current phase and season
 - Seasons change the scenery only: weather, frost, growth and prices are the same all year
 - The field has a barn, a windmill, hedges and crop rows behind it. Low sun and moonlight edge them, and shadows lengthen toward dusk
+- **High sun** on a clear day is the brightest light outdoors: a bluer sky, a sunlit field, warm light on the upper leaves and short, dark shadows under the pots. Cloud softens all of it. It is scenery only, and plants grow as before
 - A little mist lies in the fields at every dawn. **Dawn fog** gathers on humid days that are not frosty. It is scenery only
 
 ### Farm Mishaps (Outdoor)
