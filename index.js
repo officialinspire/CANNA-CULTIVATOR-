@@ -904,7 +904,7 @@ function pestSprite(name, px) {
             hole(0.38);
             return;
         }
-        if (name.startsWith('ladybug')) return paintLadybug(ctx, name === 'ladybug-flying');
+        if (name.startsWith('ladybug')) return paintLadybug(ctx, 0, 0, name === 'ladybug-step' ? 0.07 : 0);
         const dark = 'rgb(38, 26, 20)';
         ctx.beginPath();
         for (let side of [-1, 1]) {
@@ -2388,7 +2388,7 @@ function edgeLight(sky) {
 }
 
 // Each pot's shadow on the bed: short, dark and clear at midday, long when the sun or moon is low
-function drawPlantShadows(g) {
+function drawPlantShadows(g, plants) {
     const sky = skyState();
     const sun = sky.height > 0;
     const up = abs(sky.height);
@@ -4143,11 +4143,13 @@ function savedLadybug(from, day) {
 }
 
 // View only: { plant, leaving, at } while she flies in or out
-const LADYBUG_FLIGHT_MS = 1500;
+const LADYBUG_FLIGHT_MS = 2300;
+const LADYBUG_CLOSES = 0.3, LADYBUG_OPENS = 0.32; // Shares of it spent on the leaf, seeing to her wings
 let ladybugFlight = null;
 
-// One unit square, facing up. Flying, her red wing cases are open over pale wings.
-function paintLadybug(ctx, flying) {
+// One unit square, facing up. open: how far her red wing cases are apart over the pale wings, 0..1.
+// wing: where the wings are in their beat, 0..1. step: how far on every other leg is.
+function paintLadybug(ctx, open, wing, step) {
     const black = 'rgb(24, 18, 20)', red = 'rgb(222, 38, 30)';
     const body = grow => {
         ctx.beginPath();
@@ -4155,18 +4157,18 @@ function paintLadybug(ctx, flying) {
         ctx.ellipse(0, -0.27, 0.17 + grow, 0.13 + grow, 0, 0, TWO_PI);
         ctx.fill();
     };
-    if (!flying) {
-        ctx.fillStyle = 'rgba(255, 250, 232, 0.85)'; // A pale rim, to stand out from any plant
+    if (open < 0.5) {
+        ctx.fillStyle = `rgba(255, 250, 232, ${0.85 * (1 - open * 2)})`; // A pale rim, to stand out from any plant
         body(0.07);
     }
     ctx.strokeStyle = black;
     ctx.lineWidth = 0.055;
     ctx.beginPath();
     for (let side of [-1, 1]) {
-        if (!flying) for (let [y, to] of [[-0.12, -0.2], [0.06, 0.08], [0.22, 0.36]]) {
+        [[-0.12, -0.2], [0.06, 0.08], [0.22, 0.36]].forEach(([y, to], i) => { // Drawn in under her in the air
             ctx.moveTo(side * 0.2, y);
-            ctx.lineTo(side * 0.43, to);
-        }
+            ctx.lineTo(side * lerp(0.43, 0.34, open), to + step * ((i + (side > 0)) % 2 ? 1 : -1));
+        });
         ctx.moveTo(side * 0.06, -0.36);
         ctx.lineTo(side * 0.14, -0.47);
     }
@@ -4177,13 +4179,20 @@ function paintLadybug(ctx, flying) {
     discs(ctx, [[-0.1, -0.29, 0.04], [0.1, -0.29, 0.04]]);
     for (let side of [-1, 1]) {
         ctx.save();
-        if (flying) {
-            ctx.fillStyle = 'rgba(236, 244, 255, 0.75)';
+        if (open > 0) {
+            ctx.save(); // The wing unfolds from under its case
+            ctx.translate(side * 0.1, -0.06);
+            ctx.rotate(side * -lerp(0.1, lerp(0.7, 1.35, wing), open));
+            ctx.fillStyle = 'rgba(236, 244, 255, 0.78)';
+            ctx.strokeStyle = 'rgba(70, 76, 96, 0.55)';
+            ctx.lineWidth = 0.02;
             ctx.beginPath();
-            ctx.ellipse(side * 0.27, 0.16, 0.12, 0.3, side * -0.75, 0, TWO_PI);
+            ctx.ellipse(0, 0.28 * (0.6 + 0.4 * open), 0.12, 0.34 * (0.6 + 0.4 * open), 0, 0, TWO_PI);
             ctx.fill();
+            ctx.stroke();
+            ctx.restore();
             ctx.translate(side * 0.07, -0.16);
-            ctx.rotate(side * -0.95);
+            ctx.rotate(side * -1.05 * open);
             ctx.translate(side * -0.07, 0.16);
         }
         ctx.fillStyle = red;
@@ -4254,15 +4263,22 @@ function startMishap(kind, dice) {
     const plant = targets[floor(dice() * targets.length)];
     const { strain } = plant;
     const event = { kind, strain };
-    mishapScene = { kind, t: 0, at: plant.x / width, plant, colour: strainDatabase[strain].color };
+    mishapScene = { kind, t: 0, plant, slot: plants.indexOf(plant), was: 1 };
     if (kind === 'animal') {
+        mishapScene.was = plant.height;
         plant.height = max(20, plant.height * (1 - BITE));
         plant.width = plant.height * 0.4;
+        mishapScene.was /= plant.height;
         plant.yield = floor(plant.yield * (1 - BITE)); // Nothing yet, unless it is ripe
         addNotification(`[bite] A goat got into the field! It ate part of your ${strain}`, 'warning');
     } else {
         plants = plants.filter(other => other !== plant);
         if (selectedPlant === plant) selectedPlant = null;
+        plant.selected = false;
+        if (isGuarded(plant)) { // She is not going with it
+            plant.guardUntil = 0;
+            ladybugFlight = { plant, leaving: true, at: millis() };
+        }
         labParents = labParents.map(parent => parent === plant ? null : parent);
         // One seed of it is always left, so the player can plant again whatever they own
         player.inventory.seeds.push({ strain, gender: null, quality: plant.health / 100, ...(plant.frostPlus ? { frostPlus: true } : {}) });
@@ -4299,10 +4315,21 @@ function savedMishaps(from, day, good) {
 }
 
 // --- How it is shown ---
-// { kind, t: seconds, at: 0..1 across the window, plant, colour } while one plays. Never saved.
+// { kind, t: seconds, plant, slot: its place in the trays, was: its size before, as a share of now } while one
+// plays. Never saved. Everything on show is worked out from t, and nothing here touches the game: what it
+// came to was settled before the first frame.
 let mishapScene = null;
 let raidCard = false; // Whether its card is open, or has just been closed
 const MISHAP_SECS = { animal: 6.5, theft: 7, raid: 6.5 };
+// When each part comes, in seconds. near: arrived. still: the moment shown under reduced motion.
+const GOAT_BEATS = { near: 1.7, lower: 2.05, bites: [2.5, 3.2], up: 3.75, leave: 4.5, still: 3.3 };
+const THEFT_BEATS = { near: 1.9, crouch: 2.7, lift: 3.1, held: 3.7, leave: 4.1, still: 4 };
+const RAID_BEATS = { near: 2.2, out: 2.3, lift: 2.8, held: 3.2, load: 3.5, loaded: 4, leave: 4.5, still: 4.4 };
+const RAID_PULSE = 5; // Radians a second: under one turn, so it never flashes
+const LEAF_BITS = 6; // To a bite, at most
+
+const beat = (t, from, to) => smooth01((t - from) / (to - from));
+const mishapTime = () => reducedMotion.matches ? { animal: GOAT_BEATS, theft: THEFT_BEATS, raid: RAID_BEATS }[mishapScene.kind].still : mishapScene.t;
 
 // Called every frame of the growing screen. Once the car has gone, a raid stops the game for a word.
 function updateMishapScene() {
@@ -4337,257 +4364,592 @@ function updateMishapScene() {
     guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
 }
 
-// A little potted plant, for carrying away. It stands on 0.
-function paintLoot(ctx, colour) {
-    ctx.fillStyle = 'rgb(60, 120, 62)';
-    for (let [x, y, turn] of [[0, -20, 0], [-5, -15, -0.8], [5, -15, 0.8], [-6, -10, -1.2], [6, -10, 1.2]]) {
-        ctx.beginPath();
-        ctx.ellipse(x, y, 2.6, 7, turn, 0, TWO_PI);
-        ctx.fill();
-    }
-    ctx.fillStyle = rgbCss(colour);
-    discs(ctx, [[0, -23, 2.6], [-6, -18, 2], [6, -18, 2]]);
-    ctx.fillStyle = 'rgb(172, 92, 56)';
-    ctx.beginPath();
-    [[-6, -9], [6, -9], [4.4, 0], [-4.4, 0]].forEach(([x, y]) => ctx.lineTo(x, y));
-    ctx.fill();
+// A plant that was taken keeps its place among the trays while it is shown, 1 to 0, and then the rest close up
+function mishapGap() {
+    if (!mishapScene || mishapScene.kind === 'animal' || plants.length >= trayCount()) return 0;
+    return reducedMotion.matches ? 1 : 1 - beat(mishapScene.t, MISHAP_SECS[mishapScene.kind] - 0.5, MISHAP_SECS[mishapScene.kind]);
 }
 
-// Facing right, about 60 long, on 0
-function paintGoat(ctx, t, eating, colour) {
-    const line = 'rgb(52, 38, 34)', coat = 'rgb(244, 236, 220)', dark = 'rgb(148, 110, 82)';
-    const step = eating ? 0 : t * 11;
-    ctx.lineCap = ctx.lineJoin = 'round';
-    const leg = (x, phase, tone) => {
-        const swing = eating ? 0 : sin(step + phase) * 7;
-        for (let [style, wide] of [[line, 6.4], [tone, 4]]) {
-            ctx.strokeStyle = style;
-            ctx.lineWidth = wide;
-            ctx.beginPath();
-            ctx.moveTo(x, -18);
-            ctx.lineTo(x + swing, -3 - (eating ? 0 : max(0, cos(step + phase)) * 3));
-            ctx.stroke();
-        }
-    };
-    leg(-13, PI, dark);
-    leg(13, 0, dark);
-    ctx.translate(0, eating ? 0 : -abs(sin(step)) * 1.8);
-    ctx.fillStyle = coat;
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 1.6;
+// Those to draw in their trays: the player's, and one about to be carried off
+function standingPlants() {
+    if (!mishapGap()) return plants;
+    const { kind, plant } = mishapScene;
+    return mishapTime() < (kind === 'theft' ? THEFT_BEATS : RAID_BEATS).lift + 0.02 ? [...plants, plant] : plants;
+}
+
+// The goat's plant is drawn at its old size until it is bitten. Only while draw runs: the plant is not changed.
+function showUneaten(draw) {
+    const plant = mishapScene && mishapScene.kind === 'animal' ? mishapScene.plant : null;
+    if (!plant) return draw();
+    const t = mishapTime();
+    const eaten = GOAT_BEATS.bites.reduce((sum, at) => sum + beat(t, at, at + 0.14) / GOAT_BEATS.bites.length, 0);
+    const { height, width } = plant;
+    const grown = lerp(mishapScene.was, 1, eaten);
+    plant.height *= grown;
+    plant.width *= grown;
+    try {
+        draw();
+    } finally {
+        plant.height = height;
+        plant.width = width;
+    }
+}
+
+const mishapBitten = plant => !!mishapScene && mishapScene.plant === plant && mishapScene.kind === 'animal' && mishapTime() >= GOAT_BEATS.bites[0];
+
+// Colours in the manner of the barn's cat: a fur or cloth, its shade, and a dark warm line round it
+const GOAT_COAT = { fur: 'rgb(246, 236, 216)', dark: 'rgb(160, 116, 82)', shade: 'rgba(122, 78, 62, 0.3)', line: 'rgb(62, 40, 30)' };
+const THIEF_COAT = { fur: 'rgb(122, 112, 150)', dark: 'rgb(84, 76, 108)', shade: 'rgba(34, 26, 62, 0.34)', line: 'rgb(32, 26, 44)', skin: 'rgb(240, 200, 164)' };
+const OFFICER_COAT = { fur: 'rgb(70, 104, 164)', dark: 'rgb(48, 70, 116)', shade: 'rgba(18, 24, 66, 0.32)', line: 'rgb(30, 30, 46)', skin: 'rgb(214, 160, 120)' };
+const ACTOR_SHAPES = {
+    goat: 'M-21 -27C-22 -35 -12 -37 -1 -35C7 -34 15 -38 20 -32C24 -26 20 -18 12 -16C3 -14 -8 -14 -15 -16C-20 -18 -21 -22 -21 -27Z',
+    saddle: 'M-16 -38C-5 -38 1 -34 -1 -28C-3 -23 -10 -26 -14 -24C-19 -24 -21 -33 -16 -38Z',
+    goatHead: 'M-7 -5C-5 -10 2 -10 5 -6C9 -3 14 0 15 3C16 6 13 8 9 7C5 7 2 7 -1 6C-6 5 -9 0 -7 -5Z',
+    coat: 'M-8 -43C-13 -34 -13 -22 -12 -12C-5 -9 6 -9 12 -12C12 -23 12 -35 7 -43C3 -46 -4 -46 -8 -43Z',
+    tunic: 'M-8 -43C-11 -36 -10 -26 -10 -18C-4 -16 5 -16 10 -18C10 -27 11 -36 7 -43C3 -46 -4 -46 -8 -43Z',
+    car: 'M-42 -13C-43 -22 -40 -25 -33 -26L-25 -27C-21 -37 -17 -41 -9 -41H8C16 -41 21 -36 27 -27C36 -26 42 -23 42 -14C42 -9 41 -7 37 -7H-38C-41 -7 -42 -9 -42 -13Z',
+    glass: 'M-20 -27C-17 -34 -14 -37 -8 -37H-2V-27ZM2 -37H8C13 -37 17 -33 20 -27H2Z'
+};
+const actorPath = name => ACTOR_SHAPES[name] instanceof Path2D ? ACTOR_SHAPES[name] : (ACTOR_SHAPES[name] = new Path2D(ACTOR_SHAPES[name]));
+
+// One outlined shape, in shade below and lit from the side the sun or moon is on, which is lit: -1 or 1
+function paintLitShape(ctx, c, name, lit, paint = () => {}) {
+    const shape = actorPath(name);
+    ctx.fillStyle = c.fur;
+    ctx.fill(shape);
+    ctx.save();
+    ctx.clip(shape);
+    paint();
+    ctx.fillStyle = c.shade;
     ctx.beginPath();
-    ctx.ellipse(0, -25, 22, 12, 0, 0, TWO_PI);
+    ctx.ellipse(-lit * 9, 4, 44, 23, 0, 0, TWO_PI);
     ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = dark;
-    discs(ctx, [[-8, -28, 7, 0.75], [5, -21, 4.5, 0.8]]);
-    ctx.fillStyle = coat;
-    ctx.beginPath(); // Tail
-    ctx.moveTo(-20, -30);
-    ctx.lineTo(-29, -36 + sin(t * 14) * 2);
-    ctx.lineTo(-22, -25);
-    ctx.fill();
-    ctx.stroke();
-    leg(-9, 0, coat);
-    leg(16, PI, coat);
-    ctx.translate(23, -37 + (eating ? sin(t * 9) * 1.4 : 0)); // Head
-    ctx.strokeStyle = dark;
+    ctx.strokeStyle = 'rgba(255, 250, 226, 0.5)';
+    ctx.lineWidth = 5;
+    ctx.translate(-lit * 1.2, 1.4);
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.stroke(shape);
+    ctx.restore();
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.5;
+    ctx.stroke(shape);
+}
+
+// Facing right, about 60 long, on 0. step: how far it has trotted, in radians. down: how low the head is, 0..1.
+function paintGoat(ctx, { step, moving, down, chew, t, lit }) {
+    const c = GOAT_COAT;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.5;
+    const bob = moving * abs(sin(step)) * 2.4;
+    const leg = (hip, phase, far) => {
+        const swing = moving * sin(step + phase) * 8, lift = moving * max(0, cos(step + phase)) * 5;
+        furLine(ctx, c, far ? c.dark : c.fur, 4, () => {
+            ctx.moveTo(hip, -19 - bob);
+            ctx.quadraticCurveTo(hip + swing * 0.1 + 1.5, -9 - lift, hip + swing, -2.5 - lift);
+        });
+        ctx.fillStyle = c.line; // Hoof
+        ctx.fillRect(hip + swing - 2.6, -3.4 - lift, 6, 3.4);
+    };
+    leg(-12, PI * 0.9, true);
+    leg(13, 0.1, true);
+    furLine(ctx, c, c.fur, 4, () => { // Tail, up and quick
+        ctx.moveTo(-19, -31 - bob);
+        ctx.quadraticCurveTo(-25, -33 - bob, -26 + sin(t * 13) * 1.5, -39 - bob);
+    });
+    ctx.save();
+    ctx.translate(0, -bob);
+    const hx = lerp(27, 30, down), hy = lerp(-47, -24, down) + chew * 1.2;
+    furLine(ctx, c, c.fur, 10, () => {
+        ctx.moveTo(14, -28);
+        ctx.quadraticCurveTo(21, lerp(-36, -32, down), hx - 2, hy + 1);
+    });
+    paintLitShape(ctx, c, 'goat', lit, () => {
+        ctx.fillStyle = c.dark;
+        ctx.fill(actorPath('saddle'));
+        discs(ctx, [[8, -19, 5, 0.8]]);
+    });
+    ctx.strokeStyle = 'rgb(196, 64, 48)'; // Someone's goat: a collar and a bell
     ctx.lineWidth = 3;
     ctx.beginPath();
-    for (let x of [-2, 2]) {
-        ctx.moveTo(x, -7);
-        ctx.quadraticCurveTo(x - 2, -17, x - 9, -17);
-    }
+    ctx.moveTo(lerp(17, 20, down), lerp(-40, -33, down));
+    ctx.lineTo(lerp(25, 22, down), lerp(-35, -24, down));
     ctx.stroke();
-    ctx.fillStyle = coat;
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-8, 8);
-    ctx.quadraticCurveTo(-9, -9, 2, -8);
-    ctx.quadraticCurveTo(8, -7, 14, 1);
-    ctx.quadraticCurveTo(15, 7, 7, 7);
-    ctx.quadraticCurveTo(2, 7, 0, 12);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = dark;
-    ctx.beginPath();
-    ctx.ellipse(-8, -3, 7, 3, -0.4, 0, TWO_PI); // Ear
-    ctx.fill();
-    ctx.fillStyle = coat;
-    ctx.beginPath(); // Beard
-    ctx.moveTo(4, 7);
-    ctx.lineTo(4, 15);
-    ctx.lineTo(9, 7);
-    ctx.fill();
-    ctx.fillStyle = 'rgb(28, 20, 18)';
-    discs(ctx, [[4, -2, 1.7]]);
-    ctx.fillStyle = 'rgb(74, 146, 72)'; // Still chewing
-    const chew = sin(t * 9) * 0.25;
-    for (let turn of [0.9, 1.5, 2.1]) {
+    ctx.fillStyle = 'rgb(240, 196, 84)';
+    discs(ctx, [[lerp(25, 21, down), lerp(-33, -21, down), 2.4]]);
+    ctx.translate(hx, hy); // Head
+    ctx.rotate(lerp(0.06, 0.3, down) + chew * 0.05);
+    for (let [style, wide] of [[c.line, 4.6], ['rgb(206, 178, 138)', 2.4]]) { // Horns
+        ctx.strokeStyle = style;
+        ctx.lineWidth = wide;
         ctx.beginPath();
-        ctx.ellipse(17, 5, 7, 2, turn - 1.2 + chew, 0, TWO_PI);
-        ctx.fill();
+        for (let x of [-3, 1]) {
+            ctx.moveTo(x, -7);
+            ctx.quadraticCurveTo(x - 1, -16, x - 9, -17);
+        }
+        ctx.stroke();
     }
-    ctx.fillStyle = rgbCss(colour);
-    discs(ctx, [[20, 3, 2.4]]);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.4;
+    ctx.fillStyle = c.fur;
+    ctx.beginPath(); // Beard, and the jaw that chews
+    ctx.moveTo(2, 6 + chew);
+    ctx.quadraticCurveTo(3, 13 + chew, 5, 15 + chew);
+    ctx.quadraticCurveTo(8, 11 + chew, 12, 7 + chew * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fill(actorPath('goatHead'));
+    ctx.stroke(actorPath('goatHead'));
+    ctx.fillStyle = c.dark;
+    ctx.beginPath(); // Ear
+    ctx.ellipse(-8, -2, 6.5, 2.8, -0.35 + moving * sin(step) * 0.3 + (t % 1.9 < 0.15 ? 0.5 : 0), 0, TWO_PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(226, 160, 140)';
+    discs(ctx, [[13.4, 2.6, 2, 0.8]]);
+    ctx.fillStyle = 'rgb(240, 206, 96)';
+    discs(ctx, [[3, -3, 2.3]]);
+    ctx.fillStyle = 'rgb(28, 20, 18)';
+    ctx.fillRect(1.4, -3.8, 3.4, 1.6);
+    ctx.restore();
 }
 
-// Someone in a long coat, on tiptoe, facing right with the pot in their arms. On 0, about 62 tall.
-function paintSneak(ctx, t, moving, colour) {
-    const line = 'rgb(20, 20, 30)', coat = 'rgb(96, 88, 116)', light = 'rgb(136, 126, 158)';
-    const step = moving ? t * 6 : 0.8;
-    ctx.lineCap = ctx.lineJoin = 'round';
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 5;
+// A leaf in its mouth, from the plant it was at
+function paintMouthful(ctx, colour, { down, chew, step, moving }) {
+    ctx.save();
+    ctx.translate(lerp(41, 42, down), lerp(-42, -15, down) - moving * abs(sin(step)) * 2.4 + chew);
+    ctx.fillStyle = colour;
+    ctx.strokeStyle = 'rgba(24, 40, 20, 0.7)';
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
-    for (let side of [0, PI]) {
-        const swing = sin(step + side) * 9, lift = max(0, cos(step + side)) * 6;
-        ctx.moveTo(0, -20);
-        ctx.quadraticCurveTo(swing * 0.5 + 5, -13 - lift, swing, -3 - lift);
-        ctx.lineTo(swing + 5, -1 - lift);
+    for (let turn of [-0.5, 0.2, 0.9]) {
+        ctx.moveTo(-1, 0);
+        ctx.ellipse(4 * cos(turn), 4 * sin(turn), 5, 1.7, turn + chew * 0.15, 0, TWO_PI);
     }
+    ctx.fill();
     ctx.stroke();
-    ctx.translate(0, -abs(sin(step)) * 2);
-    ctx.lineWidth = 1.8;
-    ctx.fillStyle = coat;
+    ctx.restore();
+}
+
+// Someone on two feet, facing right, on 0, about 62 tall. look: -1 back to 1 ahead. arms: 'body' draws all but
+// the near arm, 'arm' just that, so what they hold goes between. reach: 0 at their side to 1 held out.
+function paintFigure(ctx, c, part, { step, moving, crouch, look, reach, lit, t }) {
+    const thief = c === THIEF_COAT;
+    const drop = crouch * 13 + moving * abs(sin(step)) * (thief ? 2.5 : 1.5);
+    const lean = crouch * 0.42 + moving * (thief ? 0.14 : 0.04);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.5;
+    ctx.save();
+    const limb = (back, colour) => furLine(ctx, c, colour, 4.6, () => {
+        const x = back ? -4 : 3, hand = { x: lerp(x + 3, 17, reach), y: lerp(-22, -25 + crouch * 9, reach) };
+        ctx.moveTo(x, -38);
+        ctx.quadraticCurveTo(lerp(x - 3, 5, reach), lerp(-29, -24, reach), hand.x, hand.y);
+    });
+    const glove = (back) => {
+        ctx.fillStyle = thief ? c.line : c.skin;
+        discs(ctx, [[lerp(back ? -1 : 6, 18, reach), lerp(-21, -25 + crouch * 9, reach), 3]]);
+    };
+    if (part === 'arm') {
+        ctx.translate(0, drop - 18);
+        ctx.rotate(lean * 0.5);
+        ctx.translate(0, 17);
+        limb(false, c.fur);
+        glove(false);
+        ctx.restore();
+        return;
+    }
+    for (let [side, far] of [[PI, true], [0, false]]) {
+        const swing = moving * sin(step + side) * 9 + (1 - moving) * (far ? 5 : -4);
+        const lift = moving * max(0, cos(step + side)) * (thief ? 8 : 4);
+        furLine(ctx, c, c.dark, 5, () => {
+            ctx.moveTo(0, -21 + drop * 0.7);
+            ctx.quadraticCurveTo(swing * 0.5 + 4 + crouch * 9, -12 + drop * 0.3 - lift, swing, -3.4 - lift);
+        });
+        ctx.fillStyle = c.line; // Shoe, toe first if it is meant to be quiet
+        ctx.beginPath();
+        ctx.ellipse(swing + 2.4, -2.2 - lift, 5.2, 2.4, thief ? moving * 0.3 : 0, 0, TWO_PI);
+        ctx.fill();
+    }
+    ctx.translate(0, drop - 17); // From the hips
+    ctx.rotate(lean);
+    ctx.translate(0, 17);
+    limb(true, c.dark);
+    glove(true);
+    paintLitShape(ctx, c, thief ? 'coat' : 'tunic', lit, () => {
+        ctx.fillStyle = c.dark;
+        if (thief) ctx.fillRect(2, -46, 1.4, 40); // Where the coat meets
+        else {
+            ctx.fillStyle = c.line; // Belt and badge
+            ctx.fillRect(-14, -23, 30, 3.4);
+            ctx.fillStyle = 'rgb(246, 200, 92)';
+            discs(ctx, [[4, -34, 2.3], [1, -21.3, 1.8]]);
+        }
+    });
+    ctx.translate(2, -50);
+    ctx.rotate(-lean * 0.7);
+    const turn = look * 2.6;
+    ctx.fillStyle = c.skin;
     ctx.beginPath();
-    ctx.moveTo(-10, -14);
-    ctx.quadraticCurveTo(-12, -44, 2, -46);
-    ctx.quadraticCurveTo(13, -42, 11, -14);
+    ctx.ellipse(0, 0, 7.6, 7.8, 0, 0, TWO_PI);
+    ctx.fill();
+    ctx.stroke();
+    if (thief) {
+        ctx.fillStyle = c.line; // Mask, scarf
+        ctx.beginPath();
+        ctx.ellipse(turn * 0.7, -1, 6.9, 2.9, 0, 0, TWO_PI);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(176, 74, 76)';
+        ctx.beginPath();
+        ctx.roundRect(-7.5, 5, 15, 5, 2.5);
+        ctx.fill();
+        ctx.stroke();
+    }
+    const blink = t % 2.3 < 0.12 ? 0.15 : 1.2;
+    ctx.fillStyle = thief ? 'rgb(255, 250, 226)' : c.line;
+    discs(ctx, [[turn - 2.2, -1, thief ? 1.7 : 1.1, blink], [turn + 2.8, -1, thief ? 1.7 : 1.1, blink]]);
+    if (thief) {
+        ctx.fillStyle = c.line;
+        discs(ctx, [[turn - 2 + look * 0.6, -0.9, 0.8], [turn + 3 + look * 0.6, -0.9, 0.8]]);
+    } else {
+        ctx.fillRect(turn - 2.6, 2.4, 6.4, 1.8); // Moustache
+    }
+    ctx.fillStyle = thief ? c.dark : c.fur; // A soft hat, or a cap with its peak
+    ctx.beginPath();
+    if (thief) {
+        ctx.moveTo(-7, -5.5);
+        ctx.bezierCurveTo(-8, -17, 6, -18, 7, -6);
+        ctx.ellipse(0.5, -5.4, 11.5, 2.5, 0.06, 0, PI);
+    } else {
+        ctx.moveTo(-8, -4.6);
+        ctx.bezierCurveTo(-12, -14, 9, -15, 9, -5);
+        ctx.quadraticCurveTo(0, -7, -8, -4.6);
+    }
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgb(236, 200, 168)';
-    discs(ctx, [[5, -50, 7]]);
-    ctx.stroke();
-    ctx.fillStyle = line; // Mask and moustache
-    ctx.fillRect(0, -53.5, 13, 4);
-    ctx.fillRect(6, -47.6, 7, 2);
-    ctx.fillStyle = 'rgb(255, 255, 255)';
-    discs(ctx, [[6, -51.5, 1.2], [10, -51.5, 1.2]]);
-    ctx.fillStyle = light; // Hat
-    ctx.fillRect(-6, -57.5, 22, 3);
-    ctx.fillRect(-2, -65, 14, 8);
-    ctx.save();
-    ctx.translate(17, -22);
-    paintLoot(ctx, colour);
+    if (!thief) {
+        ctx.fillStyle = c.line;
+        ctx.beginPath();
+        ctx.ellipse(turn + 3, -4.8, 6.4, 1.7, 0.1, 0, TWO_PI);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(246, 200, 92)';
+        discs(ctx, [[turn * 0.6, -9, 1.7]]);
+    }
     ctx.restore();
-    ctx.strokeStyle = light;
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(1, -37);
-    ctx.quadraticCurveTo(6, -24, 16, -26);
-    ctx.stroke();
 }
 
-// A small round police car facing right, on 0, about 84 long. loot: how far the plant is onto the roof, 0..1.
-function paintPatrolCar(ctx, t, moving, loot, colour, still) {
-    const line = 'rgb(26, 30, 44)';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 2;
-    ctx.translate(0, moving ? sin(t * 22) * 0.7 : 0);
-    ctx.fillStyle = 'rgb(240, 243, 248)'; // Cabin
+// A small round patrol car facing right, on 0, about 84 long. roll: how far the wheels have turned. dip: nose down.
+function paintPatrolCar(ctx, { roll, dip, moving, braking, lit, t, turn }) {
+    const c = { fur: 'rgb(242, 244, 246)', shade: 'rgba(30, 36, 84, 0.26)', line: 'rgb(34, 32, 46)' };
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.save();
+    ctx.translate(0, moving * sin(t * 21) * 0.5);
+    ctx.rotate(dip * 0.045);
+    for (let [x, on, colour] of [[-7, -turn, '255, 84, 74'], [0, turn, '92, 150, 255']]) { // Beacon
+        ctx.fillStyle = `rgba(${colour}, ${0.55 + 0.45 * max(0, on)})`;
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(x + 8, -46.5, 7, 6, 2);
+        ctx.fill();
+        ctx.stroke();
+    }
+    paintLitShape(ctx, c, 'car', lit, () => {
+        ctx.fillStyle = 'rgb(58, 92, 152)'; // Bonnet, boot and sill
+        ctx.fillRect(-44, -30, 21, 30);
+        ctx.fillRect(24, -30, 21, 30);
+        ctx.fillRect(-44, -11.5, 90, 6);
+    });
+    ctx.fillStyle = 'rgb(146, 196, 214)';
+    ctx.fill(actorPath('glass'));
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.3;
+    ctx.stroke(actorPath('glass'));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
     ctx.beginPath();
-    ctx.moveTo(-24, -24);
-    ctx.quadraticCurveTo(-20, -41, -8, -41);
-    ctx.lineTo(10, -41);
-    ctx.quadraticCurveTo(19, -40, 25, -24);
+    for (let x of [-14, 7]) {
+        ctx.moveTo(x, -28.5);
+        ctx.lineTo(x + 4, -35.5);
+        ctx.lineTo(x + 6.5, -35.5);
+        ctx.lineTo(x + 2.5, -28.5);
+    }
     ctx.fill();
+    ctx.beginPath(); // Doors and a handle
+    ctx.moveTo(0, -26);
+    ctx.lineTo(0, -11);
+    ctx.moveTo(4, -22.5);
+    ctx.lineTo(8, -22.5);
     ctx.stroke();
-    ctx.fillStyle = 'rgb(128, 178, 206)';
-    ctx.beginPath();
-    ctx.roundRect(-18, -37, 16, 13, 3);
-    ctx.roundRect(2, -37, 16, 13, 3);
-    ctx.fill();
-    ctx.fillStyle = 'rgb(46, 74, 128)';
-    ctx.beginPath();
-    ctx.roundRect(-42, -26, 84, 19, 7);
-    ctx.fill();
+    drawMenuIcon('ready', -11, -18.5, 11, [222, 164, 54]);
+    ctx.fillStyle = 'rgb(255, 236, 168)';
+    discs(ctx, [[38.5, -19, 3, 1.2]]);
     ctx.stroke();
-    ctx.fillStyle = 'rgb(240, 243, 248)';
-    ctx.fillRect(-21, -25, 42, 17);
-    drawMenuIcon('ready', 0, -16.5, 13, [214, 160, 58]);
-    ctx.fillStyle = 'rgb(255, 232, 150)';
-    discs(ctx, [[39, -19, 3]]);
-    ctx.fillStyle = line;
-    discs(ctx, [[-24, -7, 8], [24, -7, 8]]);
-    ctx.fillStyle = 'rgb(176, 184, 196)';
-    discs(ctx, [[-24, -7, 3.6], [24, -7, 3.6]]);
-    const turn = still ? 0 : sin(t * RAID_PULSE);
-    ctx.fillStyle = turn >= 0 ? 'rgb(255, 92, 84)' : 'rgb(132, 44, 48)';
-    ctx.fillRect(-7, -46, 7, 5);
-    ctx.fillStyle = turn <= 0 ? 'rgb(104, 160, 255)' : 'rgb(42, 62, 128)';
-    ctx.fillRect(0, -46, 7, 5);
-    if (loot <= 0) return;
-    ctx.translate(lerp(6, -16, loot), lerp(0, -41, loot) - sin(loot * PI) * 16);
-    paintLoot(ctx, colour);
+    ctx.fillStyle = braking > 0.1 ? 'rgb(255, 86, 66)' : 'rgb(166, 48, 46)';
+    ctx.fillRect(-42.5, -21, 3.4, 5.5);
+    ctx.restore();
+    for (let x of [-25, 25]) {
+        ctx.fillStyle = c.line;
+        discs(ctx, [[x, -8, 8.2]]);
+        ctx.fillStyle = 'rgb(196, 200, 206)';
+        discs(ctx, [[x, -8, 4.4]]);
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let i = 0; i < 3; i++) {
+            const a = roll + i * TWO_PI / 3;
+            ctx.moveTo(x, -8);
+            ctx.lineTo(x + cos(a) * 4, -8 + sin(a) * 4);
+        }
+        ctx.stroke();
+    }
 }
-const RAID_PULSE = 5; // Under once a second, so it never flashes
+
+// Where everything in the scene stands, from the tray it is about. face: 1 if they go right.
+// They come in by the field's far side, where there is always room, and leave by the near one.
+function mishapStage() {
+    const p = landPlan(), { field, plantArea } = growingLayout();
+    const { plant, slot, kind } = mishapScene;
+    const size = p.k * constrain(p.mid / (62 * p.k), 0.85, 1.25);
+    const tray = plants.includes(plant) ? plant.x : plantArea.x + p.slotW * (min(slot, p.slots - 1) + 0.5);
+    const foot = field.y + p.feet - 9 * p.k;
+    const pot = min(plant.width, 14 + plant.width * 0.4) * plant.viewScale;
+    const near = tray < width / 2 ? -1 : 1;
+    const edge = (side, reach) => side < 0 ? -reach : width + reach;
+    if (kind === 'animal') {
+        const gap = 40 * size + plant.halfWidth() * plant.viewScale * 0.42;
+        const room = near < 0 ? tray - gap > 24 * size : tray + gap < width - 24 * size;
+        const side = room ? near : -near; // By the near side, if its whole length fits there
+        return { size, foot, tray, near, face: -side, stand: tray + side * gap, from: edge(side, 46 * size), to: edge(near, 46 * size) };
+    }
+    const reach = kind === 'raid' ? 62 * size : 30 * size;
+    const stand = tray - near * (pot + (kind === 'raid' ? 62 : 19) * size);
+    const start = edge(-near, reach);
+    // A thief steps out of the dark, however far off the edge is
+    const from = kind === 'raid' || abs(start - stand) < 210 * size ? start : stand - near * 210 * size;
+    return { size, foot, tray, near, face: near, stand, from, to: edge(near, reach), pot, faded: from !== start };
+}
+
+// The plant itself on its way from its tray, its pot standing at x, y and about tall high when there
+function drawCarried(plant, share, x, y, tall, tilt = 0) {
+    const scaled = lerp(plant.viewScale, tall / (plant.height + 46), share);
+    const from = { x: plant.x, y: plant.y, viewScale: plant.viewScale };
+    push();
+    translate(lerp(from.x, x, share), lerp(from.y + 26 * from.viewScale, y, share));
+    rotate(tilt);
+    Object.assign(plant, { x: 0, y: -26 * scaled, viewScale: scaled });
+    plant.display(false);
+    Object.assign(plant, from);
+    pop();
+}
+
+function drawActorShadow(ctx, x, foot, r, strength = 0.3) {
+    ctx.fillStyle = `rgba(14, 16, 12, ${strength})`;
+    discs(ctx, [[x, foot, r, 0.12]]);
+}
 
 // In front of the plants, at the bed's edge, and under their labels. Under reduced motion each is one still picture.
 function drawMishap() {
     if (!mishapScene) return;
-    const p = landPlan(), field = growingLayout().field;
-    const { kind, at, colour } = mishapScene;
-    const still = reducedMotion.matches;
-    const secs = MISHAP_SECS[kind];
-    const t = still ? 1 : mishapScene.t;
     const ctx = drawingContext;
-    const size = p.k * constrain(p.mid / (62 * p.k), 0.85, 1.25);
-    const reach = 60 * size;
-    const from = constrain(at * width, reach, width - reach);
-    const way = from < width / 2 ? 1 : -1; // Off by the far side, for a better look
-    const off = way > 0 ? width + reach : -reach;
-    let x = from, face = way, paint;
-    if (kind === 'animal') {
-        const away = max(0, t - 2.4) / (secs - 2.4);
-        x = lerp(from + way * p.slotW * 0.42, off, away);
-        face = away > 0 ? way : -way;
-        paint = () => paintGoat(ctx, t, away <= 0, colour);
-    } else if (kind === 'theft') {
-        x = lerp(from, off, still ? 0.2 : t / secs);
-        paint = () => paintSneak(ctx, t, !still, colour);
-    } else {
-        const come = smooth01(t / 1.8), go = max(0, t - 4) / (secs - 4);
-        x = still ? from : go > 0 ? lerp(from, off, go * go) : lerp(way > 0 ? -reach : width + reach, from, come);
-        paint = () => paintPatrolCar(ctx, t, come < 1 || go > 0, still ? 1 : smooth01((t - 2.4) / 0.9), colour, still);
-    }
-    const foot = field.y + p.feet - 9 * p.k;
+    const stage = mishapStage();
+    const t = mishapTime();
+    const lit = (plantLight('outdoor').x < 0 ? -1 : 1) * stage.face;
     ctx.save();
-    ctx.fillStyle = 'rgba(14, 16, 12, 0.3)';
-    discs(ctx, [[x, foot, (kind === 'raid' ? 42 : 22) * size, 0.12]]);
-    if (kind === 'theft') { // Footprints in the grass
-        ctx.fillStyle = 'rgba(20, 24, 18, 0.4)';
-        for (let i = 0; i * 13 * size < abs(x - from); i++) {
-            ctx.beginPath();
-            ctx.ellipse(from + way * i * 13 * size, foot + (i % 2 ? 3 : -1) * size, 3 * size, 1.4 * size, 0, 0, TWO_PI);
-            ctx.fill();
-        }
-    }
-    ctx.translate(x, foot);
-    ctx.scale(face * size, size);
-    paint();
+    ({ animal: drawGoatScene, theft: drawTheftScene, raid: drawRaidScene })[mishapScene.kind](ctx, stage, t, lit);
     ctx.restore();
 }
 
-// Light that goes with it, over the scene: the car's beacon
+function drawGoatScene(ctx, { size, foot, tray, near, face, stand, from, to }, t, lit) {
+    const { near: arrived, lower, bites, up, leave } = GOAT_BEATS;
+    const come = constrain(t / arrived, 0, 1), go = max(0, t - leave) / (MISHAP_SECS.animal - leave);
+    const x = go ? lerp(stand, to, pow(go, 1.5)) : lerp(from, stand, 1 - (1 - come) * (1 - come));
+    const turning = face === near ? 0 : beat(t, leave - 0.3, leave); // It has to go back the way it came
+    const way = face * lerp(1, -1, turning);
+    const biting = bites.reduce((most, at) => max(most, 1 - min(1, abs(t - at) / 0.16)), 0);
+    const pose = {
+        step: abs(x - (go ? stand : from)) / (9 * size), moving: go ? min(1, go * 8) : 1 - beat(t, arrived - 0.35, arrived),
+        down: beat(t, lower, bites[0] - 0.05) * (1 - beat(t, up, up + 0.4)) - biting * 0.12,
+        chew: t > bites[0] && t < leave + 0.6 ? 0.5 + 0.5 * sin((t - bites[0]) * 15) : 0, t, lit: lit * (turning > 0.5 ? -1 : 1)
+    };
+    drawActorShadow(ctx, x, foot, 24 * size);
+    const { plant } = mishapScene;
+    const leaf = rgbCss(mixRgb(plant.leafColor(), [206, 236, 128], 0.4));
+    ctx.save();
+    ctx.translate(x, foot);
+    ctx.scale((abs(way) < 0.15 ? 0.15 * face : way) * size, size);
+    if (t > bites[0]) paintMouthful(ctx, leaf, pose);
+    paintGoat(ctx, pose);
+    ctx.restore();
+    // Scraps of leaf, from where it bit
+    const bits = ceil(LEAF_BITS * fxShare());
+    const mouth = { x: stand + face * 42 * size, y: foot - 17 * size };
+    ctx.fillStyle = leaf;
+    ctx.beginPath();
+    bites.forEach((at, bite) => {
+        const age = t - at;
+        if (age < 0 || age > 1.3) return;
+        for (let i = 0; i < bits; i++) {
+            const n = k => fxNoise(91 + bite, i * 4 + k);
+            const fx = mouth.x + (n(0) - 0.5) * 74 * size * min(age, 0.7) + (n(3) - 0.5) * 8 * size;
+            const fall = -(34 + n(1) * 46) * age + 130 * age * age;
+            const fy = min(foot + n(2) * 5 * size, mouth.y + fall * size);
+            const r = min(1, (1.3 - age) * 1.6) * (4 + n(2) * 2.4) * size;
+            ctx.moveTo(fx + r, fy);
+            ctx.ellipse(fx, fy, r, r * 0.4, n(1) * 6 + age * 4, 0, TWO_PI);
+        }
+    });
+    ctx.fill();
+}
+
+function drawTheftScene(ctx, { size, foot, tray, face, stand, from, to, faded, pot }, t, lit) {
+    const { near, crouch, lift, held, leave } = THEFT_BEATS;
+    const go = max(0, t - leave) / (MISHAP_SECS.theft - leave), come = min(1, t / near);
+    const x = go ? lerp(stand, to, pow(go, 1.25)) : lerp(from, stand, 1 - pow(1 - come, 1.6));
+    const share = t > lift + 0.02 ? beat(t, lift, held) : 0;
+    const pose = {
+        step: abs(x - (go ? stand : from)) / (8.5 * size), moving: go ? min(1, go * 8) : 1 - beat(t, near - 0.3, near),
+        crouch: beat(t, crouch, lift) * (1 - beat(t, lift, held - 0.1)),
+        // Over the shoulder, ahead, and once more with the pot in hand
+        look: 1 - 2 * beat(t, near - 0.1, near + 0.2) * (1 - beat(t, crouch - 0.25, crouch)) - 2 * beat(t, held - 0.1, held + 0.1) * (1 - beat(t, leave, leave + 0.3)),
+        reach: beat(t, crouch, lift), t, lit
+    };
+    const seen = faded ? smooth01(t / 0.7) : 1;
+    drawActorShadow(ctx, x, foot, 20 * size, 0.34 * seen);
+    drawBarePatch(ctx, tray, foot, pot, size, share);
+    ctx.fillStyle = 'rgba(16, 18, 22, 0.42)'; // Footprints, all that is left
+    ctx.beginPath();
+    const stride = 13 * size, steps = floor(abs(x - from) / stride);
+    for (let i = max(0, steps - 24); i < steps; i++) {
+        const fx = from + face * i * stride, fy = foot + (i % 2 ? 3 : -1) * size;
+        ctx.moveTo(fx + 3 * size, fy);
+        ctx.ellipse(fx, fy, 3 * size, 1.3 * size, 0, 0, TWO_PI);
+    }
+    ctx.fill();
+    const figure = part => {
+        ctx.save();
+        ctx.globalAlpha *= seen;
+        ctx.translate(x, foot);
+        ctx.scale(face * size, size);
+        paintFigure(ctx, THIEF_COAT, part, pose);
+        ctx.restore();
+    };
+    figure('body');
+    const bob = pose.moving * abs(sin(pose.step)) * 2;
+    if (share) drawCarried(mishapScene.plant, share, x + face * 19 * size, foot - (21 - pose.crouch * 9 - bob) * size, 46 * size, face * pose.moving * sin(pose.step) * 0.04);
+    figure('arm');
+}
+
+// Where the pot stood
+function drawBarePatch(ctx, tray, foot, pot, size, share) {
+    if (share) {
+        ctx.fillStyle = `rgba(24, 12, 8, ${0.34 * share * mishapGap()})`;
+        discs(ctx, [[tray, foot + 3 * size, pot * 0.95, 0.2]]);
+    }
+}
+
+// How the car is at t: also what its light goes by
+function raidCar({ size, stand, from, to }, t) {
+    const { near, leave } = RAID_BEATS;
+    const go = max(0, t - leave) / (MISHAP_SECS.raid - leave), come = constrain(t / near, 0, 1);
+    const x = go ? lerp(stand, to, go * go) : lerp(from, stand, 1 - pow(1 - come, 2));
+    const stop = t - near;
+    return {
+        x, roll: abs(x - from) / (8.2 * size), moving: go ? min(1, go * 6) : 1 - beat(t, near - 0.3, near),
+        braking: beat(t, near - 0.9, near - 0.6) * (1 - beat(t, near + 0.1, near + 0.3)),
+        // The nose goes down as it stops, then it rocks back, and sits down at the tail to pull away
+        dip: stop < 0 ? beat(t, near - 0.9, near) : cos(stop * 11) * exp(-stop * 5) - sin(constrain((t - leave) / 0.8, 0, 1) * PI),
+        turn: reducedMotion.matches ? 0 : sin(t * RAID_PULSE)
+    };
+}
+
+function drawRaidScene(ctx, stage, t, lit) {
+    const { size, foot, tray, face, stand, from, pot } = stage;
+    const { near, out, lift, held, load, loaded, leave } = RAID_BEATS;
+    const car = raidCar(stage, t);
+    const taken = t > lift + 0.02 ? beat(t, lift, held) : 0, up = beat(t, load, loaded);
+    const { plant } = mishapScene;
+    drawBarePatch(ctx, tray, foot, pot, size, taken);
+    drawActorShadow(ctx, car.x, foot, 46 * size);
+    // An officer, from behind the car to the tray and back
+    const door = stand + face * 4 * size, reach = tray - face * (pot + 15 * size);
+    const walk = beat(t, out, lift) * (1 - beat(t, held, load));
+    const ox = lerp(door, reach, walk);
+    const shown = beat(t, out - 0.15, out + 0.1) * (1 - beat(t, loaded, leave - 0.15));
+    const pose = {
+        step: abs(ox - door) / (8 * size), moving: (t > out && t < lift - 0.05) || (t > held && t < load) ? 1 : 0,
+        crouch: beat(t, lift - 0.15, lift) * (1 - beat(t, lift, held - 0.05)) + (1 - shown) * 1.6, look: 1 - 2 * beat(t, held, held + 0.15),
+        reach: max(beat(t, lift - 0.2, lift), 0) * (1 - beat(t, loaded, loaded + 0.15)), t, lit
+    };
+    const back = beat(t, held, held + 0.15) * 2 - 1; // Which way they face: to the tray, then to the car
+    const roof = { x: car.x - face * 9 * size, y: foot - 40.5 * size };
+    const hands = { x: ox - face * back * 19 * size, y: foot - 21 * size + pose.crouch * 9 * size };
+    const figure = part => {
+        ctx.save();
+        ctx.translate(ox, foot - 3 * size);
+        ctx.scale(-face * (abs(back) < 0.15 ? 0.15 : back) * size, size);
+        paintFigure(ctx, OFFICER_COAT, part, pose);
+        ctx.restore();
+    };
+    const carried = () => taken && drawCarried(plant, taken, lerp(hands.x, roof.x, up), lerp(hands.y, roof.y, up) - sin(up * PI) * 14 * size, 42 * size,
+        up < 1 ? 0 : face * (car.dip * 0.045 + car.moving * sin(t * 21) * 0.02));
+    if (shown) {
+        figure('body');
+        if (!up) carried();
+        figure('arm');
+    }
+    for (let i = 0; i < 4; i++) { // Dust, as it brakes
+        const age = (t - near + 0.55 - i * 0.13) / 0.8;
+        if (age <= 0 || age >= 1 || reducedMotion.matches) continue;
+        ctx.fillStyle = `rgba(206, 178, 138, ${0.34 * (1 - age)})`;
+        discs(ctx, [[stand - face * (30 + i * 9 - age * 8) * size, foot - (2 + age * 7) * size, (4 + age * 7) * size, 0.7]]);
+    }
+    ctx.save();
+    ctx.translate(car.x, foot);
+    ctx.scale(face * size, size);
+    paintPatrolCar(ctx, { ...car, lit, t });
+    ctx.restore();
+    if (up) {
+        carried();
+        if (up === 1) { // A strap over the pot
+            ctx.strokeStyle = 'rgb(62, 46, 40)';
+            ctx.lineWidth = 1.6 * size;
+            ctx.beginPath();
+            ctx.moveTo(roof.x - 11 * size, roof.y + 1);
+            ctx.quadraticCurveTo(roof.x, roof.y - 13 * size, roof.x + 11 * size, roof.y + 1);
+            ctx.stroke();
+        }
+    }
+}
+
+// Light that goes with it, over the scene: the car's beacon, on what is close by. It turns, and never flashes.
 function drawMishapLight(field) {
     if (!mishapScene || mishapScene.kind !== 'raid') return;
     const ctx = drawingContext;
-    const still = reducedMotion.matches;
-    const { t } = mishapScene;
-    const level = still ? 1 : smooth01(t / 0.8) * smooth01((MISHAP_SECS.raid - t) / 1.2);
-    const turn = still ? 0 : sin(t * RAID_PULSE);
-    for (let [side, colour, power] of [[0, [255, 60, 56], 0.5 + turn * 0.5], [1, [70, 120, 255], 0.5 - turn * 0.5]]) {
-        const edge = field.x + side * field.w, middle = field.x + field.w / 2;
-        const g = ctx.createLinearGradient(edge, 0, middle, 0);
-        g.addColorStop(0, rgbCss(colour, 0.34 * power * level));
-        g.addColorStop(1, rgbCss(colour, 0));
-        ctx.fillStyle = g;
-        ctx.fillRect(min(edge, middle), field.y, field.w / 2, field.h);
+    const stage = mishapStage(), { size, foot, face } = stage;
+    const { x, turn } = raidCar(stage, mishapTime());
+    const dark = 0.36 + 0.14 * (1 - smooth01(skyState().height / 0.5));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(field.x, field.y, field.w, field.h);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'screen';
+    for (let [side, colour] of [[-1, [255, 66, 58]], [1, [74, 124, 255]]]) {
+        const power = dark * (0.5 + 0.5 * side * turn);
+        // About the beacon, then the patch of ground it sweeps
+        for (let [cx, cy, r, flat] of [[x + face * (8 + side * 3.5) * size, foot - 43 * size, 46 * size, 1], [x + (side * 34 + turn * 30) * size, foot + 2 * size, 52 * size, 0.26]]) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(1, flat);
+            const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+            g.addColorStop(0, rgbCss(colour, power));
+            g.addColorStop(1, rgbCss(colour, 0));
+            ctx.fillStyle = g;
+            ctx.fillRect(-r, -r, r * 2, r * 2);
+            ctx.restore();
+        }
     }
+    ctx.restore();
 }
 
 // === PLANT CLASS ===
@@ -4966,6 +5328,7 @@ class Plant {
         else if (noon > 0.02) this.drawSheen(view, 0.5 * noon, 0.12);
         this.drawSurfaceFx(view);
         this.drawPests(view);
+        if (mishapBitten(this)) this.drawNibbles(view);
         this.drawLadybug(view);
         this.drawParticles(view);
 
@@ -5338,35 +5701,62 @@ class Plant {
     }
 
     // Her own leaf is low on the right, clear of the tags. She sits there under reduced motion.
+    // Ragged edges on the leaves nearest the goat's mouth
+    drawNibbles({ shape, bend, ...view }) {
+        const stage = mishapStage(), unit = 1 / this.viewScale;
+        const mouth = { x: (stage.stand + stage.face * 42 * stage.size - this.x) * unit, y: (stage.foot - 20 * stage.size - this.y) * unit };
+        const far = leaf => dist(leaf.x, leaf.y, mouth.x, mouth.y);
+        const count = mishapTime() < GOAT_BEATS.bites[1] ? 2 : 3;
+        const nearest = shape.leaves.map((leaf, i) => i).filter(i => shape.leaves[i].size > 6 * unit && shape.leaves[i].x * mouth.x > 0).sort((a, b) => far(shape.leaves[a]) - far(shape.leaves[b]));
+        for (let i of nearest.slice(0, count)) {
+            const size = shape.leaves[i].size * 0.32;
+            const { x, y } = this.onLeaf(i, 0.1, 0.5, { shape, bend, ...view });
+            drawingContext.drawImage(pestSprite('bite', size * this.viewScale * pixelDensity()), x - size / 2, y - size / 2, size, size);
+        }
+    }
+
     drawLadybug(view) {
         const { shape, t, bend } = view;
         const flight = ladybugFlight && ladybugFlight.plant === this ? ladybugFlight : null;
         const share = flight && t ? ((photo ? photo.at : millis()) - flight.at) / LADYBUG_FLIGHT_MS : 1;
         const flying = share < 1;
-        if (!isGuarded(this) && !(flight && flight.leaving && flying)) return;
+        const leaving = flying && flight.leaving;
+        if (!isGuarded(this) && !leaving) return;
         const ctx = drawingContext;
         const unit = 1 / this.viewScale;
         const size = constrain(this.labelH / 2.3, 18, 24) * unit;
         const leafy = [1, 0, 3].map(node => shape.leaves.findIndex(leaf => leaf.node === node && leaf.side === 1 && leaf.shoot && leaf.size > 8 * unit)).find(i => i !== -1);
         const host = leafy === undefined ? shape.leaves.length - 1 : leafy;
         this.walkPests([host], !flying && t && fxLoad.level < 2 ? 1 : 0, view, ladybugWalks);
-        let { x, y, angle } = this.crawlLeaf(host, 0, view, ladybugWalks);
-        let flap = 1;
-        if (flying) {
-            const away = flight.leaving ? share * share : (1 - share) * (1 - share);
-            const dx = away * 95 * unit, dy = -away * 80 * unit;
-            x += dx + sin(share * 11) * 9 * unit * away;
-            y += dy;
-            angle = flight.leaving ? atan2(dx + 1, -dy + 1) : lerp(angle, -2.2, min(1, away * 6));
-            flap = 0.86 + 0.14 * sin(t * 70);
+        const spot = this.crawlLeaf(host, 0, view, ladybugWalks); // On the leaf, wherever the wind has it
+        if (!flying) {
+            ctx.save();
+            ctx.translate(spot.x, spot.y);
+            ctx.rotate(spot.angle);
+            const name = spot.walking && floor(t * 9) % 2 ? 'ladybug-step' : 'ladybug';
+            ctx.drawImage(pestSprite(name, size * this.viewScale * pixelDensity()), -size / 2, -size / 2, size, size);
+            ctx.restore();
+            return;
         }
+        // In: a curve down to the leaf, a soft landing, and the wing cases close. Out: they open, and then the same curve up.
+        const air = leaving ? max(0, (share - LADYBUG_OPENS) / (1 - LADYBUG_OPENS)) : min(1, share / (1 - LADYBUG_CLOSES));
+        const open = leaving ? smooth01(share / (LADYBUG_OPENS * 0.8)) : 1 - smooth01((share - 1 + LADYBUG_CLOSES * 0.8) / (LADYBUG_CLOSES * 0.8));
+        const side = this.x < width / 2 ? 1 : -1;
+        const path = away => ({ x: side * (112 * pow(away, 1.15) - 20 * sin(away * PI)) * unit, y: -(74 * sin(away * PI * 0.62) + 12 * away) * unit });
+        const away = leaving ? pow(air, 1.7) : pow(1 - air, 1.8);
+        const at = path(away), next = path(away + (leaving ? 0.02 : -0.02));
+        const turn = (from, to, share) => from + atan2(sin(to - from), cos(to - from)) * share; // The short way round
+        const angle = turn(spot.angle, atan2(next.x - at.x, -(next.y - at.y)), smooth01(away / 0.16));
+        const landing = leaving ? -sin(constrain(share / LADYBUG_OPENS, 0, 1) * PI) : sin(constrain((share - 1 + LADYBUG_CLOSES) / (LADYBUG_CLOSES * 0.5), 0, 1) * PI);
         ctx.save();
-        ctx.globalAlpha *= flying ? min(1, (flight.leaving ? 1 - share : share) * 6) : 1;
-        ctx.translate(x, y);
+        ctx.fillStyle = `rgba(12, 26, 10, ${0.34 * (1 - smooth01(away / 0.3))})`; // Her shadow waits on the leaf
+        discs(ctx, [[spot.x + away * 20 * unit, spot.y + (1.5 + away * 12) * unit, size * (0.4 + away)]]);
+        ctx.globalAlpha *= min(1, (leaving ? 1 - share : share) * 8);
+        ctx.translate(spot.x + at.x, spot.y + at.y + sin(t * 8) * 4 * unit * min(1, away * 4));
         ctx.rotate(angle);
-        ctx.scale(flap, 1);
-        const w = size * (flying ? 1.25 : 1);
-        ctx.drawImage(pestSprite(flying ? 'ladybug-flying' : 'ladybug', w * this.viewScale * pixelDensity()), -w / 2, -w / 2, w, w);
+        const near = size * (1 + 0.22 * smooth01(away / 0.5));
+        ctx.scale(near * (1 + 0.12 * landing), near * (1 - 0.14 * landing));
+        paintLadybug(ctx, open, 0.5 + 0.5 * sin(t * 58), 0);
         ctx.restore();
     }
 
@@ -5386,12 +5776,18 @@ class Plant {
         const unit = this.labelH / 44;
         // Worded tags, so no state depends on colour or movement alone
         const tags = [];
-        if (mishapScene && mishapScene.plant === this) tags.push(['[bite] NIBBLED', [232, 150, 84], [44, 18, 0]]);
+        const taken = !plants.includes(this); // Being carried off: no longer the player's to look after
+        if (taken) {
+            if (!mishapScene) return;
+            cues = {};
+            tags.push(mishapScene.kind === 'raid' ? ['[siren] RAID', [190, 52, 44], [255, 255, 255]] : ['[theft] THEFT', [214, 204, 240], [36, 24, 60]]);
+        }
+        if (mishapBitten(this)) tags.push(['[bite] NIBBLED', [232, 150, 84], [44, 18, 0]]);
         if (cues.ready) tags.push(['READY', [255, 205, 60], [50, 35, 0]]);
-        if (this.isFrostPlus()) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
+        if (this.isFrostPlus() && !taken) tags.push(['FROST+', [215, 238, 255], [15, 45, 80]]);
         if (cues.frost) tags.push(['[frost] FROST', [205, 232, 255], [15, 45, 80]]);
         if (cues.dry) tags.push(['[water] DRY', [225, 120, 45], [40, 15, 0]]);
-        const pests = pestShown(this);
+        const pests = taken ? 0 : pestShown(this);
         const band = pestBand(pests);
         const heavy = pests > PEST_BANDS[1].over;
         textFont(UI_FONT);
@@ -5401,7 +5797,7 @@ class Plant {
         if (heavy) tags.push([level, [190, 52, 44], [255, 255, 255]]);
         if (cues.lacking) tags.push([`[${cues.lacking}] NEEDS ${FEED_LETTERS[cues.lacking]}`, [245, 235, 120], [50, 40, 0]]);
         if (band && !heavy) tags.push([level, [246, 216, 150], [52, 32, 4]]);
-        if (!band && (recentChange(this) || {}).id === 'pesticide') tags.push(['[pests] CLEARED', [170, 226, 190], [12, 48, 28]]);
+        if (!band && !taken && (recentChange(this) || {}).id === 'pesticide') tags.push(['[pests] CLEARED', [170, 226, 190], [12, 48, 28]]);
         if (cues.watered || cues.soaked) tags.push(['[water] WET', [70, 150, 215], [255, 255, 255]]);
         const b = this.bounds();
         const h = 15 * unit;
@@ -9798,13 +10194,16 @@ function layoutPlants(area) {
     const slots = max(trayCount(), plants.length);
     const slotW = area.w / slots;
     const labelH = 44 * m.k;
-    plants.forEach((plant, i) => {
+    const gap = mishapGap();
+    const place = (plant, i) => {
         plant.slotW = slotW;
         plant.labelH = labelH;
         plant.viewScale = min(1.3 * m.k, (area.h - labelH - 8) / (plant.height + 46), slotW / (plant.halfWidth() * 2));
         plant.x = area.x + slotW * (i + 0.5);
         plant.y = area.y + area.h - labelH - 26 * plant.viewScale;
-    });
+    };
+    plants.forEach((plant, i) => place(plant, gap && i >= mishapScene.slot ? i + gap : i));
+    if (gap) place(mishapScene.plant, mishapScene.slot);
 }
 
 function drawGrowingScreen() {
@@ -9825,33 +10224,38 @@ function drawGrowingScreen() {
         }
     }
     updateMishapScene();
+    showUneaten(() => drawCrops(g));
+    if (gameState === 'photo') return; // Only the picture
+    drawTrayStrip();
+    drawTopUI(g);
+    drawPlantDetails(selectedPlant, g.details);
+    drawControlPanel(g);
+    setupGrowingButtons(g);
+    // Messages have the top bar to themselves, clear of plants and controls
+    toastZone = { ...g.alerts, max: seasonCardTime > 0 ? 0 : 1 };
+    drawSeasonCard(g.alerts);
+}
+
+// The plants, what goes on among them, the light on it all, and their labels
+function drawCrops(g) {
     layoutPlants(g.plantArea);
-    if (growLocation === 'outdoor') drawPlantShadows(g);
+    const standing = standingPlants();
+    if (growLocation === 'outdoor') drawPlantShadows(g, standing);
     else drawPotShadows();
     // Near weather passes in front of every plant but the selected one
-    for (let plant of plants) if (plant !== selectedPlant) plant.display(false);
+    for (let plant of standing) if (plant !== selectedPlant) plant.display(false);
     if (growLocation === 'outdoor') drawNearWeather(g.field);
     if (plants.includes(selectedPlant)) selectedPlant.display(false);
     drawMishap();
     drawSceneLight(g.field);
     drawMishapLight(g.field);
     if (gameState === 'photo') return; // Only the picture
-    for (let plant of plants) {
+    for (let plant of standing) {
         push();
         translate(plant.x, plant.y);
         plant.drawLabels(plantCues(plant));
         pop();
     }
-
-    drawTrayStrip();
-    drawTopUI(g);
-    drawPlantDetails(selectedPlant, g.details);
-    drawControlPanel(g);
-    setupGrowingButtons(g);
-
-    // Messages have the top bar to themselves, clear of plants and controls
-    toastZone = { ...g.alerts, max: seasonCardTime > 0 ? 0 : 1 };
-    drawSeasonCard(g.alerts);
 }
 
 function drawTopUI(g) {
