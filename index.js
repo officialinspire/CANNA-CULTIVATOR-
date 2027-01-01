@@ -7431,7 +7431,7 @@ const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the late
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
 // 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story.
 // 8: no meteor, and animals were all goats
-const SAVE_VERSION = 10;
+const SAVE_VERSION = 11;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -8392,7 +8392,7 @@ function fitText(str, x, y, maxW, size, minSize = 9) {
 }
 
 // Word-wrap centred text inside a box, shrinking until it fits.
-function fitParagraph(str, box, size, minSize = 8, align = CENTER) {
+function fitParagraph(str, box, size, minSize = 8, align = CENTER, from = CENTER) { // from: TOP to start at the top of the box
     let lines = [];
     for (; ; size -= 0.5) {
         textSize(size);
@@ -8406,7 +8406,7 @@ function fitParagraph(str, box, size, minSize = 8, align = CENTER) {
         if (lines.length * size * 1.25 <= box.h || size <= minSize) break;
     }
     textAlign(align, CENTER);
-    let y = box.y + box.h / 2 - (lines.length - 1) * size * 0.625;
+    let y = from === TOP ? box.y + size * 0.625 : box.y + box.h / 2 - (lines.length - 1) * size * 0.625;
     for (let line of lines) {
         drawWords(line, align === LEFT ? box.x : box.x + box.w / 2, y);
         y += size * 1.25;
@@ -8589,11 +8589,13 @@ function drawMiniPlant(x, y, s, leafColor) {
 // Earl "Cornbread" Mercer runs a fictional crew on a fictional Michigan farm, and shows new growers
 // round it. Story mode is a choice made with each new game: the rules are the same in Free Grow, and
 // Earl keeps quiet there. All that is remembered is in player.story, inside the normal save:
-// { mode, step: of the tour, or null, replay, seen: one-time talks, choices, milestones, last }.
-// Ids of steps, talks and milestones are saved, so never rename them.
+// { mode, step: of the tour, or null, replay, seen: one-time talks and scenes, choices, milestones,
+// clues: { id: the day it was found, or null }, last }. The chapters follow from what has been seen.
+// Ids of steps, talks, scenes, clues and milestones are saved, so never rename them.
 //
 // In the field and the barn he talks on a strip that has its own place above the plants, so it covers
 // nothing. On other screens, and when he wants an answer, he has a dialog that is put away first.
+// The campaign's own scenes have a screen to themselves: see CUTSCENES.
 let storyPick = 'story'; // For the next new game
 let storyLine = 0; // How far into the lines on show. After a reload a talk starts over.
 let storyTalk = null; // The one-time talk on the strip: an entry of STORY_TALKS
@@ -8608,16 +8610,18 @@ const CAST = {
     sunny: { name: 'Sunny', title: 'Sunny, Strain Hunter', mark: 'S' },
     darnell: { name: 'Darnell', title: 'Darnell, Top Shelf Co.', mark: 'D' },
     marty: { name: 'Marty', title: 'Marty, Lamplight Co.', mark: 'M' },
+    nina: { name: 'Nina', title: 'Nina, Depot Street', mark: 'N' },
+    trent: { name: 'Trent', title: 'Trent, 24, “people ask”', mark: 'T' },
+    hand: { name: 'You', title: 'You, the farmhand', mark: 'You' },
     june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J' },
     kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?' }
 };
 const castArt = {}; // By who: { whole, face }, once loaded
-let warehouseArt = null; // All of the warehouse
-const says = (by, text, scene = false) => ({ by, text, scene }); // scene: with the whole warehouse for a picture
+const says = (by, text) => ({ by, text });
 const spoken = line => typeof line === 'string' ? says('earl', line) : line;
 
 function newStory(mode = 'free') {
-    return { mode, step: null, replay: false, seen: [], choices: {}, milestones: {}, last: 0 };
+    return { mode, step: null, replay: false, seen: [], choices: {}, milestones: {}, clues: {}, last: 0 };
 }
 
 const STORY_MILESTONES = [ // stat: of player.achievements, which has counted these since before there was a story
@@ -8634,6 +8638,121 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
     { id: 'rare', name: 'Rare: sold a strain of your own', icon: 'plant' },
     { id: 'market', name: 'Won the town back', icon: 'buyer' }
 ];
+
+// --- The campaign: Black Spruce Hollow ---
+// CUTSCENES: full-screen scenes, a card at a time. A card is { art: [picture, cell], by, text }. by is
+// of CAST, or null for the narrator. Without art, whoever speaks is the picture. Keep a card under
+// about 170 characters: it has to fit beside its picture in a short window.
+// Earl blames people he has not met. He is wrong each time, somebody says so, and what settles who it
+// was is the mark on the boxes and three people who saw the man. Keep it that way round.
+const card = (art, cell, by, text) => ({ art: art && [art, cell], by, text });
+const WHAT_WINS = [
+    card('carton', 3, 'earl', 'He’s cheap. That’s the whole of the deal, and I ain’t going to race him down to it.'),
+    card('prologue', 3, 'earl', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Milestones. Story, in the Pause menu.')
+];
+const SCENES = {
+    prologue: [
+        card('prologue', 0, null, 'Spring, 1973. A prisoner exchange, a long flight, and a runway somebody had taken the trouble to sweep.'),
+        card('prologue', 0, null, 'Earl Mercer was twenty-four. For four of those years he had lived in a room he could cross in five steps.'),
+        card('prologue', 0, 'earl', 'They clapped. I didn’t know what to do with my hands. It’d been a while since they were mine to do things with.'),
+        card('prologue', 0, 'earl', 'A man with a form asked me what I wanted. I said a door I could open.'),
+        card('prologue', 1, null, 'He found one in northern Michigan, on forty acres nobody else would have. Black Spruce Hollow.'),
+        card('prologue', 1, 'earl', 'Seeds in after the last frost, and out in the field with ’em till fall. Fifty-some years, and I never got tired of watching them come up.'),
+        card('prologue', 2, 'earl', 'Then the snow comes, and you move the whole business into the barn and keep the lamps lit till spring.'),
+        card('prologue', 2, 'earl', 'Out in the warm, in for the cold. It ain’t a complicated life. I’d had a complicated one.')
+    ],
+    hired: [
+        card('prologue', 2, null, 'Then the weather quit keeping its appointments. Frost in June. Rain from the side. One year had two Aprils and no May.'),
+        card('prologue', 3, null, 'And one morning there was nothing on the order board but hooks.'),
+        card('prologue', 3, 'earl', 'I used to have to go out and buy more hooks.'),
+        card('prologue', 3, 'hand', 'Maybe they’re just late.'),
+        card('prologue', 3, 'earl', 'Folks who’ve bought from me for thirty years ain’t late. They’re buying from somebody else.'),
+        card('prologue', 3, 'earl', 'I can’t lose this place. I don’t know how to be anywhere else.'),
+        card('prologue', 3, 'earl', '...You know how to water a plant?'),
+        card('prologue', 3, 'hand', 'I know where the water is.'),
+        card('prologue', 3, 'earl', 'That’s more than the last one. You’re hired. First shift’s now. Be civil to the tractor.')
+    ],
+    carton: [
+        card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.'),
+        card('carton', 1, null, 'A plain white takeout carton. Three green waves in a ring. Inside it was mostly stems, and damp.'),
+        card('carton', 0, 'earl', 'That’s a takeout box. So it’s them at the Chinese place on Main. I knew it. I never did trust that outfit.')
+    ],
+    cartonPush: [
+        card('carton', 0, 'earl', '...It’s a box.'),
+        card('carton', 0, 'marty', 'Mrs. Lin’s boxes have a rooster on them, Earl. You’ve eaten out of four hundred. She asked after your knee.'),
+        card('carton', 0, 'earl', 'I know what they look like. I heard myself. That was a rotten thing to say about somebody who asks after my knee.'),
+        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.')
+    ],
+    cartonAgree: [
+        card('carton', 0, 'marty', 'Mrs. Lin? Her boxes have a rooster on them, Earl. You’ve eaten out of four hundred. She asked after your knee.'),
+        card('carton', 0, 'earl', '...She did? Then that was a rotten thing for me to say. Strike it.'),
+        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.')
+    ],
+    nina: [
+        card('carton', 2, null, 'Nina keeps the shop on Depot Street. Two of her shelves used to have Earl’s name on them.'),
+        card('carton', 2, 'nina', 'Same mark, see? There’s a van, every Friday. He wants the whole shelf, cash up front, or he drives on.'),
+        card('carton', 2, 'hand', 'Did he say who he was?'),
+        card('carton', 2, 'nina', 'He said “Friday.”'),
+        card('carton', 2, 'nina', 'I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty.'),
+        card('carton', 2, 'earl', 'No. I’d have taken it too.')
+    ],
+    trent: [
+        card(null, 0, 'trent', 'Half price, right? So I ran it. Then I ran it again. At that number he loses money on every single box.'),
+        card(null, 0, 'hand', 'Who does?'),
+        card(null, 0, 'trent', 'Tall guy. Long black coat, glasses, clipboard. Writes everything down. I asked for a receipt and he looked at me like I’d asked for a kidney.'),
+        card('carton', 1, null, 'The same carton. The same three waves.'),
+        card(null, 0, 'earl', 'That’s three people and three boxes, and not one of ’em guessing. Which is more than I can say for me.')
+    ],
+    rival: [
+        card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'),
+        card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.'),
+        card('warehouse', 0, 'lamps', 'One of the lamps went out.'),
+        card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.'),
+        card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'),
+        card('carton', 3, 'earl', 'So I was right. I said from the start it’d be one of them.')
+    ],
+    rivalPush: [
+        card('carton', 3, 'earl', '...One man, with a clipboard. Nina saw him, Trent saw him, and the boxes match. That’s what we know. The rest was me.'),
+        card('prologue', 3, 'earl', 'I did a long stretch on account of what somebody reckoned I was. You’d think I’d be slower to do it to other folks.'),
+        ...WHAT_WINS
+    ],
+    rivalAgree: [
+        card('carton', 3, 'earl', '...I did. And she asked after my knee. I owe that woman an apology, and a proper tip.'),
+        card('carton', 3, 'hand', 'What we’ve got is a van, a coat and a thousand matching boxes. That’s him. It isn’t anybody else.'),
+        ...WHAT_WINS
+    ],
+    won: [
+        card('warehouse', 0, 'qiao', 'Cut the price again.'),
+        card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.'),
+        card('warehouse', 0, 'qiao', '...Then water something.'),
+        card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.'),
+        card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
+        card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.')
+    ]
+};
+
+const CLUES = [
+    { id: 'carton', name: 'The half-price box', icon: 'carton', text: 'Plain white takeout carton, three green waves in a ring. It isn’t Mrs. Lin’s: hers have a rooster.' },
+    { id: 'nina', name: 'Nina’s Fridays', icon: 'handshake', text: 'The same mark. A van every Friday. The whole shelf, cash up front, and no name.' },
+    { id: 'trent', name: 'Trent’s arithmetic', icon: 'gauge', text: 'The same box. A tall man in a long black coat, with glasses and a clipboard. He loses money on every sale.' },
+    { id: 'warehouse', name: 'Behind the rail yard', icon: 'clipboard', text: 'The coat, the clipboard, and a wall of those cartons. Third Wave on the van, Qiao Ren on the lease.' }
+];
+
+// A chapter is over once all its scenes have been seen. hint: what brings on the next one.
+const talkFirst = () => player.story.mode === 'story' ? 'Waiting in the field' : 'Turn Earl’s talk on, under Milestones';
+const CHAPTERS = [
+    { name: 'Black Spruce Hollow', scenes: ['prologue'], about: 'How Earl came home, and what he did about it.', hint: talkFirst },
+    { name: 'First Shift', scenes: ['hired'], about: 'Strange weather, empty hooks and a new farmhand.', hint: talkFirst },
+    { name: 'Half Price', scenes: ['carton'], about: 'A white box on Marty’s counter, and a wrong guess.', hint: () => 'Open the Market, in the Store' },
+    { name: 'Same Box Twice', scenes: ['nina', 'trent'], about: 'Two buyers who have seen the same man.',
+        hint: () => `${talked('nina') ? 'Another buyer' : 'A buyer'} has seen that box. Make a sale, then open the Market another day` },
+    { name: 'Third Wave', scenes: ['rival'], about: 'Where the boxes come from.', hint: () => 'The accounts agree. Give it a day or two in the field' },
+    { name: 'Back at the Gate', scenes: ['rival-won'], about: 'The hooks fill up again.',
+        hint: () => `Won back ${['quality', 'reliable', 'rare'].filter(reached).length} of 3: quality, a whole order, a strain of your own` },
+    { name: 'Who Pays for the Lamps', scenes: [], about: '', hint: () => 'Nobody knows yet. To be continued', locked: 'Locked' }
+];
+const chapterOver = ({ scenes }) => scenes.length > 0 && scenes.every(talked);
+SCENES['rival-won'] = SCENES.won; // By the id of its talk, for the chapter's picture
 
 // --- The tour ---
 // A step with does is over once that has really happened, see storyDid(). Until then its control is
@@ -8780,7 +8899,18 @@ let helloDue = false;
 const hello = (kind, by, line) => ({ id: 'meet-' + kind, where: 'shop', lines: [says(by, line)],
     when: () => helloDue && storeTab === 'sell' && !saleDraft && player.market.some(order => order.kind === kind && order.left >= 1 && orderOpen(order)) });
 const stat = key => player.achievements ? player.achievements.stats[key] : 0;
+const atMarket = () => helloDue && storeTab === 'sell' && !saleDraft;
+const daysSinceClue = id => player.story.clues[id] === undefined ? -1 : today() - (player.story.clues[id] ?? 0);
 const STORY_TALKS = [
+    // The campaign's scenes. cards: see CUTSCENES. clue: what it turns up. The first two open a Story
+    // game, see openingScene(); the others wait for their moment like any talk.
+    { id: 'prologue', when: () => false, cards: SCENES.prologue },
+    { id: 'hired', when: () => false, cards: SCENES.hired },
+    { id: 'carton', where: 'shop', when: atMarket, clue: 'carton', cards: SCENES.carton,
+        ask: ['It’s a box, Earl', 'Let’s ask Marty'], push: SCENES.cartonPush, agree: SCENES.cartonAgree },
+    { id: 'nina', where: 'shop', when: () => atMarket() && stat('sales') > 1 && daysSinceClue('carton') > 0, clue: 'nina', cards: SCENES.nina },
+    { id: 'trent', where: 'shop', when: () => atMarket() && stat('sales') > 2 && daysSinceClue('nina') > 0, clue: 'trent', cards: SCENES.trent },
+
     { id: 'goat', when: () => lately('animal'), lines: ['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.'] },
     { id: 'deer', when: () => lately('animal', 'deer'), lines: ['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.'] },
     { id: 'meteor', when: () => meteorWaits() && growLocation === 'outdoor', aim: () => ['meteor'], lines: ['I saw that too. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we’re closed.'] },
@@ -8813,12 +8943,8 @@ const STORY_TALKS = [
         agree: ['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.'] },
 
     // Third Wave, a fictional crew. They undercut, and they never touch the farm or what anything pays.
-    { id: 'rival', when: () => stat('sales') > 2 && talked('buyer'), ask: ['Judge the deal, not him', 'We can’t beat his price'],
-        lines: [says('qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', true),
-            says('lamps', 'One of the lamps went out.'), says('qiao', 'Turn the boxes around. We’ll load from the other side.'),
-            'That’s Qiao Ren. Third Wave, he calls it: one warehouse, a lot of sad plants, and he means to be the only seller in town. I don’t like him.'],
-        push: ['Fair. The deal is that it’s cheap. That’s all of it.', 'So we win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Story, in the Pause menu.'],
-        agree: ['No, and I ain’t going to try. Cheap is all he’s got.', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Story, in the Pause menu.'] },
+    { id: 'rival', when: () => ['carton', 'nina', 'trent'].every(talked), clue: 'warehouse', cards: SCENES.rival,
+        ask: ['It’s one man, Earl', 'You blamed Mrs. Lin'], push: SCENES.rivalPush, agree: SCENES.rivalAgree },
     { id: 'rival-quality', when: () => talked('rival') && reached('quality'),
         lines: [says('boxes', 'Somebody brought one back, boss. Said it tasted like a warehouse.'), says('qiao', 'It is a warehouse.'), 'You can’t buy care by the pallet. Folks notice.'] },
     { id: 'rival-order', when: () => talked('rival') && reached('reliable'),
@@ -8827,9 +8953,7 @@ const STORY_TALKS = [
         lines: [says('qiao', 'What is this one called? It isn’t on my list.'), 'That’s what folks like about it.'] },
     { id: 'rival-wild', when: () => talked('rival') && (talked('goat') || talked('deer')),
         lines: ['I had it worked out that Qiao was sending the animals. Then I watched one try to eat a wheelbarrow. Nobody’s in charge of that.'] },
-    { id: 'rival-won', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), where: 'growing',
-        lines: [says('qiao', 'Cut the price again.', true), says('lamps', 'Any lower, boss, and we’re paying them.'), says('qiao', '...Then water something.'),
-            'Hear that? Buyers are back at our gate, and nobody asks me about his price any more.', 'Leave him be. Bugs and wildlife do us more harm in a week than he’s managed all year.'] },
+    { id: 'rival-won', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), cards: SCENES.won },
     { id: 'kid', plain: true, when: () => stat('sales') > 4, ask: ['I’ll come and see', 'Send him home, Earl'],
         lines: ['There’s a kid at the gate in his granddad’s coat. Says he’s forty-one and here to buy.'],
         push: [says('kid', 'Good day, fellow adult. I have a mortgage.'), 'Got any ID on you?', says('kid', 'It’s in my other moustache.'),
@@ -8859,9 +8983,13 @@ const STORY_TALKS = [
 ];
 const talked = id => player.story.seen.includes(id);
 
+// A talk or a scene counts once, however it ended and however often it is seen after that
 function finishTalk(talk) {
-    if (!talked(talk.id)) player.story.seen.push(talk.id);
-    if (talk.reach) reachMilestone(talk.reach);
+    if (!talked(talk.id)) {
+        player.story.seen.push(talk.id);
+        if (talk.clue) player.story.clues[talk.clue] = today();
+        if (talk.reach) reachMilestone(talk.reach);
+    }
     player.story.last = today();
     storyTalk = null;
     storyLine = 0;
@@ -8871,12 +8999,157 @@ function finishTalk(talk) {
 const linesOf = entry => typeof entry.lines === 'function' ? entry.lines() : entry.lines;
 const nextTalk = () => STORY_TALKS.find(talk => !talked(talk.id) && (talk.where || 'growing') === gameState && talk.when());
 
+// --- Cutscenes ---
+// The player for SCENES: one screen, which holds the game still behind it. Going through a scene and
+// skipping it end the same way, in finishTalk(). A replay changes nothing at all.
+const SCENE_FADE_MS = 450;
+const sceneArt = {}; // By name: { img, columns, rows }, once loaded
+const storyIcons = {};
+let storyMenuArt = null;
+let scene = null; // { talk, replay, cards, at, asking, back: the screen it was opened over, shownAt, before: the card it faded from }
+
+// What a Story game begins with, until both have been seen
+function openingScene() {
+    const { story } = player;
+    if (story.mode !== 'story' || story.replay || gameState !== 'growing') return null;
+    return STORY_TALKS.find(({ id }) => ['prologue', 'hired'].includes(id) && !talked(id));
+}
+
+function openScene(talk, replay = false) {
+    scene = { talk, replay, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, shownAt: millis(), before: null };
+    gameState = 'scene';
+    focusId = 'scene-next';
+    focusState = gameState;
+    guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
+}
+
+function turnCard(cards = scene.cards, at = scene.at + 1) {
+    Object.assign(scene, { before: scene.cards[scene.at], cards, at, shownAt: millis() });
+    focusId = scene.asking && at === cards.length - 1 ? 'scene-push' : 'scene-next';
+    focusState = gameState;
+}
+
+function answerScene(pushed) {
+    const { talk, replay } = scene;
+    playButtonSFX();
+    if (!replay) {
+        player.story.choices[talk.id] = pushed ? 'push' : 'agree';
+        if (pushed) reachMilestone('challenge');
+    }
+    scene.asking = false;
+    turnCard(pushed ? talk.push : talk.agree, 0);
+}
+
+function closeScene() {
+    const { talk, replay, back } = scene;
+    scene = null;
+    gameState = back;
+    focusId = replay ? 'scene-' + talk.id : null;
+    focusState = gameState;
+    if (!replay) finishTalk(talk);
+    guardRepeats({ all: true });
+}
+
+// A card's picture, filling box, which is 16 by 9
+function drawScenePicture({ art, by }, box) {
+    const from = art && sceneArt[art[0]];
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(box.x, box.y, box.w, box.h, min(10, box.w * 0.04));
+    ctx.clip();
+    if (from) {
+        const w = from.img.naturalWidth / from.columns, h = from.img.naturalHeight / from.rows;
+        const edge = 3, tall = min(h, w * 9 / 16); // Clear of the lines between cells
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(from.img, art[1] % from.columns * w + edge, floor(art[1] / from.columns) * h + edge + (h - tall) * 0.15, w - edge * 2, tall - edge * 2, box.x, box.y, box.w, box.h);
+    } else {
+        ctx.fillStyle = rgbCss(UI.raised, 1);
+        ctx.fillRect(box.x, box.y, box.w, box.h);
+        if (by) drawPerson(by, { x: box.x, y: box.y + box.h * 0.06, w: box.w, h: box.h * 0.94 }, false);
+        else drawMenuIcon('plant', box.x + box.w / 2, box.y + box.h / 2, box.h * 0.4, UI.soft);
+    }
+    ctx.restore();
+}
+
+function drawSceneScreen() {
+    push();
+    background(...UI.bg);
+    buttons = [];
+    const m = metrics();
+    const f = footerArea();
+    const { cards, at, asking, replay, talk, before } = scene;
+    const now = cards[at], last = at === cards.length - 1;
+    const fresh = reducedMotion.matches ? 1 : min(1, (millis() - scene.shownAt) / SCENE_FADE_MS);
+
+    const room = { x: m.pad, y: m.pad, w: width - m.pad * 2, h: f.y - m.gap - m.pad };
+    const picW = m.portrait ? min(room.w, room.h * 0.52 * 16 / 9) : min(room.w * 0.58, room.h * 16 / 9, 980 * m.k);
+    const picH = picW * 9 / 16;
+    const textW = m.portrait ? min(room.w, 620 * m.k) : min(room.w - picW - m.pad * 2, 460 * m.k);
+    const textH = min(room.h - picH - m.gap * 2, 230 * m.k); // Under it, in portrait
+    const pic = m.portrait ? { x: room.x + (room.w - picW) / 2, y: room.y + (room.h - picH - m.gap * 2 - textH) / 2, w: picW, h: picH }
+        : { x: room.x + (room.w - picW - m.pad * 2 - textW) / 2, y: room.y + (room.h - picH) / 2, w: picW, h: picH };
+    const words = m.portrait ? { x: room.x + (room.w - textW) / 2, y: pic.y + picH + m.gap * 2, w: textW, h: textH }
+        : { x: pic.x + picW + m.pad * 2, y: pic.y, w: textW, h: room.y + room.h - pic.y };
+
+    const place = c => c.art ? c.art.join() : c.by;
+    const moved = !before || place(before) !== place(now);
+    if (moved && fresh < 1 && before) drawScenePicture(before, pic);
+    drawingContext.globalAlpha = moved ? fresh : 1;
+    drawScenePicture(now, pic);
+    drawingContext.globalAlpha = fresh;
+    let top = words.y;
+    if (now.by) {
+        const face = min(54 * m.k, words.h * 0.3);
+        drawPerson(now.by, { x: words.x, y: top, w: face, h: face }, true);
+        textFont(TITLE_FONT);
+        textStyle(NORMAL);
+        textAlign(LEFT, CENTER);
+        fill(...UI.amber);
+        fitText(CAST[now.by].title, words.x + face + 9 * m.k, top + face / 2, words.w - face - 9 * m.k, 19 * m.k, 11);
+        top += face + 6 * m.k;
+    }
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    fill(...(now.by ? UI.ink : UI.soft));
+    fitParagraph(now.text, { x: words.x, y: top, w: words.w, h: words.y + words.h - top }, 18 * m.k, 11, LEFT, TOP);
+    drawingContext.globalAlpha = 1;
+
+    const choose = asking && last;
+    const quit = () => {
+        playButtonSFX('close');
+        closeScene();
+    };
+    const skipW = f.w * (choose ? 0.2 : 0.3);
+    buttons.push(new Button(f.x, f.y, skipW, f.h, replay ? 'Close' : 'Skip', quit, 'quiet', 'escape'));
+    if (choose) {
+        const w = (f.w - skipW - m.gap * 2) / 2;
+        buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(f.x + skipW + m.gap + i * (w + m.gap), f.y, w, f.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
+    } else {
+        textAlign(CENTER, CENTER);
+        fill(...UI.soft);
+        fitText(`${at + 1} / ${cards.length}`, f.x + f.w * 0.42, f.y + f.h / 2, f.w * 0.18, 14 * m.k);
+        buttons.push(new Button(f.x + f.w * 0.54, f.y, f.w * 0.46, f.h, last ? 'Done' : 'Next', () => {
+            if (last) return quit();
+            playButtonSFX('tab');
+            turnCard();
+        }, 'primary', 'scene-next'));
+    }
+    pop();
+}
+
 // Once a frame: see whether Earl has something to say here
 function updateStory() {
     const { story } = player;
-    if (runId === null || modal || gamePaused || pressed.held || mishapScene || meteorScene) return;
+    if (runId === null || modal || gamePaused || pressed.held || mishapScene || meteorScene || gameState === 'scene') return;
+    const first = openingScene();
+    if (first) return openScene(first);
     const step = tourStep();
     if (step) {
+        // Marty waits for the first sale to be made, and no longer than that
+        if (gameState === 'shop' && storeTab === 'sell' && !saleDraft && story.mode === 'story' && !story.replay && !talked('carton') && tourAt(step.id) > tourAt('sell')) {
+            return openScene(STORY_TALKS.find(({ id }) => id === 'carton'));
+        }
         if (gameState === 'shop' && step.dialog && tourWaits(step) && !storyTold.has(step.id)) openStoryDialog({ id: step.id, lines: step.dialog() }, () => storyTold.add(step.id));
         return;
     }
@@ -8885,7 +9158,8 @@ function updateStory() {
     const talk = nextTalk();
     if (gameState === 'shop' && storeTab === 'sell') helloDue = false;
     if (!talk) return;
-    if (talk.ask || talk.where) openStoryDialog(talk, () => finishTalk(talk));
+    if (talk.cards) openScene(talk);
+    else if (talk.ask || talk.where) openStoryDialog(talk, () => finishTalk(talk));
     else {
         storyTalk = talk;
         storyLine = 0;
@@ -9002,11 +9276,9 @@ function drawStoryDialog() {
     const last = story.line === story.lines.length - 1;
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
-    const { by, text: said, scene } = spoken(story.lines[story.line]);
-    const wide = scene && warehouseArt;
-    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h * (wide ? 4 / 3 : 1), room.w * (wide ? 0.5 : 0.36)) };
-    if (wide) drawArtImage(warehouseArt, art);
-    else drawPerson(by, art, false);
+    const { by, text: said } = spoken(story.lines[story.line]);
+    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
+    drawPerson(by, art, false);
     const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
     const nameH = 26 * m.k;
     textFont(TITLE_FONT);
@@ -9035,7 +9307,7 @@ function drawStoryDialog() {
 
 // --- Art ---
 // Pictures are cut down once to the sizes they are shown at
-function loadStoryArt({ earl, warehouse, regulars }) {
+function loadStoryArt({ earl, warehouse, people, scenes, menu, icons }) {
     const load = (path, ready) => {
         const img = new Image();
         img.onload = () => ready((x, y, w, h, to, corner = 0) => {
@@ -9051,27 +9323,35 @@ function loadStoryArt({ earl, warehouse, regulars }) {
             }
             ctx.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
             return c;
-        }, img.naturalWidth);
+        }, img.naturalWidth, img);
         img.src = STRAIN_ART_ROOT + path;
     };
     load(earl, (cut, s) => { castArt.earl = { whole: cut(0, 0, s, s, 640), face: cut(0.14 * s, 0.01 * s, 0.6 * s, 0.6 * s, 288) }; });
-    if (warehouse) load(warehouse, (cut, s) => {
+    if (warehouse) load(warehouse, (cut, s, img) => {
         const part = (x, y, size, to) => cut(x * s, y * s, size * s, size * s, to, 0.06);
-        warehouseArt = cut(0, 0, s, s * 0.75, 900, 0.03);
+        sceneArt.warehouse = { img, columns: 1, rows: 1 };
         castArt.qiao = { whole: part(0.515, 0.03, 0.47, 560), face: part(0.605, 0.025, 0.27, 224) };
         castArt.lamps = { whole: part(0.335, 0.13, 0.28, 336), face: part(0.345, 0.175, 0.16, 192) };
         castArt.boxes = { whole: part(0.04, 0.15, 0.32, 384), face: part(0.15, 0.15, 0.18, 192) };
     });
-    if (regulars) load(regulars.image, cut => {
-        const { columns, cellWidth: w, cellHeight: h } = regulars;
-        regulars.frames.forEach((who, i) => {
-            const [x, y, size] = REGULAR_FACES[who] || [0, 0, 1];
+    for (const { image, columns, cellWidth: w, cellHeight: h, frames } of people || []) load(image, cut => {
+        frames.forEach((who, i) => {
+            const [x, y, size] = PEOPLE_FACES[who] || [0, 0, 1];
             const left = i % columns * w, top = floor(i / columns) * h;
             castArt[who] = { whole: cut(left, top, w, h, 480), face: cut(left + x * w, top + y * h, size * w, size * h, 192) };
         });
     });
+    for (const name in scenes) load(scenes[name].image, (cut, s, img) => {
+        sceneArt[name] = { img, columns: scenes[name].columns, rows: scenes[name].rows };
+        // The farmhand has no portrait, and is taken from the evening the hooks were empty
+        if (name === 'prologue') castArt.hand = { whole: cut(s * 0.828, s * 0.306, s * 0.17, s * 0.17, 272, 0.06), face: cut(s * 0.83, s * 0.31, s * 0.135, s * 0.135, 192, 0.06) };
+    });
+    if (menu) load(menu, (cut, s, img) => { storyMenuArt = img; });
+    if (icons) load(icons.image, cut => icons.frames.forEach((name, i) => {
+        storyIcons[name] = cut(i % icons.columns * icons.cell, floor(i / icons.columns) * icons.cell, icons.cell, icons.cell, 128);
+    }));
 }
-const REGULAR_FACES = { sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
+const PEOPLE_FACES = { nina: [0.1, 0.02, 0.66], trent: [0.12, 0.01, 0.62],  sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
 
 // What comes to the field from outside: an atlas cut into its cells
 function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
@@ -9228,18 +9508,110 @@ function drawModeSelect() {
     pop();
 }
 
-// From the pause menu: what has happened so far, the tour, and whether Earl talks at all
+// From the pause menu: the chapters, the clues, and what has been done, with the tour and the switch
+// for whether anybody talks at all
+let storyTab = 'chapters';
 function drawStoryScreen() {
     push();
-    drawMenuBackdrop();
+    if (storyMenuArt) {
+        const s = max(width / storyMenuArt.width, height / storyMenuArt.height);
+        const w = storyMenuArt.width * s, h = storyMenuArt.height * s;
+        drawingContext.drawImage(storyMenuArt, (width - w) / 2, (height - h) / 2, w, h);
+        drawingContext.fillStyle = rgbCss(UI.bg, 0.62);
+        drawingContext.fillRect(0, 0, width, height);
+    } else drawMenuBackdrop();
     buttons = [];
     const m = metrics();
     const { story } = player;
+    const info = { chapters: () => `${CHAPTERS.filter(chapterOver).length} of ${CHAPTERS.length} chapters`, clues: () => `${Object.keys(story.clues).length} of ${CLUES.length} clues`,
+        progress: () => `${Object.keys(story.milestones).length} of ${STORY_MILESTONES.length} milestones` }[storyTab]();
+    const area = drawHeader('Story', info);
+    const used = drawTabs(area.y, [{ id: 'chapters', label: '[play] Chapters' }, { id: 'clues', label: '[info] Clues' }, { id: 'progress', label: '[done] Milestones' }], storyTab, id => { storyTab = id; });
+    area.y += used;
+    area.h -= used + m.btn + m.gap;
+    ({ chapters: drawChapters, clues: drawClues, progress: drawMilestones })[storyTab](area);
+    pop();
+}
+
+function closeStory() {
+    playButtonSFX('close');
+    gameState = 'paused';
+}
+
+function drawChapters(area) {
+    const m = metrics();
+    const now = CHAPTERS.findIndex(chapter => !chapterOver(chapter));
+    const grid = gridLayout(area, CHAPTERS.length, min(262 * m.k, area.w), 112 * m.k, 420 * m.k, 190 * m.k);
+    const { page, items } = pageOf('chapters', CHAPTERS.length, grid);
+    for (let { index, cell: r } of items) {
+        const chapter = CHAPTERS[index];
+        const ready = chapter.scenes.filter(talked), over = chapterOver(chapter);
+        const open = ready.length > 0 || index === now;
+        const inset = 7 * m.k;
+        drawCard(r, [...UI.surface, 245], index === now ? UI.amber : UI.edge, index === now ? 2 : 1.5);
+        const top = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 - (ready.length ? m.btn + 5 : 0) };
+        const pic = { x: top.x, y: top.y, w: min(top.w * 0.4, top.h * 16 / 9), h: top.h };
+        pic.h = pic.w * 9 / 16;
+        pic.y += (top.h - pic.h) / 2;
+        if (ready.length) drawScenePicture(SCENES[chapter.scenes[0]][0], pic);
+        else {
+            fill(...UI.bg, 200);
+            rect(pic.x, pic.y, pic.w, pic.h, 6);
+            drawMenuIcon(open ? 'next' : 'lock', pic.x + pic.w / 2, pic.y + pic.h / 2, min(26 * m.k, pic.h * 0.6), open ? UI.amber : UI.soft);
+        }
+        const x = pic.x + pic.w + 8 * m.k, w = top.x + top.w - x;
+        const nameH = min(22 * m.k, top.h * 0.42);
+        textFont(UI_FONT);
+        textStyle(BOLD);
+        textAlign(LEFT, CENTER);
+        fill(...(open ? UI.ink : UI.soft));
+        fitText(`${index + 1}. ${open ? chapter.name : '???'}`, x, top.y + nameH / 2, w, min(16 * m.k, nameH * 0.8));
+        textStyle(NORMAL);
+        fill(...UI.soft);
+        fitParagraph(over ? chapter.about : open ? chapter.hint() : chapter.locked || 'Locked', { x, y: top.y + nameH, w, h: top.h - nameH }, 13.5 * m.k, 9, LEFT);
+        const bw = (r.w - inset * 2 - m.gap * (ready.length - 1)) / max(1, ready.length);
+        buttons.push(...matchButtons(ready.map((id, i) => new Button(r.x + inset + i * (bw + m.gap), r.y + r.h - inset - m.btn, bw, m.btn,
+            `[play] ${ready.length > 1 ? CAST[id].name : 'Play scene'}`, () => {
+                playButtonSFX('confirm');
+                openScene(STORY_TALKS.find(talk => talk.id === id), true);
+            }, 'secondary', 'scene-' + id))));
+    }
+    drawFooter(grid, page, 'chapters', { label: '[back] Back', action: closeStory });
+}
+
+function drawClues(area) {
+    const m = metrics();
+    const grid = gridLayout(area, CLUES.length, min(262 * m.k, area.w), 84 * m.k, 420 * m.k, 150 * m.k);
+    const { page, items } = pageOf('clues', CLUES.length, grid);
+    for (let { index, cell: r } of items) {
+        const { id, name, icon, text: about } = CLUES[index];
+        const day = player.story.clues[id], found = day !== undefined;
+        const inset = 8 * m.k, size = min(r.h - inset * 2, r.w * 0.26, 76 * m.k);
+        drawCard(r, [...UI.surface, 245]);
+        const box = { x: r.x + inset, y: r.y + (r.h - size) / 2, w: size, h: size };
+        if (found && storyIcons[icon]) drawArtImage(storyIcons[icon], box);
+        else drawMenuIcon(found ? 'check' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.5, found ? UI.mint : UI.soft);
+        const x = box.x + size + 8 * m.k, w = r.x + r.w - inset - x, nameH = 20 * m.k;
+        textFont(UI_FONT);
+        textStyle(BOLD);
+        textAlign(LEFT, CENTER);
+        fill(...(found ? UI.ink : UI.soft));
+        fitText(found ? `${name}${day === null ? '' : ` • Day ${day}`}` : 'Not found yet', x, r.y + inset + nameH / 2, w, 15 * m.k);
+        textStyle(NORMAL);
+        fill(...UI.soft);
+        fitParagraph(found ? about : 'Somebody in town knows something.', { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH }, 13.5 * m.k, 9, LEFT);
+    }
+    drawFooter(grid, page, 'clues', { label: '[back] Back', action: closeStory });
+}
+
+function drawMilestones(body) {
+    const m = metrics();
+    const { story } = player;
     const on = story.mode === 'story';
-    const inner = drawPanel(620 * m.k, 560 * m.k);
-    const area = drawHeader('Story', `${Object.keys(story.milestones).length} of ${STORY_MILESTONES.length} milestones`, inner);
-    const foot = area.y + area.h - m.btn;
-    const body = { ...area, h: area.h - m.btn - m.gap };
+    const wide = min(body.w, 680 * m.k);
+    body = { x: body.x + (body.w - wide) / 2, y: body.y, w: wide, h: body.h };
+    drawCard(body, [...UI.surface, 245]);
+    body = { x: body.x + m.pad, y: body.y + 4, w: body.w - m.pad * 2, h: body.h - 8 };
     const cols = body.h < STORY_MILESTONES.length * 21 * m.k && !m.portrait ? 2 : 1; // Short windows
     const art = m.portrait ? { ...body, h: body.h * 0.28 } : { ...body, w: body.w * (cols > 1 ? 0.18 : 0.36) };
     drawPerson('earl', art, false);
@@ -9258,22 +9630,20 @@ function drawStoryScreen() {
         fill(...(got ? UI.ink : UI.soft));
         fitText(`${name}${got && day !== null && cols === 1 ? ` • Day ${day}` : ''}`, x + size + 8 * m.k, y, colW - size - 8 * m.k, min(15 * m.k, rowH * 0.62));
     });
-    const w = (area.w - m.gap * 2) / 3;
-    const add = (i, label, action, look, id) => buttons.push(new Button(area.x + i * (w + m.gap), foot, w, m.btn, label, action, look, id));
+    const f = footerArea(), w = (f.w - m.gap * 2) / 3;
+    const row = [];
+    const add = (label, action, look, id) => row.push(new Button(f.x + row.length * (w + m.gap), f.y, w, f.h, label, action, look, id));
     const touring = story.step !== null;
-    add(0, '[back] Back', () => {
-        playButtonSFX('close');
-        gameState = 'paused';
-    }, 'quiet', 'escape');
-    add(1, on ? 'Earl talks: On' : 'Earl talks: Off', () => {
+    add('[back] Back', closeStory, 'quiet', 'escape');
+    add(on ? 'Earl talks: On' : 'Earl talks: Off', () => {
         playButtonSFX();
         story.mode = on ? 'free' : 'story';
         story.last = today();
         storyTalk = null;
         checkpoint();
     }, 'quiet', 'story-mode');
-    buttons[1].selected = on;
-    add(2, touring ? '[next] Skip tour' : talkedTour() ? '[recent] Replay tour' : '[play] Take the tour', () => {
+    row[1].selected = on;
+    add(touring ? '[next] Skip tour' : talkedTour() ? '[recent] Replay tour' : '[play] Take the tour', () => {
         playButtonSFX('confirm');
         if (touring) return endTour(false);
         startTour(true);
@@ -9281,8 +9651,7 @@ function drawStoryScreen() {
         gameState = 'growing';
         checkpoint();
     }, 'primary', 'story-tour');
-    matchButtons(buttons);
-    pop();
+    buttons.push(...matchButtons(row));
 }
 const talkedTour = () => player.story.milestones.tour !== undefined;
 
@@ -9295,6 +9664,18 @@ function savedStory(from, stats, day) {
     if (from.mode === 'story') story.mode = 'story';
     if (TOUR.some(step => step.id === from.step)) Object.assign(story, { step: from.step, replay: from.replay === true });
     if (Array.isArray(from.seen)) story.seen = STORY_TALKS.map(talk => talk.id).filter(id => from.seen.includes(id));
+    // Before there was a campaign. Whoever was past the start has its opening to look back on, and
+    // whoever had met Qiao has what led to him. Nobody is made to sit through it.
+    if (!object(from.clues)) {
+        const had = [...((story.mode === 'story' || story.seen.length) && story.step !== 'hello' ? ['prologue', 'hired'] : []),
+            ...(story.seen.includes('rival') ? ['carton', 'nina', 'trent'] : [])];
+        story.seen = STORY_TALKS.map(talk => talk.id).filter(id => story.seen.includes(id) || had.includes(id));
+    }
+    for (let { id, clue } of STORY_TALKS) {
+        if (!clue || !story.seen.includes(id)) continue;
+        const found = object(from.clues) ? from.clues[clue] : null;
+        story.clues[clue] = Number.isFinite(found) ? floor(constrain(found, 0, day)) : null;
+    }
     for (let { id, ask } of STORY_TALKS) if (ask && object(from.choices) && ['push', 'agree'].includes(from.choices[id])) story.choices[id] = from.choices[id];
     for (let { id, stat } of STORY_MILESTONES) {
         const when = object(from.milestones) ? from.milestones[id] : undefined;
@@ -10177,7 +10558,7 @@ function drawFrame() {
 
     countTicks();
     // Only update game time if not paused
-    if (!gamePaused && !modal) {
+    if (!gamePaused && !modal && gameState !== 'scene') {
         if (PLAY_STATES.includes(gameState)) progressSaved = false;
         for (let i = 0; i < frameTicks; i++) {
             advanceClock();
@@ -10204,6 +10585,8 @@ function drawFrame() {
         drawTitleScreen();
     } else if (gameState === 'modeSelect') {
         drawModeSelect();
+    } else if (gameState === 'scene') {
+        drawSceneScreen();
     } else if (gameState === 'story') {
         drawStoryScreen();
     } else if (gameState === 'strainSelect') {
@@ -10234,7 +10617,7 @@ function drawFrame() {
         drawSeedSelectScreen();
     }
 
-    displayNotifications();
+    if (gameState !== 'scene') displayNotifications(); // They wait
 
     // Display buttons
     markStoryTarget();
@@ -10283,7 +10666,7 @@ function drawTransition() {
 const REPEAT_MS = 300; // Presses closer together than this are repeats
 const REPEAT_REACH = 40; // As are taps this close together
 const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
-const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$|^story-(next|push|agree)$/; // Ids of controls that spend or use something up
+const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$|^(story|scene)-(next|push|agree)$/; // Ids of controls that spend or use something up
 const LAYOUT_CHANGES = /^(sell|part)-\d+$|^sale-commit$|^escape$|^retry$/; // These put other controls under the finger
 let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
 
@@ -12854,6 +13237,8 @@ function drawPauseMenu() {
         }],
         ['story', '[select] Story', 'secondary', () => {
             playButtonSFX();
+            storyTab = player.story.mode === 'story' ? 'chapters' : 'progress';
+            pageAnchors.chapters = max(0, CHAPTERS.findIndex(chapter => !chapterOver(chapter)));
             gameState = 'story';
         }],
         ['achievements', '[achievements] Achievements', 'secondary', () => openAchievements('paused')],

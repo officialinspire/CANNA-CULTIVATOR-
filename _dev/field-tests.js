@@ -11,7 +11,8 @@
     // Shows a talk without saving that it was heard
     const talk = id => () => {
         const entry = STORY_TALKS.find(talk => talk.id === id);
-        openStoryDialog(entry, () => {});
+        if (entry.cards) openScene(entry, true);
+        else openStoryDialog(entry, () => {});
         return '';
     };
     const tests = {
@@ -29,7 +30,12 @@
         Goat: event('animal', 'goat'),
         Deer: event('animal', 'deer'),
         Meteor: () => growLocation !== 'outdoor' ? 'move outdoors first' : landMeteor() ? '' : 'one has landed in this run already',
-        'Qiao intro': talk('rival'),
+        Prologue: talk('prologue'),
+        'Empty hooks': talk('hired'),
+        'Half-price box': talk('carton'),
+        Nina: talk('nina'),
+        Trent: talk('trent'),
+        'Qiao found': talk('rival'),
         'Qiao quality': talk('rival-quality'),
         'Qiao order': talk('rival-order'),
         'Qiao rare': talk('rival-rare'),

@@ -9,18 +9,32 @@
   "story": {
     "earl": "story/earl-cornbread.webp",
     "warehouse": "story/third-wave-warehouse.webp",
-    "regulars": {
-      "image": "story/market-regulars.webp",
+    "people": [
+      {
+        "image": "story/market-regulars.webp",
+        "columns": 2,
+        "cellWidth": 512,
+        "cellHeight": 512,
+        "frames": ["sunny", "darnell", "marty", "june"]
+      },
+      {
+        "image": "story/market-regulars-extra.webp",
+        "columns": 2,
+        "cellWidth": 640,
+        "cellHeight": 640,
+        "frames": ["nina", "trent"]
+      }
+    ],
+    "scenes": {
+      "prologue": { "image": "story/black-spruce-prologue.webp", "columns": 2, "rows": 2 },
+      "carton": { "image": "story/half-price-box-cards.webp", "columns": 2, "rows": 2 }
+    },
+    "menu": "story/black-spruce-story-menu.webp",
+    "icons": {
+      "image": "story/story-icons-atlas.webp",
       "columns": 2,
-      "rows": 2,
-      "cellWidth": 512,
-      "cellHeight": 512,
-      "frames": [
-        "sunny",
-        "darnell",
-        "marty",
-        "june"
-      ]
+      "cell": 256,
+      "frames": ["handshake", "clipboard", "gauge", "carton", "meteor", "folder"]
     }
   },
   "visitors": {
