@@ -82,8 +82,7 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 - One roll per in-game day, only while you are in the field with something growing. Nothing is rolled in the store, the Lab, a menu or the barn
 - The first **20 days** outdoors in a new game are safe, and so are the **10 days** after any mishap. After a raid there are no raids for **60 days**
 - Never more than one plant at a time, never a seedling, and never on a frosty day. A theft or a raid never takes your last plant
-- What happens is settled and saved at once. The scene that follows only shows it, and you can go on tending the other plants meanwhile. With reduced motion on it is a still picture
-- Each one has its own scene, a message and an entry in the Field Journal
+- Each one has its own scene, a message and an entry in the Field Journal. The scene only shows what has happened, so you can go on tending the other plants. With reduced motion on it is a still picture
 - What happens is settled and saved at once. The dice come from the run and the day, so loading the game again never rolls differently or charges twice
 
 ### Ladybug Guard (Outdoor)
