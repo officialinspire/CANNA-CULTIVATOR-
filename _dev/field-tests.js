@@ -4,9 +4,9 @@
     const weatherTo = (current, more) => {
         weather = { ...newWeather(), current, ...more };
     };
-    const event = kind => () => {
+    const event = (kind, who) => () => {
         mishapScene = null;
-        return startMishap(kind, Math.random) ? '' : 'needs older plants outdoors, and two for a theft or a raid';
+        return startMishap(kind, Math.random, who) ? '' : 'needs older plants outdoors, and two for a theft or a raid';
     };
     const tests = {
         'Fill field': () => {
@@ -20,7 +20,9 @@
                 plant.regrowBuds();
             });
         },
-        Goat: event('animal'),
+        Goat: event('animal', 'goat'),
+        Deer: event('animal', 'deer'),
+        Meteor: () => growLocation !== 'outdoor' ? 'move outdoors first' : landMeteor() ? '' : 'one has landed in this run already',
         Theft: event('theft'),
         Raid: event('raid'),
         Ladybug: () => ladybugVisit(Math.random) ? '' : 'needs a plant outdoors, and no ladybug there yet',
@@ -52,6 +54,6 @@
     setInterval(() => {
         if (typeof floor === 'undefined') return; // Still loading
         const { safe, raidSafe, rolled } = player.mishaps;
-        state.textContent = `Day ${today()}, ${skyPhase()}. Safe ${safe}, from raids ${raidSafe}, last roll day ${rolled}. ${state.dataset.said || ''}`;
+        state.textContent = `Day ${today()}, ${skyPhase()}. Safe ${safe}, from raids ${raidSafe}, last roll day ${rolled}. Meteor: night ${player.meteor.rolled}, landed ${player.meteor.landed ?? 'no'}, claimed ${player.meteor.claimed ?? 'no'}. ${state.dataset.said || ''}`;
     }, 300);
 })();
