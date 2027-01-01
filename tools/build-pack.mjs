@@ -28,14 +28,14 @@ JSON.parse(read(art[0]), (key, value) => {
 const files = [...new Set([
     'index.html', 'index.js', 'styles.css', 'manifest.webmanifest',
     'inspiresoftwareintro.mp4', ...art,
-    ...Object.entries(FOLDERS).flatMap(([dir, wanted]) => walk(dir).filter(path => wanted.test(path)))
+    ...Object.entries(FOLDERS).flatMap(([dir, wanted]) => walk(dir).filter(path => wanted.test(path) && (dir !== 'assets/music' || read('index.js').includes(path)))) // Tracks are large: only those the game plays
 ])].sort();
 
 // Every file the page, styles, script and app manifest name must be in the pack
 const named = [
     ...read('index.html').matchAll(/(?:src|href)="(?!https?:|#)([^"]+)"/g),
     ...read('styles.css').matchAll(/url\(([^)]+)\)/g),
-    ...read('index.js').matchAll(/['"]((?:assets\/)?[\w./-]+\.(?:mp3|mp4|webp|png|json|woff2))['"]/g),
+    ...[...read('index.js').matchAll(/(['"])((?:assets\/)?[\w./-]+\.(?:mp3|mp4|webp|png|json|woff2))\1/g)].map(match => match.slice(1)),
     ...read('manifest.webmanifest').matchAll(/"src": "([^"]+)"/g)
 ].map(match => match[1]).filter(path => path !== 'manifest.json');
 const lost = [...new Set(named)].filter(path => !files.includes(path));
@@ -73,7 +73,7 @@ if (problems.length) {
 const sha = data => createHash('sha256').update(data).digest('hex');
 const pack = Object.fromEntries(files.map(path => [path, [sha(readFileSync(path)), readFileSync(path).length]]));
 const version = sha(JSON.stringify(pack)).slice(0, 10);
-const listing = `{\n${files.map(path => `    '${path}': ['${pack[path][0]}', ${pack[path][1]}]`).join(',\n')}\n}`;
+const listing = `{\n${files.map(path => `    '${path.replace(/[\\']/g, '\\$&')}': ['${pack[path][0]}', ${pack[path][1]}]`).join(',\n')}\n}`;
 const before = read('sw.js');
 const after = before.replace(/\/\/ PACK START[\s\S]*?\/\/ PACK END/,
     `// PACK START\nconst VERSION = '${version}';\nconst PACK = ${listing};\n// PACK END`);

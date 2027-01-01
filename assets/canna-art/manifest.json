@@ -23,11 +23,20 @@
         "cellWidth": 640,
         "cellHeight": 640,
         "frames": ["nina", "trent"]
+      },
+      {
+        "image": "story/mrs-gray-backwoods.webp",
+        "columns": 1,
+        "cellWidth": 960,
+        "cellHeight": 960,
+        "frames": ["gray"]
       }
     ],
     "scenes": {
       "prologue": { "image": "story/black-spruce-prologue.webp", "columns": 2, "rows": 2 },
-      "carton": { "image": "story/half-price-box-cards.webp", "columns": 2, "rows": 2 }
+      "carton": { "image": "story/half-price-box-cards.webp", "columns": 2, "rows": 2 },
+      "meteor": { "image": "story/meteor-night-cards.webp", "columns": 2, "rows": 2 },
+      "reveal": { "image": "story/third-wave-reveal-cards.webp", "columns": 2, "rows": 2 }
     },
     "menu": "story/black-spruce-story-menu.webp",
     "icons": {
@@ -289,7 +298,7 @@
     {
       "name": "Meteor Haze",
       "id": "meteor-haze",
-      "card": "strains/meteor-haze-card.webp",
+      "card": "story/meteor-haze-card.webp",
       "badge": "strains/meteor-haze-badge.webp"
     }
   ],

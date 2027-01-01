@@ -36,7 +36,7 @@ const newPlayer = () => ({
 // Six regulars, all adults of 21 or more. Each has market orders of a kind of their own and one
 // signature assignment, a job, which is taken on this screen, runs until a day in the game and is
 // delivered to through the Market by the same sale as everything else. All of it is in player.plugs:
-// { buyers: { id: { met, favor, loyal, done, missed, job } }, recent, invite }. met, loyal, done, missed
+// { buyers: { id: { met, favor, loyal, done, missed, job } }, gray: the same, recent, invite }. met, loyal, done, missed
 // and invite are the day it happened, or null. Ids of buyers and jobs are saved, so never rename them.
 //
 // Favor: FAVOR.order for a buyer's whole market order, FAVOR.job for their job, and FAVOR.miss less for
@@ -45,6 +45,11 @@ const newPlayer = () => ({
 const FAVOR = { order: 1, job: 2, miss: 1, loyal: 3 };
 
 // days: how long a job stays open. then: what it asks for once the first part is in.
+// Mrs. Gray comes once all six are loyal, and is not one of them: she has no favor, and counts for no
+// loyalty. Her job is delivered to like the others. Once it is done she has again, over and over.
+const GRAY = { id: 'gray', hi: 'I buy quietly, and I don’t haggle.',
+    job: { id: 'gray-final', name: 'Hold the Market', kind: 'grade', quality: 90, size: 150, premium: 10, days: 30 },
+    again: { id: 'gray-standing', name: 'The Quiet Order', kind: 'grade', quality: 85, size: 100, premium: 6, days: 20 } };
 const PLUGS = [ // In the order their market orders come round
     { id: 'darnell', likes: 'Top grade. Starts low.', hi: 'My people ask questions. Especially the ones who still owe me money.',
         loyal: 'Full price. Don’t tell anybody I said that. I’ve got a reputation to keep low.',
@@ -676,7 +681,9 @@ const strainDatabase = {
     // === SECRET === (Found, never bred. Not shown or counted before that. See METEOR)
     'Meteor Haze': {
         color: [158, 112, 255],
-        growthRate: 0.8,
+        growthRate: 1.0,
+        speed: 2, // Lives through its whole life this many times as fast as any other, see growthSpeed()
+        frost: 0.95, // Resistance of its own, see frostResistance()
         potency: 96,
         price: 70,
         flowering: 72,
@@ -4097,10 +4104,13 @@ const FROST = {
     priceBonus: 5
 };
 
-// Share of frost damage a strain shrugs off. Easy strains are the hardiest.
+// Share of frost damage a strain shrugs off. Easy strains are the hardiest, but for one with its own.
 function frostResistance(strain) {
-    return { easy: 0.8, medium: 0.5 }[strainDatabase[strain].difficulty] || 0.3;
+    return strainDatabase[strain].frost || { easy: 0.8, medium: 0.5 }[strainDatabase[strain].difficulty] || 0.3;
 }
+
+// How many times as fast as normal a strain ages, grows and ripens. It still drinks and feeds by the clock.
+const growthSpeed = strain => strainDatabase[strain].speed || 1;
 
 // How much faster indoor plants gain height under the better lights. Taller plants yield more; the
 // time they take to ripen does not change.
@@ -5112,12 +5122,14 @@ function drawMishapLight(field) {
 // === METEOR ===
 // Once in a great while, a meteor comes down beyond the fence. Each night spent in the field gets one roll,
 // and the dice come from the run and the night, as for the mishaps, so a reload never rolls otherwise. After
-// it has landed there are no more rolls in that run. The landing is saved at once, and waits in the field and
+// it has landed there are no more rolls in that run. In Story it is not left to dice: it comes the night
+// after Sunny has asked about the cow pasture, see the meteor-night scene. From there on all is the same. The landing is saved at once, and waits in the field and
 // in the journal until the player goes to look. That gives the strain and one seed, together and once.
 const meteorWaits = (owner = player) => owner.meteor.landed !== null && owner.meteor.claimed === null;
 
 // Called every tick of the clock outdoors
 function updateMeteor() {
+    if (player.story.mode === 'story') return;
     const state = player.meteor;
     const night = floor(dayNightCycle / TWO_PI);
     if (state.landed !== null || night <= state.rolled || growLocation !== 'outdoor' || gameState !== 'growing' || skyPhase() !== 'night') return;
@@ -5126,10 +5138,12 @@ function updateMeteor() {
     if (textDice(`${runId}:meteor:${night}`)() < METEOR.chance) landMeteor();
 }
 
-function landMeteor() {
+// shown: a scene has shown it fall already, so the field only has what comes after
+function landMeteor(shown = false) {
     if (player.meteor.landed !== null) return false;
     player.meteor.landed = today();
-    meteorScene = { t: 0 };
+    if (!talked('meteor-night')) player.story.seen.push('meteor-night'); // Whoever saw it fall has the scene to look back on
+    meteorScene = shown && growLocation !== 'outdoor' ? null : { t: shown ? METEOR_BEATS.hit : 0 };
     logJournal({ kind: 'landing', strain: METEOR.strain });
     addNotification('[meteor] Something bright came down beyond the fence!', 'success', { about: 'meteor' });
     checkpoint();
@@ -5140,8 +5154,8 @@ function investigateMeteor() {
     if (!meteorWaits()) return;
     openModal({
         title: 'Beyond the fence', strain: METEOR.strain,
-        text: 'The grass is singed in a neat ring. In the middle sits a blue stone, still warm, and in a crack of it a seed that grows on no farm around here.',
-        rows: [['Secret strain', METEOR.strain], ['To take home', '1 seed']],
+        text: 'The grass is singed in a neat ring around a blue stone, still warm. Right beside it, where there was a seed in the ground, stands a purple sprout with frost on its leaves.',
+        rows: [['Secret strain', METEOR.strain], ['Grows', `${growthSpeed(METEOR.strain)}x normal speed`], ['Frost resistance', `${round(frostResistance(METEOR.strain) * 100)}%`], ['To take home', '1 sprouted seed']],
         cancel: '[back] Leave it', confirm: '[seeds] Take it home', cue: 'confirm', focusAfter: 'escape', run: claimMeteor
     });
 }
@@ -5154,8 +5168,9 @@ function claimMeteor() {
     if (!player.unlockedStrains.includes(strain)) player.unlockedStrains.push(strain);
     player.inventory.seeds.push({ strain, gender: null, quality: 1 });
     logJournal({ kind: 'meteor', strain });
+    reachMilestone('meteor');
     dropNotifications({ about: 'meteor', plant: null });
-    addNotification(`[ready] Secret strain found: ${strain}! You have its first seed`, 'success', { strain });
+    addNotification(`[ready] Secret strain found: ${strain}! You have its first sprouted seed`, 'success', { strain });
     recordAchievement(); // Saves the run
     return true;
 }
@@ -5197,7 +5212,7 @@ function craterGlow() {
     return !meteorScene || reducedMotion.matches ? 1 : smooth01((meteorScene.t - METEOR_BEATS.hit) / 0.5);
 }
 
-// On the land: the singed ring and the stone
+// On the land: the singed ring, the stone, and the sprout that comes up by it
 function drawCrater(p) {
     const glow = craterGlow();
     if (!glow) return;
@@ -5216,6 +5231,31 @@ function drawCrater(p) {
         ctx.beginPath();
         for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
         ctx.fill();
+    }
+    const up = !meteorScene || reducedMotion.matches ? 1 : smooth01((meteorScene.t - METEOR_BEATS.hit - 0.8) / 1.6);
+    if (up > 0) {
+        ctx.translate(-13, 2);
+        ctx.scale(up, up);
+        ctx.strokeStyle = 'rgb(126, 92, 190)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -12);
+        ctx.stroke();
+        for (let [y, turn, long] of [[-6, -1.25, 9], [-6, 1.25, 9], [-11, -0.8, 11], [-11, 0.8, 11], [-11, 0, 11]]) {
+            ctx.save();
+            ctx.translate(0, y);
+            ctx.rotate(turn);
+            ctx.fillStyle = 'rgb(168, 130, 255)';
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(-3.4, -long * 0.5, 0, -long);
+            ctx.quadraticCurveTo(3.4, -long * 0.5, 0, 0);
+            ctx.fill();
+            ctx.fillStyle = 'rgb(226, 240, 255)'; // Frost at its tip
+            discs(ctx, [[0, -long + 0.8, 0.9]]);
+            ctx.restore();
+        }
     }
     ctx.restore();
 }
@@ -5463,10 +5503,13 @@ class Plant {
     }
 
     update() {
-        if (!tourHolds(this)) this.age += timeSpeed;
-        
-        // Update growth stage - MUCH slower progression
-        this.stage = stageAt(this.strain, this.age);
+        // Age and growth stage - MUCH slower progression. Flowering builds buds, by the density of the strain
+        const speed = growthSpeed(this.strain);
+        for (let i = 0; i < speed; i++) {
+            if (!tourHolds(this)) this.age += timeSpeed;
+            this.stage = stageAt(this.strain, this.age);
+            if (this.stage === 'flowering') this.budAt(this.age);
+        }
 
         // Growth - slower and more observable
         if (this.health > 50 && this.stage !== 'harvest') {
@@ -5474,12 +5517,9 @@ class Plant {
             if (this.stage === 'vegetative') growthRate *= 1.5;
             if (this.stage !== 'flowering' && wellFed(this, 'nitrogen')) growthRate *= FEED_ROLE.leaf;
             if (this.location === 'indoor' && player.inventory.lights.power >= 150) growthRate *= LIGHT_BOOST;
-            this.height += growthRate * 0.05 * timeSpeed;
+            this.height += growthRate * speed * 0.05 * timeSpeed;
             this.width = this.height * 0.4;
         }
-
-        // Generate buds during flowering - slower, density varies by strain
-        if (this.stage === 'flowering') this.budAt(this.age);
 
         // Nutrient depletion - much slower
         this.nutrients.nitrogen = max(0, this.nutrients.nitrogen - 0.03 * timeSpeed);
@@ -7195,14 +7235,15 @@ function heldFieldMusic() {
 }
 
 function musicForScreen() {
-    if (gameState === 'openingCredits') return null; // The intro has its own sound
+    const screen = gameState === 'scene' && scene ? scene.back : gameState; // A scene has the music of the place it opened over
+    if (screen === 'openingCredits') return null; // The intro has its own sound
     // Time holds while paused, and so does the track
-    if (['growing', 'seedSelect', 'paused', 'photo', 'trim'].includes(gameState)) return heldFieldMusic();
-    if (gameState === 'titleScreen') {
+    if (['growing', 'seedSelect', 'paused', 'photo', 'trim'].includes(screen)) return heldFieldMusic();
+    if (screen === 'titleScreen') {
         fieldTrack = null; // The next game chooses afresh
         return 'title';
     }
-    if (['modeSelect', 'strainSelect', 'strainList', 'hybridization', 'shop'].includes(gameState)) {
+    if (['modeSelect', 'strainSelect', 'strainList', 'hybridization', 'shop'].includes(screen)) {
         if (fieldTrack) fieldTrack.heard = min(fieldTrack.heard, MUSIC_HOLD_MS - MUSIC_BACK_MS);
         return 'menus';
     }
@@ -7465,8 +7506,8 @@ const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
 // 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story.
-// 8: no meteor, and animals were all goats
-const SAVE_VERSION = 12;
+// 8: no meteor, and animals were all goats. 11: no Plugs. 12: no Mrs. Gray, and no scenes for the meteor
+const SAVE_VERSION = 13;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -7607,7 +7648,7 @@ function normalizeSave(data, raw) {
     const isNew = !object(from.achievements);
     if (!isNew) owner.achievements = from.achievements;
     owner.achievements = achievementRecord(owner, grown.length);
-    owner.story = savedStory(from.story, owner.achievements.stats, floor(now / DAY_TICKS));
+    owner.story = savedStory(from.story, owner.achievements.stats, floor(now / DAY_TICKS), owner.meteor);
     const sky = data.weather;
     const calm = newWeather();
     const version = Number.isFinite(data.version) ? data.version : 1;
@@ -8648,6 +8689,7 @@ const CAST = {
     marty: { name: 'Marty', title: 'Marty, Lamplight Smokes', mark: 'M' },
     nina: { name: 'Nina', title: 'Nina Pike, Depot Street', card: 'Nina Pike', mark: 'N' },
     trent: { name: 'Trent', title: 'Trent, 22, “people ask”', mark: 'T' },
+    gray: { name: 'Mrs. Gray', title: 'Mrs. Gray', mark: 'G' },
     hand: { name: 'You', title: 'You, the farmhand', mark: 'You' },
     june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J' },
     kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?' }
@@ -8672,7 +8714,9 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
     { id: 'quality', name: 'Quality: a sale to Darnell or Nina', icon: 'quality' },
     { id: 'reliable', name: 'Reliable: filled a whole order', icon: 'order', stat: 'ordersFilled' },
     { id: 'rare', name: 'Rare: sold a strain of your own', icon: 'plant' },
-    { id: 'market', name: 'Won the town back', icon: 'buyer' }
+    { id: 'market', name: 'Won the town back', icon: 'buyer' },
+    { id: 'meteor', name: 'Found what fell', icon: 'meteor' },
+    { id: 'finale', name: 'Held the market', icon: 'done' }
 ];
 
 // --- The campaign: Black Spruce Hollow ---
@@ -8764,6 +8808,52 @@ const SCENES = {
         card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.'),
         card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
         card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.')
+    ],
+    // Earl is out there on account of Sunny's question. The stone comes down by a seed he put in himself.
+    meteorNight: [
+        card('meteor', 0, null, 'Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture.'),
+        card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'),
+        card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'),
+        { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true },
+        card('meteor', 1, 'earl', 'That ain’t a plane.'),
+        card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'),
+        card('meteor', 2, 'earl', 'That’s right where I put my seed.'),
+        card('meteor', 2, 'hand', 'It’s still glowing. One of us ought to go and look.')
+    ],
+    meteorSprout: [
+        card('meteor', 3, null, 'The stone was blue, and still warm. Beside it, where the seed had gone in, stood a sprout. It was purple, and it had frost on it.'),
+        card('meteor', 3, 'earl', 'That was an ordinary seed. I know, because I’m the one who paid ordinary for it.'),
+        card('meteor', 3, 'hand', 'It was a satellite, Earl. Some piece of one. And seeds come up. It’s what they do.'),
+        card('meteor', 3, 'earl', 'I’m not saying aliens. I’m saying I built that hill out of mashed potatoes at supper, and I couldn’t tell you why.'),
+        card('meteor', 3, 'earl', 'If it comes back and plays us five notes, you’re answering it. Now get her in a tray. I think she’s growing while we stand here.')
+    ],
+    // Third Wave is a made-up network. It is a name on paperwork and never a people: nobody in here says otherwise.
+    gray: [
+        card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'),
+        card('reveal', 0, 'hand', 'Is that the buyer?'),
+        card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.'),
+        card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
+        card(null, 0, 'gray', 'I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later.'),
+        card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'),
+        card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.'),
+        card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.'),
+        card('reveal', 3, 'hand', 'So every half-price box...'),
+        card('reveal', 3, 'gray', 'Helped pay for something worse. Yes.'),
+        card(null, 0, 'nina', 'I signed for those boxes.'),
+        card('reveal', 3, 'gray', 'You also told these two about Fridays, Ms. Pike. That’s how we found the van.'),
+        card('reveal', 3, 'earl', 'And here I’d been thinking the man was just bad at math.'),
+        card('reveal', 3, 'gray', 'The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again.'),
+        card('reveal', 3, 'gray', 'So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.')
+    ],
+    epilogue: [
+        card('reveal', 0, null, 'The wagon was in the lane again at sundown. It left a good deal lower on its springs.'),
+        card('reveal', 1, 'gray', 'It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work.'),
+        card('reveal', 2, 'gray', 'The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
+        card('reveal', 3, 'hand', 'And Qiao?'),
+        card('reveal', 3, 'gray', 'Talking. He kept very good notes.'),
+        card('prologue', 1, null, 'The hooks by the barn door filled up. Nobody in town has asked for a half-price box since.'),
+        card('prologue', 1, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
+        card('prologue', 1, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
     ]
 };
 
@@ -8771,10 +8861,12 @@ const CLUES = [
     { id: 'carton', name: 'The half-price box', icon: 'carton', text: 'Plain white takeout carton, three green waves in a ring. It isn’t Mrs. Lin’s: hers have a rooster.' },
     { id: 'nina', name: 'Nina’s Fridays', icon: 'handshake', text: 'The same mark. A van every Friday. The whole shelf, cash up front, and no name.' },
     { id: 'trent', name: 'Trent’s arithmetic', icon: 'gauge', text: 'The same box. A tall man in a long black coat, with glasses and a clipboard. He loses money on every sale.' },
-    { id: 'warehouse', name: 'Behind the rail yard', icon: 'clipboard', text: 'The coat, the clipboard, and a wall of those cartons. Third Wave on the van, Qiao Ren on the lease.' }
+    { id: 'warehouse', name: 'Behind the rail yard', icon: 'clipboard', text: 'The coat, the clipboard, and a wall of those cartons. Third Wave on the van, Qiao Ren on the lease.' },
+    { id: 'dossier', name: 'Mrs. Gray’s dossier', icon: 'folder', text: 'Qiao’s warehouse is one front of many. Third Wave is a terrorist network that hides behind companies and bought officials.' }
 ];
 
-// A chapter is over once all its scenes have been seen. hint: what brings on the next one.
+// A chapter is over once all its scenes have been seen. hint: what brings on the next one. side: when one
+// that stands beside the others opens, as they do not wait for it.
 const talkFirst = () => player.story.mode === 'story' ? 'Waiting in the field' : 'Turn Earl’s talk on, under Milestones';
 const CHAPTERS = [
     { name: 'Black Spruce Hollow', scenes: ['prologue'], about: 'How Earl came home, and what he did about it.', hint: talkFirst },
@@ -8783,12 +8875,15 @@ const CHAPTERS = [
     { name: 'Same Box Twice', scenes: ['nina', 'trent'], about: 'Two buyers who have seen the same man.',
         hint: () => `${talked('nina') ? 'Another buyer' : 'A buyer'} has seen that box. Make a sale, then open the Market another day` },
     { name: 'Third Wave', scenes: ['rival'], about: 'Where the boxes come from.', hint: () => 'The accounts agree. Give it a day or two in the field' },
+    { name: 'Out by the Cow Pasture', scenes: ['meteor-night', 'meteor-sprout'], about: 'What came down by the fence, and what came up beside it.', side: () => talked('carton'),
+        hint: () => meteorWaits() ? 'Go and look. Investigate, outdoors or in the Field Journal' : sunnyAsked() ? 'Be in the field or the barn at night' : 'Sunny has a question. Take his job, under The Plugs in the Market' },
     { name: 'Back at the Gate', scenes: ['rival-won'], about: 'The hooks fill up again.',
         hint: () => `Won back ${['quality', 'reliable', 'rare'].filter(reached).length} of 3: quality, a whole order, a strain of your own` },
-    { name: 'Who Pays for the Lamps', scenes: [], about: '', hint: () => 'Nobody knows yet. To be continued', locked: 'Locked' }
+    { name: 'Who Pays for the Lamps', scenes: ['gray', 'epilogue'], about: 'An old acquaintance, a dossier, and one more order.',
+        hint: () => talked('gray') ? `Mrs. Gray wants an order filled. ${GRAY.job.name}, under The Plugs` : player.plugs.invite !== null ? 'The invitation came. Give it a day, in the field' : `${PLUGS.filter(({ id }) => plugOf(id).loyal !== null).length} of ${PLUGS.length} Plugs are loyal. Somebody is counting` }
 ];
 const chapterOver = ({ scenes }) => scenes.length > 0 && scenes.every(talked);
-SCENES['rival-won'] = SCENES.won; // By the id of its talk, for the chapter's picture
+Object.assign(SCENES, { 'rival-won': SCENES.won, 'meteor-night': SCENES.meteorNight }); // By the id of its talk, for the chapter's picture
 
 // --- The tour ---
 // A step with does is over once that has really happened, see storyDid(). Until then its control is
@@ -8921,7 +9016,8 @@ function reachMilestone(id) {
 // --- One-time talks ---
 // The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
 // where: a screen it belongs to, other than the field. aim: as for the tour. plain: no answer to it
-// counts as telling Earl he was wrong. reach: the milestone that hearing it is.
+// counts as telling Earl he was wrong. reach: the milestone that hearing it is. then: what else comes of
+// it, once. now: does not wait for the rest. label: for the button that plays a scene again.
 const TALK_REST = 2;
 const lately = (kind, who) => player.journal.log.some(event => event.kind === kind && event.who === who && today() - event.day <= 2);
 const gear = (id, money, place = null) => {
@@ -8950,10 +9046,22 @@ const STORY_TALKS = [
     { id: 'nina', where: 'shop', when: () => atMarket() && stat('sales') > 1 && daysSinceClue('carton') > 0, clue: 'nina', cards: SCENES.nina },
     { id: 'trent', where: 'shop', when: () => atMarket() && stat('sales') > 2 && daysSinceClue('nina') > 0, clue: 'trent', cards: SCENES.trent },
 
+    { id: 'meteor-night', label: 'The night', now: true, when: () => sunnyAsked() && player.meteor.landed === null && skyPhase() === 'night', cards: SCENES.meteorNight, then: () => landMeteor(true) },
+    { id: 'meteor-sprout', label: 'The sprout', now: true, when: () => player.meteor.claimed !== null, cards: SCENES.meteorSprout },
+    { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', 'Six people who can’t agree on a light fixture agree on you. Somebody noticed.'] },
+    { id: 'gray', label: 'Mrs. Gray', when: () => player.plugs.invite !== null && today() > player.plugs.invite && talked('invite') && talked('rival-won'), clue: 'dossier', cards: SCENES.gray, then: () => { player.plugs.gray.met = today(); } },
+    { id: 'epilogue', label: 'Epilogue', now: true, reach: 'finale', when: () => player.plugs.gray.done !== null, cards: SCENES.epilogue },
+
     { id: 'goat', when: () => lately('animal'), lines: ['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.'] },
     { id: 'deer', when: () => lately('animal', 'deer'), lines: ['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.'] },
-    { id: 'meteor', when: () => meteorWaits() && growLocation === 'outdoor', aim: () => ['meteor'], lines: ['I saw that too. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we’re closed.'] },
+    { id: 'meteor', when: () => meteorWaits(), aim: () => [growLocation === 'outdoor' ? 'meteor' : 'escape'], lines: () => growLocation === 'indoor' ? ['It’s still glowing out past the fence. Open the Field Journal, in the Pause menu, and press Investigate. I’ll mind the barn.'] : ['It’s still glowing out there. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we’re closed.'] },
     { id: 'meteor-haze', when: () => player.meteor.claimed !== null, lines: ['Meteor Haze. All right. That name’s earned.'] },
+    { id: 'haze-grown', when: () => player.harvestedWeed.some(({ strain }) => strain === METEOR.strain), lines: [
+        says('hand', 'I still say it was a satellite. But I kept a tally, Earl. She was ripe in half the time of anything else we grow, and the cold barely touches her.'), 'Satellites don’t do that.'] },
+    { id: 'haze-buyers', where: 'shop', when: () => atMarket() && plugOf('sunny').met !== null && player.harvestedWeed.some(({ strain }) => strain === METEOR.strain), lines: () => [
+        says('sunny', 'It fell out of the sky? I believe you, Earl.'), 'That’s what worries me.',
+        ...(plugOf('nina').met !== null && talked('nina') ? [says('nina', 'I don’t believe a word of it. But my lab ran it twice, because they didn’t believe the potency either.')] : []),
+        ...(plugOf('marty').met !== null ? [says('marty', 'Sky, truck, I don’t care what it fell off. I can see the buds from here.')] : [])] },
     { id: 'theft', when: () => lately('theft'), lines: ['Took the plant and left a seed. That’s either a thief with manners or one in a hurry.', 'I already had three neighbours tried and sentenced before breakfast. Cat talked me down.'] },
     { id: 'raid', when: () => lately('raid'), lines: ['Well. Sit a minute. Sirens still put my back against a wall before I know I’ve stood up.', 'It passes. It always passes. Then you plant again, because the trays don’t care what kind of day you had.'] },
     { id: 'ladybug', when: () => anyPlant(isGuarded), lines: ['Leave that little red one alone. She’s the only help around here that works for lunch.'] },
@@ -9020,7 +9128,8 @@ const STORY_TALKS = [
     jobTalk('marty', ['A hundred and twenty grams, nothing fancy. Nina sells one gram in a box with a magnet in it. You know what mine comes in? A bag. It closes.']),
     jobTalk('nina', ['My usual supplier is short, and I have eighty grams of empty shelf. Indoor, ninety percent, and I do check.', 'Marty checks his by holding it up to the window. You should see the window.']),
     jobTalk('trent', ['Okay, headline number: one hundred grams. One strain, consistent quality, ten days. Guidance is firm.', says('earl', 'What happens if it’s late?'), 'We’d have to restate the semester.']),
-    { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', 'Six people who can’t agree on a light fixture agree on you. Somebody noticed.'] },
+
+    { id: 'gray-order', when: () => talked('gray') && plugOf('gray').done === null, aim: () => ['shop'], lines: () => [`Her order’s in the Market, with The Plugs. ${GRAY.job.size} grams at ${GRAY.job.quality}% or better. I’ve done harder things for worse company.`] },
 
     { id: 'cat', when: () => growLocation === 'indoor' && today() >= 14, lines: ['Cat’s on the payroll. Mice, mostly. She’s behind on her paperwork.'] },
     { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: ['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'Now I just listen. Plants like it too.'] },
@@ -9040,6 +9149,8 @@ const STORY_TALKS = [
             'I’ve been wrong about everybody this year. Next time, tap on the wall, would you? I can take it.'] }
 ];
 const talked = id => player.story.seen.includes(id);
+// He has, once his job is taken
+const sunnyAsked = () => talked('job-sunny') || !!plugOf('sunny').job || plugOf('sunny').done !== null;
 
 // A talk or a scene counts once, however it ended and however often it is seen after that
 function finishTalk(talk) {
@@ -9047,6 +9158,7 @@ function finishTalk(talk) {
         player.story.seen.push(talk.id);
         if (talk.clue) player.story.clues[talk.clue] = today();
         if (talk.reach) reachMilestone(talk.reach);
+        if (talk.then) talk.then();
     }
     player.story.last = today();
     storyTalk = null;
@@ -9055,7 +9167,7 @@ function finishTalk(talk) {
 }
 
 const linesOf = entry => typeof entry.lines === 'function' ? entry.lines() : entry.lines;
-const nextTalk = () => STORY_TALKS.find(talk => !talked(talk.id) && (talk.where || 'growing') === gameState && talk.when());
+const nextTalk = (resting = false) => STORY_TALKS.find(talk => !talked(talk.id) && (talk.now || !resting) && (talk.where || 'growing') === gameState && talk.when());
 
 // --- Cutscenes ---
 // The player for SCENES: one screen, which holds the game still behind it. Going through a scene and
@@ -9109,7 +9221,8 @@ function closeScene() {
 }
 
 // A card's picture, filling box, which is 16 by 9
-function drawScenePicture({ art, by }, box) {
+// since: milliseconds it has been on show, for one with a streak: the meteor crosses its sky, once
+function drawScenePicture({ art, by, streak }, box, since = null) {
     const from = art && sceneArt[art[0]];
     const ctx = drawingContext;
     ctx.save();
@@ -9121,6 +9234,17 @@ function drawScenePicture({ art, by }, box) {
         const edge = 3, tall = min(h, w * 9 / 16); // Clear of the lines between cells
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(from.img, art[1] % from.columns * w + edge, floor(art[1] / from.columns) * h + edge + (h - tall) * 0.15, w - edge * 2, tall - edge * 2, box.x, box.y, box.w, box.h);
+        if (streak && since !== null && meteorArt) {
+            const along = reducedMotion.matches ? 0.5 : since / 2200;
+            const long = box.w * 0.3, s = long / 512;
+            if (along < 1) {
+                ctx.globalAlpha *= constrain((1 - along) * 5, 0, 1); // Gone behind the trees
+                ctx.translate(box.x + box.w * lerp(1.15, 0.56, along), box.y + box.h * lerp(-0.1, 0.38, along));
+                ctx.scale(-1, 1);
+                ctx.rotate(atan2(0.48 * box.h, 0.59 * box.w) - 0.74); // The picture falls at this slope
+                ctx.drawImage(meteorArt, -395 * s, -375 * s, long, long);
+            }
+        }
     } else {
         ctx.fillStyle = rgbCss(UI.raised, 1);
         ctx.fillRect(box.x, box.y, box.w, box.h);
@@ -9154,7 +9278,7 @@ function drawSceneScreen() {
     const moved = !before || place(before) !== place(now);
     if (moved && fresh < 1 && before) drawScenePicture(before, pic);
     drawingContext.globalAlpha = moved ? fresh : 1;
-    drawScenePicture(now, pic);
+    drawScenePicture(now, pic, millis() - scene.shownAt);
     drawingContext.globalAlpha = fresh;
     let top = words.y;
     if (now.by) {
@@ -9213,8 +9337,7 @@ function updateStory() {
         return;
     }
     if (story.mode !== 'story' || storyTalk) return;
-    if (gameState === 'growing' && today() - story.last < TALK_REST) return;
-    const talk = nextTalk();
+    const talk = nextTalk(gameState === 'growing' && today() - story.last < TALK_REST);
     if (gameState === 'shop' && storeTab === 'sell') helloDue = false;
     if (!talk) return;
     if (talk.cards) openScene(talk);
@@ -9393,7 +9516,7 @@ function loadStoryArt({ earl, warehouse, people, scenes, menu, icons }) {
         castArt.lamps = { whole: part(0.335, 0.13, 0.28, 336), face: part(0.345, 0.175, 0.16, 192) };
         castArt.boxes = { whole: part(0.04, 0.15, 0.32, 384), face: part(0.15, 0.15, 0.18, 192) };
     });
-    for (const { image, columns, cellWidth: w, cellHeight: h, frames } of people || []) load(image, cut => {
+    for (const { image, columns, cellWidth: w, cellHeight: h, frames } of people || []) load(image, cut => { // gray has a sheet to herself
         frames.forEach((who, i) => {
             const [x, y, size] = PEOPLE_FACES[who] || [0, 0, 1];
             const left = i % columns * w, top = floor(i / columns) * h;
@@ -9410,7 +9533,7 @@ function loadStoryArt({ earl, warehouse, people, scenes, menu, icons }) {
         storyIcons[name] = cut(i % icons.columns * icons.cell, floor(i / icons.columns) * icons.cell, icons.cell, icons.cell, 128);
     }));
 }
-const PEOPLE_FACES = { nina: [0.1, 0.02, 0.66], trent: [0.12, 0.01, 0.62],  sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
+const PEOPLE_FACES = { gray: [0.2, 0.0, 0.5], nina: [0.1, 0.02, 0.66], trent: [0.12, 0.01, 0.62],  sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
 
 // What comes to the field from outside: an atlas cut into its cells
 function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
@@ -9599,13 +9722,13 @@ function closeStory() {
 
 function drawChapters(area) {
     const m = metrics();
-    const now = CHAPTERS.findIndex(chapter => !chapterOver(chapter));
+    const now = CHAPTERS.findIndex(chapter => !chapter.side && !chapterOver(chapter));
     const grid = gridLayout(area, CHAPTERS.length, min(262 * m.k, area.w), 112 * m.k, 420 * m.k, 190 * m.k);
     const { page, items } = pageOf('chapters', CHAPTERS.length, grid);
     for (let { index, cell: r } of items) {
         const chapter = CHAPTERS[index];
         const ready = chapter.scenes.filter(talked), over = chapterOver(chapter);
-        const open = ready.length > 0 || index === now;
+        const open = ready.length > 0 || index === now || (!!chapter.side && chapter.side());
         const inset = 7 * m.k;
         drawCard(r, [...UI.surface, 245], index === now ? UI.amber : UI.edge, index === now ? 2 : 1.5);
         const top = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 - (ready.length ? m.btn + 5 : 0) };
@@ -9627,10 +9750,10 @@ function drawChapters(area) {
         fitText(`${index + 1}. ${open ? chapter.name : '???'}`, x, top.y + nameH / 2, w, min(16 * m.k, nameH * 0.8));
         textStyle(NORMAL);
         fill(...UI.soft);
-        fitParagraph(over ? chapter.about : open ? chapter.hint() : chapter.locked || 'Locked', { x, y: top.y + nameH, w, h: top.h - nameH }, 13.5 * m.k, 9, LEFT);
+        fitParagraph(over ? chapter.about : open ? chapter.hint() : 'Locked', { x, y: top.y + nameH, w, h: top.h - nameH }, 13.5 * m.k, 9, LEFT);
         const bw = (r.w - inset * 2 - m.gap * (ready.length - 1)) / max(1, ready.length);
         buttons.push(...matchButtons(ready.map((id, i) => new Button(r.x + inset + i * (bw + m.gap), r.y + r.h - inset - m.btn, bw, m.btn,
-            `[play] ${ready.length > 1 ? CAST[id].name : 'Play scene'}`, () => {
+            `[play] ${ready.length > 1 ? STORY_TALKS.find(talk => talk.id === id).label || CAST[id].name : 'Play scene'}`, () => {
                 playButtonSFX('confirm');
                 openScene(STORY_TALKS.find(talk => talk.id === id), true);
             }, 'secondary', 'scene-' + id))));
@@ -9716,7 +9839,7 @@ const talkedTour = () => player.story.milestones.tour !== undefined;
 
 // --- Saves ---
 // A complete story from a save. One from before there was a story is a Free Grow game.
-function savedStory(from, stats, day) {
+function savedStory(from, stats, day, meteor) {
     const story = newStory();
     const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     if (!object(from)) from = {};
@@ -9730,6 +9853,10 @@ function savedStory(from, stats, day) {
             ...(story.seen.includes('rival') ? ['carton', 'nina', 'trent'] : [])];
         story.seen = STORY_TALKS.map(talk => talk.id).filter(id => story.seen.includes(id) || had.includes(id));
     }
+    // The meteor was there before its scenes were
+    const fell = [...(meteor.landed !== null ? ['meteor-night'] : []), ...(story.seen.includes('meteor-haze') ? ['meteor-sprout'] : [])];
+    story.seen.push(...fell.filter(id => !story.seen.includes(id)));
+    if (meteor.claimed !== null) story.milestones.meteor = meteor.claimed;
     for (let { id, clue } of STORY_TALKS) {
         if (!clue || !story.seen.includes(id)) continue;
         const found = object(from.clues) ? from.clues[clue] : null;
@@ -9906,7 +10033,11 @@ function frostPotency(potency, frostPlus) {
 }
 
 function strainFacts(name, frostPlus) {
-    const d = strainDatabase[name];
+    const d = strainDatabase[name], speed = growthSpeed(name);
+    if (speed > 1) return [ // What sets it apart comes first
+        `Growth: ${speed}x speed`, `Frost: ${round(frostResistance(name) * 100)}% resist`, `Value: $${d.price + (frostPlus ? FROST.priceBonus : 0)}/g`, `Potency: ${frostPotency(d.potency, frostPlus)}%`,
+        `Rarity: ${d.rarity}`, `Skill: ${d.difficulty}`, `Flower: ${round(d.flowering / speed)}d`, `Buds: ${d.budDensity}`
+    ];
     return [
         `Potency: ${frostPotency(d.potency, frostPlus)}%`, `Rarity: ${d.rarity}`, `Skill: ${d.difficulty}`, `Value: $${d.price + (frostPlus ? FROST.priceBonus : 0)}/g`,
         `Growth: ${d.growthRate}x`, `Flower: ${d.flowering}d`, `Leaf: ${d.leafShape}`, `Buds: ${d.budDensity}`
@@ -11547,7 +11678,12 @@ function plantStats(plant) {
             { id: 'warm', icon: 'frost', name: 'Damage', value: percent(plant.frostDamage), over: true },
             { icon: 'resist', name: 'Resist', value: percent(frostResistance(plant.strain) * 100) });
     }
-    others.push({ icon: 'height', name: 'Height', value: `${floor(plant.height)}cm` }, { icon: 'recent', name: 'Age', value: `${floor(plant.age / 30)}d` });
+    const speed = growthSpeed(plant.strain);
+    if (speed > 1) { // Its two traits, wherever it grows
+        if (plant.location !== 'outdoor') others.push({ icon: 'resist', name: 'Resist', value: percent(frostResistance(plant.strain) * 100) });
+        others.push({ icon: 'next', name: 'Growth', value: `${speed}x` });
+    }
+    others.push({ icon: 'height', name: 'Height', value: `${floor(plant.height)}cm` }, { icon: 'recent', name: 'Age', value: `${floor(plant.age / 30 / speed)}d` });
 
     const lack = plantLack(plant);
     const change = recentChange(plant);
@@ -12162,7 +12298,11 @@ function drawPlantDetails(plant, r) {
     fill(...UI.soft);
     textAlign(LEFT, CENTER);
     const stage = plant.stage === 'harvest' ? `[ready] Ready${head.w < 160 * m.k ? '' : ' to harvest'}` : `${plant.stage[0].toUpperCase()}${plant.stage.slice(1)}`;
-    fitText(stage + (plant.stage === 'harvest' ? '' : ` • ${plantProgress(plant)}%`), x, head.y + head.h * 0.82, textW, 13 * m.k);
+    const now = stage + (plant.stage === 'harvest' ? '' : ` • ${plantProgress(plant)}%`);
+    const speed = growthSpeed(plant.strain); // Its two traits are under the stats, and the one that shows is here too, if there is room
+    textSize(9);
+    const shown = (speed > 1 ? [`${now} • ${speed}x growth`, `${now} • ${speed}x`] : []).find(words => wordsWidth(words) <= textW) || now;
+    fitText(shown, x, head.y + head.h * 0.82, textW, 13 * m.k);
 
     // Health, the most urgent need, and water and feed. Where there is no room for the other stats
     // they have a tab, which keeps the need line so that care still shows what it did.
@@ -13328,27 +13468,31 @@ function drawSaleDraft(area) {
 
 // === THE PLUGS AT WORK ===
 // Who they are and how favor is counted is near the top, under THE PLUGS
-const plugOf = id => player.plugs.buyers[id];
+const plugOf = id => id === GRAY.id ? player.plugs.gray : player.plugs.buyers[id];
+const EVERY_PLUG = [...PLUGS, GRAY];
+// The job a buyer has to give, by what is known of them
+const jobOf = (plug, state = plugOf(plug.id)) => plug.again && state.done !== null ? plug.again : plug.job;
 const favorNeeded = state => max(0, FAVOR.loyal - state.favor);
 
 function newPlugs() {
-    return { buyers: Object.fromEntries(PLUGS.map(({ id }) => [id, { met: null, favor: 0, loyal: null, done: null, missed: null, job: null }])), recent: [], invite: null };
+    const blank = () => ({ met: null, favor: 0, loyal: null, done: null, missed: null, job: null });
+    return { buyers: Object.fromEntries(PLUGS.map(({ id }) => [id, blank()])), gray: blank(), recent: [], invite: null };
 }
 
 // A job as an order the Market can sell to. part: 0, or 1 once its first part is in
-function makeJob({ id: who, job }, taken, part = 0) {
+function makeJob(who, job, taken, part = 0) {
     const { id, name, kind, days, then, ...rest } = job;
     const terms = part ? { ...rest, ...then } : rest;
     return { id, who, name, kind, ...terms, left: terms.size, taken, due: taken + days, part, last: part === 1 || !then };
 }
 
-const openJobs = () => PLUGS.map(({ id }) => plugOf(id).job).filter(job => job && orderOpen(job));
+const openJobs = () => EVERY_PLUG.map(({ id }) => plugOf(id).job).filter(job => job && orderOpen(job));
 
 // Why a buyer's job cannot be taken now, or null
-function jobTrouble({ id }) {
+function jobTrouble({ id, again }) {
     const { met, job, done, missed } = plugOf(id);
-    return met === null ? 'You have not met yet' : done !== null ? 'That job is done' : job ? 'You have that job already'
-        : missed !== null && missed >= today() ? 'Ask again tomorrow' : null;
+    return met === null ? 'You have not met yet' : done !== null && !again ? 'That job is done' : job ? 'You have that job already'
+        : max(missed ?? -1, done ?? -1) >= today() ? 'Ask again tomorrow' : null;
 }
 
 function takeJob(plug) {
@@ -13357,7 +13501,7 @@ function takeJob(plug) {
         addNotification(trouble, 'error');
         return false;
     }
-    const job = plugOf(plug.id).job = makeJob(plug, today());
+    const job = plugOf(plug.id).job = makeJob(plug.id, jobOf(plug), today());
     addNotification(`[order] Job taken: ${job.name}. Until day ${job.due}`, 'success');
     checkpoint();
     return true;
@@ -13376,7 +13520,7 @@ function meetBuyers() {
 // Jobs that have run out. Returns whether there were any.
 function settleJobs() {
     let any = false;
-    for (let { id } of PLUGS) {
+    for (let { id } of EVERY_PLUG) {
         const state = plugOf(id);
         if (!state.job || orderOpen(state.job)) continue;
         const { id: job, due } = state.job;
@@ -13395,14 +13539,15 @@ function creditPlug(order, filled, strain) {
     if (state.met === null) state.met = today();
     if (!filled) return news;
     if (order.who && !order.last) {
-        state.job = { ...makeJob(PLUGS.find(({ id }) => id === who), order.taken, 1) };
+        state.job = makeJob(who, PLUGS.find(({ id }) => id === who).job, order.taken, 1);
         news.push(`[order] ${CAST[who].name} liked it. Now ${state.job.size}g at ${bonus(state.job)}/g`);
         return news;
     }
     if (order.who) Object.assign(state, { job: null, done: today() });
-    state.favor = min(FAVOR.loyal, state.favor + (order.who ? FAVOR.job : FAVOR.order));
+    if (who !== GRAY.id) state.favor = min(FAVOR.loyal, state.favor + (order.who ? FAVOR.job : FAVOR.order));
     noteOrder({ id: order.id, who, day: today(), quality: order.got.grams > 0 ? order.got.quality / order.got.grams : 0, strains: Object.keys(order.got.strains) });
-    if (state.loyal === null && state.done !== null && state.favor >= FAVOR.loyal) {
+    if (who === GRAY.id) news.push(`[done] ${order.name}: delivered, all ${order.size}g of it`);
+    else if (state.loyal === null && state.done !== null && state.favor >= FAVOR.loyal) {
         state.loyal = today();
         logJournal({ kind: 'loyal', strain, who });
         news.push(`[achievements] ${CAST[who].name} is loyal now`);
@@ -13476,21 +13621,22 @@ function savedPlugs(from, story, day) {
         for (let who in met) if (seen.includes(met[who])) plugs.buyers[who].met = day;
         return plugs;
     }
-    for (let plug of PLUGS) {
-        const was = from.buyers[plug.id], state = plugs.buyers[plug.id];
+    for (let plug of EVERY_PLUG) { // No Mrs. Gray in saves from before she came
+        const was = plug === GRAY ? from.gray : from.buyers[plug.id], state = plug === GRAY ? plugs.gray : plugs.buyers[plug.id];
         if (!object(was)) continue;
         Object.assign(state, { met: when(was.met), done: when(was.done), missed: when(was.missed), loyal: when(was.loyal),
             favor: Number.isFinite(was.favor) ? floor(constrain(was.favor, 0, FAVOR.loyal)) : 0 });
-        if (state.done === null) state.loyal = null;
-        if (object(was.job) && was.job.id === plug.job.id && state.done === null && when(was.job.taken) !== null) {
-            const job = makeJob(plug, when(was.job.taken), was.job.part === 1 && plug.job.then ? 1 : 0);
+        if (state.done === null || plug === GRAY) state.loyal = null;
+        const given = jobOf(plug, state);
+        if (object(was.job) && was.job.id === given.id && (state.done === null || plug.again) && when(was.job.taken) !== null) {
+            const job = makeJob(plug.id, given, when(was.job.taken), was.job.part === 1 && given.then ? 1 : 0);
             const got = savedGot(was.job.got);
             if (got && Number.isFinite(was.job.left)) Object.assign(job, { left: constrain(was.job.left, 0, job.size), got });
             if (!orderDone(job)) state.job = job;
         }
         if (state.met === null && (state.job || state.done !== null || state.favor > 0)) state.met = day;
     }
-    plugs.recent = (Array.isArray(from.recent) ? from.recent : []).filter(e => object(e) && PLUGS.some(({ id }) => id === e.who) && when(e.day) !== null &&
+    plugs.recent = (Array.isArray(from.recent) ? from.recent : []).filter(e => object(e) && EVERY_PLUG.some(({ id }) => id === e.who) && when(e.day) !== null &&
         (e.missed === true || (Number.isFinite(e.quality) && Array.isArray(e.strains)))).slice(0, SHARE.kept).map(({ id, who, day, missed, quality, strains }) =>
         ({ id: typeof id === 'string' ? id.slice(0, 40) : Number.isSafeInteger(id) ? id : 0, who, day: when(day), ...(missed === true ? { missed: true } : { quality: constrain(quality, 0, 100), strains: [...new Set(strains.filter(knownStrain))] }) }));
     if (PLUGS.every(({ id }) => plugs.buyers[id].loyal !== null)) plugs.invite = when(from.invite) ?? day;
@@ -13509,25 +13655,32 @@ function toOrder(id) {
 function askJob(plug) {
     const trouble = jobTrouble(plug);
     if (trouble) return addNotification(trouble, 'error');
-    const job = makeJob(plug, today()), { then } = plug.job;
+    const job = makeJob(plug.id, jobOf(plug), today()), { then, days } = jobOf(plug);
     openModal({
         title: job.name, text: `${CAST[plug.id].name} wants ${job.size}g${then ? ' to start with' : ''}, in as many deliveries as you like.`,
         rows: [['Wants', kindOf(job).wants(job)], ['Pays', `${money(abs(job.premium))}/g ${job.premium < 0 ? 'under' : 'over'} base price`],
-            ...(then ? [['Then', `${then.size}g at ${bonus(then)}/g`]] : []), ['Time', `${plug.job.days} days, to day ${job.due}`], ['Favor', `+${FAVOR.job} done, −${FAVOR.miss} if it runs out`]],
+            ...(then ? [['Then', `${then.size}g at ${bonus(then)}/g`]] : []), ['Time', `${days} days, to day ${job.due}`], plug === GRAY ? ['If it runs out', 'Ask again the next day'] : ['Favor', `+${FAVOR.job} done, −${FAVOR.miss} if it runs out`]],
         cancel: '[back] Not now', confirm: '[check] Take the job', run: () => takeJob(plug), focusAfter: 'plug-' + plug.id
     });
 }
 
+// What she is waiting for, if anything
+const grayWaits = () => player.story.mode !== 'story' ? 'She only comes by in Story' : talked('rival-won') ? 'She comes by soon' : !talked('rival') ? 'First: who sells half price?' : 'First: win the town back';
 function readInvitation() {
     openModal({
         title: 'An invitation', text: '“I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it.',
-        rows: [['Came', `Day ${player.plugs.invite}`], ['From', 'Unsigned']], cancel: '[back] Put it away'
+        rows: [['Came', `Day ${player.plugs.invite}`], ['From', 'Unsigned'], ['The evening', grayWaits()]], cancel: '[back] Put it away'
     });
 }
 
 // What a buyer's card says: { line, button: [label, action, look] or null, trouble }
 function plugNow(plug) {
     const state = plugOf(plug.id), { job } = state;
+    if (plug === GRAY && !job) {
+        const off = !!jobTrouble(plug), { name, size, quality } = jobOf(plug);
+        return { line: state.missed !== null && state.missed > (state.done ?? -1) ? `${name} ran out on day ${state.missed}. The offer stands.` : state.done !== null ? `“I’ll take more, whenever you have it. ${size}g, ${quality}% or better. You know how I like it.”` : `“${plug.hi}”`,
+            button: [off ? '[recent] Ask again tomorrow' : '[order] See the job', () => askJob(plug), 'primary'], off };
+    }
     if (state.met === null) return { line: 'You haven’t met. They turn up in the Market when they have an order.' };
     const order = player.market.find(o => orderOpen(o) && !orderDone(o) && whoOf(o) === plug.id);
     const toMarket = order && [`[sell] Order: ${floor(order.left)}g`, () => toOrder(order.id), 'secondary'];
@@ -13546,7 +13699,7 @@ function drawPlugs(area) {
     const count = PLUGS.length + 1;
     const grid = gridLayout(area, count, min(198 * m.k, area.w), 128 * m.k, 420 * m.k, 210 * m.k);
     const { page, items } = pageOf('plugs', count, grid);
-    for (let { index, cell } of items) PLUGS[index] ? drawPlug(PLUGS[index], cell) : drawInvitation(cell);
+    for (let { index, cell } of items) PLUGS[index] ? drawPlug(PLUGS[index], cell) : plugOf(GRAY.id).met !== null ? drawPlug(GRAY, cell) : drawInvitation(cell);
     drawFooter(grid, page, 'plugs', { label: '[back] Back', action: () => {
         playButtonSFX('close');
         storeTab = 'sell';
@@ -13584,7 +13737,7 @@ function drawShare(r) {
 
 function drawPlug(plug, r) {
     const m = metrics(), state = plugOf(plug.id);
-    const met = state.met !== null, loyal = state.loyal !== null;
+    const met = state.met !== null, loyal = state.loyal !== null || (plug === GRAY && state.done !== null);
     const { line, button, off, live } = plugNow(plug);
     const inset = 8 * m.k;
     drawCard(r, loyal ? UI.raised : UI.surface, loyal ? UI.mint : live ? UI.amber : UI.edge, loyal || live ? 2 : 1.5);
@@ -13600,8 +13753,24 @@ function drawPlug(plug, r) {
     textStyle(BOLD);
     fill(...UI.ink);
     fitText(CAST[plug.id].card || CAST[plug.id].name, x, r.y + 5 + rowH * 0.5, w, min(15 * m.k, rowH * 0.85));
-    // Favor as marks and as words
-    const dot = min(9 * m.k, rowH * 0.5), y = r.y + 5 + rowH * 1.5;
+    textStyle(NORMAL);
+    if (plug === GRAY) {
+        fill(...(loyal ? UI.mint : UI.soft));
+        fitText(loyal ? 'Buys for good. No favors' : 'The last order. No favors', x, r.y + 5 + rowH * 1.5, w, min(12.5 * m.k, rowH * 0.75));
+    } else drawFavor(plug, state, { x, y: r.y + 5 + rowH * 1.5, w, h: rowH });
+    fill(...UI.ink);
+    const textY = r.y + 5 + headH + 3, foot = button ? btnY : r.y + r.h - 6;
+    fitParagraph(line, { x: r.x + inset, y: textY, w: r.w - inset * 2, h: foot - textY - 3 }, 13.5 * m.k, 9, LEFT, TOP);
+    if (!button) return;
+    const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, button[0], button[1], button[2], 'plug-' + plug.id);
+    btn.enabled = !off;
+    buttons.push(btn);
+}
+
+// Favor as marks and as words, centred on y
+function drawFavor(plug, state, { x, y, w, h }) {
+    const m = metrics(), met = state.met !== null, loyal = state.loyal !== null;
+    const dot = min(9 * m.k, h * 0.5);
     for (let i = 0; i < FAVOR.loyal; i++) {
         stroke(...(loyal ? UI.mint : UI.amber));
         strokeWeight(1.5);
@@ -13613,17 +13782,10 @@ function drawPlug(plug, r) {
     textStyle(NORMAL);
     fill(...(loyal ? UI.mint : UI.soft));
     const wordsX = x + FAVOR.loyal * (dot + 4) + 4;
-    const favor = `Favor ${state.favor}/${FAVOR.loyal}`, wordSize = min(12.5 * m.k, rowH * 0.75);
+    const favor = `Favor ${state.favor}/${FAVOR.loyal}`, wordSize = min(12.5 * m.k, h * 0.75);
     textSize(wordSize);
     const both = textWidth(`${favor} • ${plug.likes}`) * 0.85 < x + w - wordsX; // Else only the favor: the job says the rest
     fitText(loyal ? `Loyal since day ${state.loyal}` : !met ? 'Not met' : both ? `${favor} • ${plug.likes}` : favor, wordsX, y, x + w - wordsX, wordSize);
-    fill(...UI.ink);
-    const textY = r.y + 5 + headH + 3, foot = button ? btnY : r.y + r.h - 6;
-    fitParagraph(line, { x: r.x + inset, y: textY, w: r.w - inset * 2, h: foot - textY - 3 }, 13.5 * m.k, 9, LEFT, TOP);
-    if (!button) return;
-    const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, button[0], button[1], button[2], 'plug-' + plug.id);
-    btn.enabled = !off;
-    buttons.push(btn);
 }
 
 function drawInvitation(r) {
@@ -13853,7 +14015,7 @@ function savedJournal(from) {
         pin: knownStrain(pin) && strainDatabase[pin].parents ? pin : null,
         indoor: Number.isSafeInteger(indoor) && indoor >= 0 ? indoor : null,
         log: (Array.isArray(log) ? log : []).filter(goodEvent).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality, fine, who }) =>
-            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size, ...(PLUGS.some(({ id }) => id === who) ? { who } : {}) } : kind === 'loyal' ? { who } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : kind === 'animal' && who === 'deer' ? { who } : {}) }))
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size, ...([...PLUGS, GRAY].some(({ id }) => id === who) ? { who } : {}) } : kind === 'loyal' ? { who } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : kind === 'animal' && who === 'deer' ? { who } : {}) }))
     };
 }
 
@@ -14055,7 +14217,7 @@ function drawStrainListMenu() {
     const fromTitle = previousGameState === 'titleScreen'; // Then it shows the saved game, and only to read
     const owner = (fromTitle && titleSavedPlayer) || player;
     const secrets = secretsFound(owner).length;
-    const area = drawHeader('Field Journal', `Discovered: ${rosterFound(owner).length} / ${ROSTER.length}${secrets ? ` + ${secrets} secret` : ''}`);
+    const area = drawHeader('Field Journal', !fromTitle && meteorWaits() ? '[goal] Objective: see what came down beyond the fence' : `Discovered: ${rosterFound(owner).length} / ${ROSTER.length}${secrets ? ` + ${secrets} secret` : ''}`);
     const used = drawTabs(area.y, [
         { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'indoor', label: '[quality] Indoor Goal' }, { id: 'activity', label: '[recent] Recent Activity' }
     ], journalView, id => { journalView = id; });
@@ -14414,8 +14576,8 @@ function drawActivity(area, owner) {
             cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
             frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
             indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
-            landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Still glowing beyond the fence. Nobody has looked yet' : 'A meteor, beyond the fence'],
-            meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One seed, from beyond the fence'],
+            landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Objective: go and look. It still glows beyond the fence' : 'A meteor, beyond the fence'],
+            meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One sprouted seed, from beyond the fence'],
             order: () => [`[order] Filled a ${e.size}g order`, `${CAST[e.who || (e.buyer === 'indoor' ? 'marty' : ORDER_KINDS.find(k => k.kind === e.buyer).who)].title} • ${e.strain}`], // Marty had the indoor orders before Nina came
             loyal: () => [`[achievements] ${CAST[e.who].name} is loyal`, `For good • ${e.strain}`]
         }[e.kind]();
