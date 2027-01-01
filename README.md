@@ -162,6 +162,17 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 - **Free Grow**: no tour and no talk. Games from before Story was added carry on as Free Grow
 - **Story in the pause menu** shows your milestones, turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
+#### Third Wave
+In Story, once you have made a few sales, you meet Qiao Ren and his Third Wave crew: a fictional syndicate out to corner the town with cheap warehouse weed. Earl won't race them on price. The town is won back with three sales through the normal Market, in any order:
+
+| Milestone | What does it |
+|---|---|
+| Quality | Any sale to Darnell or Marty, who both want high quality |
+| Reliable | Filling a buyer's whole order |
+| Rare | Selling any strain that is not one of the three starters, to anyone |
+
+Each gets a short answer from across town, and all three bring the ending. Third Wave never touches your farm, your prices or your orders, and there is no time limit. Goats, deer, pests and weather remain the only trouble on the farm. These sales also count in Free Grow, where nobody talks about them.
+
 The step you are on, what Earl has already said, your answers and your milestones are part of the save.
 
 ### Care buttons (for the selected plant):
@@ -193,10 +204,11 @@ Hides every bar, label and message, and fills the window with the field or the b
 - **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
 - **Upgrades**: each is bought once. The barn's own three are under **Indoor upgrades** below. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed. The *fifth tray* ($15,000) lets you grow five plants at once instead of four, indoors and outdoors
 - **Market**: the Harvest Market. The base buyer takes any harvest at its normal price, with no limit. Sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
-  - Two more buyers are open at a time, out of four: *Top Shelf Co.* wants high quality, *Strain Hunter* a strain you have unlocked, *Frost Cellar* FROST+, and *Lamplight Co.* a harvest **grown indoors** at 85%, 90% or 95% quality or more, for $3, $5 or $7 a gram extra. They all pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
+  - Two more buyers are open at a time, out of four: *Darnell* of Top Shelf Co. wants high quality, *Sunny* the Strain Hunter a strain you have unlocked, *Grandma June* of the Frost Cellar FROST+, and *Marty* of Lamplight Co. a harvest **grown indoors** at 85%, 90% or 95% quality or more, for $3, $5 or $7 a gram extra. They all pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
+  - Everyone who buys is an adult of 21 or more. In Story each of the four says hello once, when you first open the Market with an order of theirs in it, one at most per visit. A kid who tries his luck at the gate is sent home
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer
 
-  - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Lamplight Co.
+  - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Marty.
 
 ### Indoor upgrades:
 | Upgrade | Price | What it does | Water |
@@ -342,7 +354,7 @@ Pictures and sounds come first and the long music last. If the download is cut o
 A new version downloads beside the one you are playing. Files that have not changed are copied, not downloaded again. When it is complete, an **Update** button appears on the title and pause screens. Your game is saved before the update, or kept and offered again after it if another game holds the save slot.
 
 ### For developers
-- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, a meteor, a ladybug, rain, frost and pests. They are not part of the published game
+- `node _dev/serve.mjs` serves the game on your own computer with buttons for each farm mishap, a meteor, each Third Wave and buyer scene, a ladybug, rain, frost and pests. They are not part of the published game
 
 `sw.js` holds the list of files kept offline, with their hashes. After changing any game file run this, and commit `sw.js` with the change:
 

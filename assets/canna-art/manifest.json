@@ -7,7 +7,21 @@
     "focusX": 0.675
   },
   "story": {
-    "earl": "story/earl-cornbread.webp"
+    "earl": "story/earl-cornbread.webp",
+    "warehouse": "story/third-wave-warehouse.webp",
+    "regulars": {
+      "image": "story/market-regulars.webp",
+      "columns": 2,
+      "rows": 2,
+      "cellWidth": 512,
+      "cellHeight": 512,
+      "frames": [
+        "sunny",
+        "darnell",
+        "marty",
+        "june"
+      ]
+    }
   },
   "visitors": {
     "image": "story/deer-and-meteor-atlas.webp",

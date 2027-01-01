@@ -8,6 +8,12 @@
         mishapScene = null;
         return startMishap(kind, Math.random, who) ? '' : 'needs older plants outdoors, and two for a theft or a raid';
     };
+    // Shows a talk without saving that it was heard
+    const talk = id => () => {
+        const entry = STORY_TALKS.find(talk => talk.id === id);
+        openStoryDialog(entry, () => {});
+        return '';
+    };
     const tests = {
         'Fill field': () => {
             if (growLocation !== 'outdoor') return 'move outdoors first';
@@ -23,6 +29,16 @@
         Goat: event('animal', 'goat'),
         Deer: event('animal', 'deer'),
         Meteor: () => growLocation !== 'outdoor' ? 'move outdoors first' : landMeteor() ? '' : 'one has landed in this run already',
+        'Qiao intro': talk('rival'),
+        'Qiao quality': talk('rival-quality'),
+        'Qiao order': talk('rival-order'),
+        'Qiao rare': talk('rival-rare'),
+        'Qiao ending': talk('rival-won'),
+        'Kid at gate': talk('kid'),
+        'Meet Darnell': talk('meet-grade'),
+        'Meet Sunny': talk('meet-strain'),
+        'Meet June': talk('meet-frost'),
+        'Meet Marty': talk('meet-indoor'),
         Theft: event('theft'),
         Raid: event('raid'),
         Ladybug: () => ladybugVisit(Math.random) ? '' : 'needs a plant outdoors, and no ladybug there yet',
@@ -37,7 +53,7 @@
         '+1 day': () => { gameTime += DAY_TICKS; }
     };
     const panel = document.createElement('details');
-    panel.style.cssText = 'position:fixed;left:4px;top:35%;z-index:99;max-width:150px;padding:4px;background:#000c;color:#fff;font:12px sans-serif;border:1px solid #f80';
+    panel.style.cssText = 'position:fixed;left:4px;top:35%;z-index:99;max-width:150px;max-height:60%;overflow-y:auto;padding:4px;background:#000c;color:#fff;font:12px sans-serif;border:1px solid #f80';
     panel.innerHTML = '<summary>Field tests</summary>';
     const state = document.createElement('div');
     for (const [name, run] of Object.entries(tests)) {

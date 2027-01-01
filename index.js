@@ -7431,7 +7431,7 @@ const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the late
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
 // 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story.
 // 8: no meteor, and animals were all goats
-const SAVE_VERSION = 9;
+const SAVE_VERSION = 10;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -8598,7 +8598,23 @@ let storyPick = 'story'; // For the next new game
 let storyLine = 0; // How far into the lines on show. After a reload a talk starts over.
 let storyTalk = null; // The one-time talk on the strip: an entry of STORY_TALKS
 let storyShownAt = { key: null, at: 0 };
-let earlArt = null; // { whole, face }, once loaded
+
+// Everyone who speaks. A line is Earl's unless it says who: see says().
+const CAST = {
+    earl: { name: 'Earl', title: 'Earl “Cornbread” Mercer', mark: 'EM' },
+    qiao: { name: 'Qiao Ren', title: 'Qiao Ren, Third Wave', mark: 'QR' },
+    lamps: { name: 'Third Wave crew', title: 'Third Wave, on lamps', mark: '3W' },
+    boxes: { name: 'Third Wave crew', title: 'Third Wave, on boxes', mark: '3W' },
+    sunny: { name: 'Sunny', title: 'Sunny, Strain Hunter', mark: 'S' },
+    darnell: { name: 'Darnell', title: 'Darnell, Top Shelf Co.', mark: 'D' },
+    marty: { name: 'Marty', title: 'Marty, Lamplight Co.', mark: 'M' },
+    june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J' },
+    kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?' }
+};
+const castArt = {}; // By who: { whole, face }, once loaded
+let warehouseArt = null; // All of the warehouse
+const says = (by, text, scene = false) => ({ by, text, scene }); // scene: with the whole warehouse for a picture
+const spoken = line => typeof line === 'string' ? says('earl', line) : line;
 
 function newStory(mode = 'free') {
     return { mode, step: null, replay: false, seen: [], choices: {}, milestones: {}, last: 0 };
@@ -8611,7 +8627,12 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
     { id: 'hybrid', name: 'Bred a strain of your own', icon: 'breed', stat: 'hybrids' },
     { id: 'frost', name: 'Brought in a FROST+ plant', icon: 'frost', stat: 'frostHarvests' },
     { id: 'challenge', name: 'Told Earl he was wrong', icon: 'info' },
-    { id: 'trust', name: 'Heard Earl out', icon: 'done' }
+    { id: 'trust', name: 'Heard Earl out', icon: 'done' },
+    // Against Third Wave: see sellBatch(). They ask for nothing the market did not already pay for.
+    { id: 'quality', name: 'Quality: a sale to Darnell or Marty', icon: 'quality' },
+    { id: 'reliable', name: 'Reliable: filled a whole order', icon: 'order', stat: 'ordersFilled' },
+    { id: 'rare', name: 'Rare: sold a strain of your own', icon: 'plant' },
+    { id: 'market', name: 'Won the town back', icon: 'buyer' }
 ];
 
 // --- The tour ---
@@ -8744,13 +8765,20 @@ function reachMilestone(id) {
 
 // --- One-time talks ---
 // The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
-// where: a screen it belongs to, other than the field. aim: as for the tour.
+// where: a screen it belongs to, other than the field. aim: as for the tour. plain: no answer to it
+// counts as telling Earl he was wrong. reach: the milestone that hearing it is.
 const TALK_REST = 2;
 const lately = (kind, who) => player.journal.log.some(event => event.kind === kind && event.who === who && today() - event.day <= 2);
 const gear = (id, money, place = null) => {
     const item = UPGRADES.find(other => other.id === id);
     return !item.owned(player.inventory) && !upgradeBefore(item) && player.money >= max(money, item.cost) && (!place || place === growLocation);
 };
+const reached = id => player.story.milestones[id] !== undefined;
+// A buyer says hello when the Market is opened and their order is the first of theirs to be seen there.
+// One at most for each visit to the Store, so that selling stays quick.
+let helloDue = false;
+const hello = (kind, by, line) => ({ id: 'meet-' + kind, where: 'shop', lines: [says(by, line)],
+    when: () => helloDue && storeTab === 'sell' && !saleDraft && player.market.some(order => order.kind === kind && order.left >= 1 && orderOpen(order)) });
 const stat = key => player.achievements ? player.achievements.stats[key] : 0;
 const STORY_TALKS = [
     { id: 'goat', when: () => lately('animal'), lines: ['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.'] },
@@ -8783,6 +8811,35 @@ const STORY_TALKS = [
         lines: ['That buyer wore a clean shirt to a barn. Nobody does that unless he’s counting something. I say we cut him off.'],
         push: ['He did. Cash, on the day, for the weight on the ticket.', 'I spent a long time in a camp, waiting for men in clean shirts to keep their word. That’s mine to carry. It ain’t his fault he owns an iron.'],
         agree: ['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.'] },
+
+    // Third Wave, a fictional crew. They undercut, and they never touch the farm or what anything pays.
+    { id: 'rival', when: () => stat('sales') > 2 && talked('buyer'), ask: ['Judge the deal, not him', 'We can’t beat his price'],
+        lines: [says('qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', true),
+            says('lamps', 'One of the lamps went out.'), says('qiao', 'Turn the boxes around. We’ll load from the other side.'),
+            'That’s Qiao Ren. Third Wave, he calls it: one warehouse, a lot of sad plants, and he means to be the only seller in town. I don’t like him.'],
+        push: ['Fair. The deal is that it’s cheap. That’s all of it.', 'So we win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Story, in the Pause menu.'],
+        agree: ['No, and I ain’t going to try. Cheap is all he’s got.', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Story, in the Pause menu.'] },
+    { id: 'rival-quality', when: () => talked('rival') && reached('quality'),
+        lines: [says('boxes', 'Somebody brought one back, boss. Said it tasted like a warehouse.'), says('qiao', 'It is a warehouse.'), 'You can’t buy care by the pallet. Folks notice.'] },
+    { id: 'rival-order', when: () => talked('rival') && reached('reliable'),
+        lines: [says('qiao', 'They paid that much for yours?'), 'Sure did. Folks remember who delivers what they promised.'] },
+    { id: 'rival-rare', when: () => talked('rival') && reached('rare'),
+        lines: [says('qiao', 'What is this one called? It isn’t on my list.'), 'That’s what folks like about it.'] },
+    { id: 'rival-wild', when: () => talked('rival') && (talked('goat') || talked('deer')),
+        lines: ['I had it worked out that Qiao was sending the animals. Then I watched one try to eat a wheelbarrow. Nobody’s in charge of that.'] },
+    { id: 'rival-won', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), where: 'growing',
+        lines: [says('qiao', 'Cut the price again.', true), says('lamps', 'Any lower, boss, and we’re paying them.'), says('qiao', '...Then water something.'),
+            'Hear that? Buyers are back at our gate, and nobody asks me about his price any more.', 'Leave him be. Bugs and wildlife do us more harm in a week than he’s managed all year.'] },
+    { id: 'kid', plain: true, when: () => stat('sales') > 4, ask: ['I’ll come and see', 'Send him home, Earl'],
+        lines: ['There’s a kid at the gate in his granddad’s coat. Says he’s forty-one and here to buy.'],
+        push: [says('kid', 'Good day, fellow adult. I have a mortgage.'), 'Got any ID on you?', says('kid', 'It’s in my other moustache.'),
+            'Come back when you’re twenty-one. We sell here. We don’t do birthdays by negotiation.'],
+        agree: ['Done. Twenty-one or older, every time, no exceptions. He asked if the cat was hiring.'] },
+    hello('grade', 'darnell', 'I need the grade on the order. My people ask questions. Especially the ones who still owe me money.'),
+    hello('strain', 'sunny', 'I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket.'),
+    hello('frost', 'june', 'I asked for FROST+, honey. I drove here in January. That doesn’t mean I’m easily impressed by cold hands.'),
+    hello('indoor', 'marty', 'I pay for reliable indoor stock. Put the batch number on the ticket. Last time I got a receipt that just said “trust me.”'),
+
     { id: 'cat', when: () => growLocation === 'indoor' && today() >= 14, lines: ['Cat’s on the payroll. Mice, mostly. She’s behind on her paperwork.'] },
     { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: ['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'Now I just listen. Plants like it too.'] },
     { id: 'stranger', when: () => today() >= 20 && talked('buyer'), ask: ['Did you ask them?', 'Lock the gate'],
@@ -8794,7 +8851,7 @@ const STORY_TALKS = [
         lines: ['My good post digger’s gone. It was Dale up the road. It’s been Dale since 1984.'],
         push: ['Proof. Huh.', 'It was behind the freezer. Dale came over and helped me look. Brought a pie. I’d been saving up that grudge for forty years, and it was a pretty good pie.'],
         agree: ['That’s what I told him. Then he found it behind my freezer. He’d brought a pie. You could’ve stopped me, you know. I’d rather be told.'] },
-    { id: 'trust', when: () => today() >= 40 && talked('dale'), lines: () => player.story.milestones.challenge !== undefined
+    { id: 'trust', reach: 'trust', when: () => today() >= 40 && talked('dale'), lines: () => player.story.milestones.challenge !== undefined
         ? ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
             'You do that for me. You say “Earl, got any proof?” and I hate it, and then I sleep. Don’t quit.']
         : ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
@@ -8804,7 +8861,7 @@ const talked = id => player.story.seen.includes(id);
 
 function finishTalk(talk) {
     if (!talked(talk.id)) player.story.seen.push(talk.id);
-    if (talk.id === 'trust') reachMilestone('trust');
+    if (talk.reach) reachMilestone(talk.reach);
     player.story.last = today();
     storyTalk = null;
     storyLine = 0;
@@ -8826,6 +8883,7 @@ function updateStory() {
     if (story.mode !== 'story' || storyTalk) return;
     if (gameState === 'growing' && today() - story.last < TALK_REST) return;
     const talk = nextTalk();
+    if (gameState === 'shop' && storeTab === 'sell') helloDue = false;
     if (!talk) return;
     if (talk.ask || talk.where) openStoryDialog(talk, () => finishTalk(talk));
     else {
@@ -8873,7 +8931,8 @@ function drawStoryStrip(r) {
     drawCard(r, [...UI.surface, 250], fresh < 1 ? UI.mint : UI.amber, 2);
     const inset = 6 * m.k;
     const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
-    drawEarl({ x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true);
+    const { by, text: words } = spoken(lines[storyLine]);
+    drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true);
 
     const more = storyLine < lines.length - 1;
     const controls = [
@@ -8900,10 +8959,10 @@ function drawStoryStrip(r) {
     textStyle(BOLD);
     textAlign(LEFT, CENTER);
     fill(...UI.amber);
-    fitText(tour ? `Earl • ${tour}` : 'Earl', x, r.y + inset + nameH / 2, w, 12.5 * m.k);
+    fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, 12.5 * m.k);
     textStyle(NORMAL);
     fill(...UI.ink);
-    fitParagraph(lines[storyLine], { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH }, 15 * m.k, 10, LEFT);
+    fitParagraph(words, { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH }, 15 * m.k, 10, LEFT);
     pop();
 }
 
@@ -8929,7 +8988,7 @@ function openStoryDialog(talk, done) {
 function answerEarl(pushed) {
     const { talk } = modal.story;
     player.story.choices[talk.id] = pushed ? 'push' : 'agree';
-    if (pushed) reachMilestone('challenge');
+    if (pushed && !talk.plain) reachMilestone('challenge');
     playButtonSFX();
     Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, asking: false });
     focusId = 'modal-cancel';
@@ -8943,18 +9002,21 @@ function drawStoryDialog() {
     const last = story.line === story.lines.length - 1;
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
-    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
-    drawEarl(art, false);
+    const { by, text: said, scene } = spoken(story.lines[story.line]);
+    const wide = scene && warehouseArt;
+    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h * (wide ? 4 / 3 : 1), room.w * (wide ? 0.5 : 0.36)) };
+    if (wide) drawArtImage(warehouseArt, art);
+    else drawPerson(by, art, false);
     const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
     const nameH = 26 * m.k;
     textFont(TITLE_FONT);
     textAlign(LEFT, CENTER);
     fill(...UI.amber);
-    fitText('Earl “Cornbread” Mercer', words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
+    fitText(CAST[by].title, words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
     textFont(UI_FONT);
     textStyle(NORMAL);
     fill(...UI.ink);
-    fitParagraph(story.lines[story.line], { ...words, y: words.y + nameH, h: words.h - nameH }, 17 * m.k, 11, LEFT);
+    fitParagraph(said, { ...words, y: words.y + nameH, h: words.h - nameH }, 17 * m.k, 11, LEFT);
 
     const half = (area.w - m.gap) / 2;
     buttons = story.asking && last ? [
@@ -8972,22 +9034,44 @@ function drawStoryDialog() {
 }
 
 // --- Art ---
-function loadStoryArt(art) {
-    const img = new Image();
-    img.onload = () => { // Cut down once to the sizes it is shown at
-        const cut = (x, y, size, to) => {
+// Pictures are cut down once to the sizes they are shown at
+function loadStoryArt({ earl, warehouse, regulars }) {
+    const load = (path, ready) => {
+        const img = new Image();
+        img.onload = () => ready((x, y, w, h, to, corner = 0) => {
             const c = document.createElement('canvas');
-            c.width = c.height = to;
+            c.width = to;
+            c.height = round(to * h / w);
             const ctx = c.getContext('2d');
             ctx.imageSmoothingQuality = 'high';
-            const s = img.naturalWidth;
-            ctx.drawImage(img, x * s, y * s, size * s, size * s, 0, 0, to, to);
+            if (corner) { // This picture has a background, so it gets a soft edge of its own
+                ctx.beginPath();
+                ctx.roundRect(0, 0, c.width, c.height, to * corner);
+                ctx.clip();
+            }
+            ctx.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
             return c;
-        };
-        earlArt = { whole: cut(0, 0, 1, 640), face: cut(0.14, 0.01, 0.6, 288) };
+        }, img.naturalWidth);
+        img.src = STRAIN_ART_ROOT + path;
     };
-    img.src = STRAIN_ART_ROOT + art.earl;
+    load(earl, (cut, s) => { castArt.earl = { whole: cut(0, 0, s, s, 640), face: cut(0.14 * s, 0.01 * s, 0.6 * s, 0.6 * s, 288) }; });
+    if (warehouse) load(warehouse, (cut, s) => {
+        const part = (x, y, size, to) => cut(x * s, y * s, size * s, size * s, to, 0.06);
+        warehouseArt = cut(0, 0, s, s * 0.75, 900, 0.03);
+        castArt.qiao = { whole: part(0.515, 0.03, 0.47, 560), face: part(0.605, 0.025, 0.27, 224) };
+        castArt.lamps = { whole: part(0.335, 0.13, 0.28, 336), face: part(0.345, 0.175, 0.16, 192) };
+        castArt.boxes = { whole: part(0.04, 0.15, 0.32, 384), face: part(0.15, 0.15, 0.18, 192) };
+    });
+    if (regulars) load(regulars.image, cut => {
+        const { columns, cellWidth: w, cellHeight: h } = regulars;
+        regulars.frames.forEach((who, i) => {
+            const [x, y, size] = REGULAR_FACES[who] || [0, 0, 1];
+            const left = i % columns * w, top = floor(i / columns) * h;
+            castArt[who] = { whole: cut(left, top, w, h, 480), face: cut(left + x * w, top + y * h, size * w, size * h, 192) };
+        });
+    });
 }
+const REGULAR_FACES = { sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
 
 // What comes to the field from outside: an atlas cut into its cells
 function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
@@ -9009,9 +9093,11 @@ function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
     img.src = STRAIN_ART_ROOT + image;
 }
 
-// Earl in a box: his face, or all there is of the picture. Until it has loaded, his initials.
-function drawEarl(box, face) {
-    if (earlArt) return drawArtImage(earlArt[face ? 'face' : 'whole'], box);
+// Someone in a box: their face, or all there is of the picture. Until it has loaded, their initials.
+function drawPerson(who, box, face) {
+    const art = castArt[who];
+    if (art) return drawArtImage(art[face ? 'face' : 'whole'], box);
+    if (who === 'kid') return drawKid(box);
     const size = min(box.w, box.h) * 0.8;
     push();
     fill(...UI.raised);
@@ -9023,7 +9109,71 @@ function drawEarl(box, face) {
     textFont(UI_FONT);
     textAlign(CENTER, CENTER);
     textSize(size * 0.38);
-    text('EM', box.x + box.w / 2, box.y + box.h / 2);
+    text(CAST[who].mark, box.x + box.w / 2, box.y + box.h / 2);
+    pop();
+}
+
+// A boy, a hat and a coat that are both too big, and a moustache that is coming off. Drawn in a
+// square of 100 by 100.
+function drawKid(box) {
+    const size = min(box.w, box.h);
+    push();
+    translate(box.x + (box.w - size) / 2, box.y + (box.h - size) / 2);
+    scale(size / 100);
+    stroke(24, 20, 24);
+    strokeWeight(1.8);
+    strokeJoin(ROUND);
+    fill(122, 98, 72); // The coat, up to his ears
+    beginShape();
+    for (let [x, y] of [[8, 99], [14, 76], [34, 64], [66, 64], [86, 76], [92, 99]]) vertex(x, y);
+    endShape(CLOSE);
+    fill(244, 190, 150);
+    ellipse(24, 52, 10, 13);
+    ellipse(76, 52, 10, 13);
+    ellipse(50, 50, 52, 46);
+    fill(98, 78, 58);
+    quad(22, 72, 34, 66, 50, 82, 38, 93);
+    quad(78, 72, 66, 66, 50, 82, 62, 93);
+    line(50, 82, 50, 99);
+    fill(255);
+    ellipse(39, 47, 16, 17);
+    ellipse(61, 47, 16, 17);
+    fill(24, 20, 24);
+    ellipse(41, 48, 5, 6);
+    ellipse(63, 48, 5, 6);
+    fill(255); // A wide grin with a brace on it
+    arc(50, 62, 22, 14, 0, PI, CHORD);
+    strokeWeight(1.1);
+    line(41, 64.6, 59, 64.6);
+    noFill();
+    arc(50, 53, 5, 4, 0, PI);
+    noStroke();
+    fill(206, 128, 92); // Freckles
+    for (let [x, y] of [[30, 57], [33, 60], [35, 56.5], [65, 56.5], [67, 60], [70, 57]]) circle(x, y, 1.7);
+    stroke(24, 20, 24);
+    push(); // The moustache has come unstuck at one end
+    translate(53, 59);
+    rotate(0.42);
+    fill(70, 48, 34);
+    beginShape();
+    vertex(0, -1.5);
+    bezierVertex(4, -3.5, 9, -1, 11, 1.5);
+    bezierVertex(7, 3.5, 3, 3, 0, 1.5);
+    bezierVertex(-3, 3, -7, 3.5, -11, 1.5);
+    bezierVertex(-9, -1, -4, -3.5, 0, -1.5);
+    endShape(CLOSE);
+    pop();
+    strokeWeight(1.8);
+    fill(196, 112, 52); // Hair, and a hat on top of it
+    triangle(26, 36, 24, 49, 33, 38);
+    triangle(74, 36, 76, 49, 67, 38);
+    triangle(44, 35, 48, 42, 54, 35);
+    fill(74, 80, 92);
+    rect(30, 9, 40, 24, 9, 9, 0, 0);
+    fill(40, 44, 54);
+    rect(30, 26, 40, 7);
+    fill(74, 80, 92);
+    ellipse(50, 34, 74, 9);
     pop();
 }
 
@@ -9060,7 +9210,7 @@ function drawModeSelect() {
         const body = { x: r.x + inset, y: r.y + titleH + 4, w: r.w - inset * 2, h: btnY - r.y - titleH - 10 };
         const artW = min(body.h, body.w * 0.36);
         const art = { ...body, w: artW };
-        if (o.id === 'story') drawEarl(art, false);
+        if (o.id === 'story') drawPerson('earl', art, false);
         else drawMiniPlant(art.x + artW / 2, art.y + art.h / 2 + artW * 0.36, artW / 90, [110, 190, 95]);
         textFont(UI_FONT);
         fill(...UI.ink);
@@ -9090,20 +9240,23 @@ function drawStoryScreen() {
     const area = drawHeader('Story', `${Object.keys(story.milestones).length} of ${STORY_MILESTONES.length} milestones`, inner);
     const foot = area.y + area.h - m.btn;
     const body = { ...area, h: area.h - m.btn - m.gap };
-    const art = m.portrait ? { ...body, h: body.h * 0.34 } : { ...body, w: body.w * 0.36 };
-    drawEarl(art, false);
+    const cols = body.h < STORY_MILESTONES.length * 21 * m.k && !m.portrait ? 2 : 1; // Short windows
+    const art = m.portrait ? { ...body, h: body.h * 0.28 } : { ...body, w: body.w * (cols > 1 ? 0.18 : 0.36) };
+    drawPerson('earl', art, false);
     const list = m.portrait ? { ...body, y: body.y + art.h + m.gap, h: body.h - art.h - m.gap } : { ...body, x: body.x + art.w + m.gap * 2, w: body.w - art.w - m.gap * 2 };
-    const rowH = min(36 * m.k, list.h / STORY_MILESTONES.length);
+    const perCol = ceil(STORY_MILESTONES.length / cols), colW = (list.w - m.gap * (cols - 1)) / cols;
+    const rowH = min(36 * m.k, list.h / perCol);
     textFont(UI_FONT);
     textAlign(LEFT, CENTER);
     STORY_MILESTONES.forEach(({ id, name, icon }, i) => {
         const day = story.milestones[id], got = day !== undefined;
-        const y = list.y + (list.h - rowH * STORY_MILESTONES.length) / 2 + rowH * (i + 0.5);
+        const x = list.x + floor(i / perCol) * (colW + m.gap);
+        const y = list.y + (list.h - rowH * perCol) / 2 + rowH * (i % perCol + 0.5);
         const size = min(18 * m.k, rowH * 0.7);
-        drawMenuIcon(got ? 'check' : icon, list.x + size / 2, y, size, got ? UI.mint : UI.soft);
+        drawMenuIcon(got ? 'check' : icon, x + size / 2, y, size, got ? UI.mint : UI.soft);
         textStyle(got ? BOLD : NORMAL);
         fill(...(got ? UI.ink : UI.soft));
-        fitText(`${name}${got && day !== null ? ` • Day ${day}` : ''}`, list.x + size + 8 * m.k, y, list.w - size - 8 * m.k, min(15 * m.k, rowH * 0.62));
+        fitText(`${name}${got && day !== null && cols === 1 ? ` • Day ${day}` : ''}`, x + size + 8 * m.k, y, colW - size - 8 * m.k, min(15 * m.k, rowH * 0.62));
     });
     const w = (area.w - m.gap * 2) / 3;
     const add = (i, label, action, look, id) => buttons.push(new Button(area.x + i * (w + m.gap), foot, w, m.btn, label, action, look, id));
@@ -12115,15 +12268,16 @@ const seedPrice = name => STARTER_STRAINS.includes(name) ? STARTER_SEED_PRICE : 
 // change it. Open orders are kept in player.market: { id, kind, strain, quality, premium, size, left }.
 const ORDER_EVERY = 3;
 const ORDER_DAYS = 6;
-const BUYERS = [ // In turn, so the two that are open always differ
-    { kind: 'grade', name: 'Top Shelf Co.', icon: 'quality', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
-    { kind: 'strain', name: 'Strain Hunter', icon: 'plant', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
-    { kind: 'frost', name: 'Frost Cellar', icon: 'frost', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus },
-    { kind: 'indoor', name: 'Lamplight Co.', icon: 'indoor', wants: o => `Grown indoors, ${o.quality}% or more`, takes: (o, batch) => batch.location === 'indoor' && batch.quality >= o.quality }
+const BUYERS = [ // In turn, so the two that are open always differ. who: of CAST, all well over 21
+    { kind: 'grade', who: 'darnell', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
+    { kind: 'strain', who: 'sunny', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
+    { kind: 'frost', who: 'june', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus },
+    { kind: 'indoor', who: 'marty', wants: o => `Grown indoors, ${o.quality}% or more`, takes: (o, batch) => batch.location === 'indoor' && batch.quality >= o.quality }
 ];
 
 const today = () => floor(gameTime / DAY_TICKS);
 const buyerOf = order => BUYERS.find(buyer => buyer.kind === order.kind);
+const buyerName = order => CAST[buyerOf(order).who].name;
 const orderEnds = order => order.id * ORDER_EVERY + ORDER_DAYS; // The first day it is gone
 const orderOpen = (order, day = today()) => day >= order.id * ORDER_EVERY && day < orderEnds(order);
 const orderTakes = (order, batch) => buyerOf(order).takes(order, batch);
@@ -12215,6 +12369,7 @@ let saleDraft = null;
 function openStore() {
     saleDraft = null;
     marketBuyer = null;
+    helloDue = true;
     refreshMarket();
     gameState = 'shop';
     storyDid('store');
@@ -12275,7 +12430,7 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
         : order === null ? (premium ? 'Choose a buyer' : null)
         : !buyer ? `That order has ended. The base buyer pays ${money(price)}/g`
         : buyer.premium !== premium ? 'That offer has changed. Check it and try again'
-        : !orderTakes(buyer, batch) ? `${buyerOf(buyer).name} wants: ${buyerOf(buyer).wants(buyer)}`
+        : !orderTakes(buyer, batch) ? `${buyerName(buyer)} wants: ${buyerOf(buyer).wants(buyer)}`
         : grams > buyer.left ? (buyer.left >= 1 ? `That order only has room for ${floor(buyer.left)}g` : 'That order is already full') : null;
     if (trouble) {
         addNotification(trouble, 'error');
@@ -12293,7 +12448,10 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
             addNotification('[quality] Field Journal goal complete: a premium indoor batch', 'success');
         }
         if (filled) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
+        if (filled) storyDid('reliable');
+        if (buyer.kind === 'grade' || buyer.kind === 'indoor') storyDid('quality');
     }
+    if (!STARTER_STRAINS.includes(batch.strain)) storyDid('rare');
     player.money += payout;
     actionDone('sale');
     addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', { strain: batch.strain });
@@ -12509,28 +12667,34 @@ function drawBuyer(order, r) {
     const rowH = (r.h - 6) / rows;
     const y = i => r.y + 3 + rowH * (i + 0.5);
     const size = min(13 * m.k, rowH * 0.8);
-    // The strain it asks for: beside every line, or only the first when the card is narrow
+    // Who it is: beside every line, or only the first when the card is narrow
     const named = order && order.kind === 'strain';
     const wide = r.w >= 220 * m.k;
-    const badge = named ? wide ? min(r.h - 10, 44 * m.k) : rowH : 0;
-    if (named) drawStrainBadge(order.strain, x + badge / 2, wide ? r.y + r.h / 2 : y(0), badge);
-    const lead = badge && badge + 6;
+    const face = !order ? 0 : wide ? min(r.h - 8, 54 * m.k) : min(26 * m.k, rowH);
+    if (order) drawPerson(buyerOf(order).who, { x, y: wide ? r.y + (r.h - face) / 2 : max(r.y + 2, y(0) - face / 2), w: face, h: face }, true);
+    const lead = face && face + 6;
     if (wide) {
         x += lead;
         w -= lead;
     }
     const nameX = wide ? 0 : lead;
-    drawStat(!order ? '[buyer] Base buyer' : named ? buyerOf(order).name : `[${buyerOf(order).icon}] ${buyerOf(order).name}`,
-        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x + nameX, y(0), w - nameX - (picked ? 6 * m.k : 0), min(15 * m.k, rowH * 0.85));
+    const nameW = w - nameX - (picked ? 6 * m.k : 0), nameSize = min(15 * m.k, rowH * 0.85);
+    textSize(nameSize);
+    const title = order && CAST[buyerOf(order).who].title;
+    drawStat(!order ? '[buyer] Base buyer, 21+' : textWidth(title) * 1.1 < nameW - 52 * m.k ? title : buyerName(order),
+        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x + nameX, y(0), nameW, nameSize);
     if (order) {
         textStyle(NORMAL);
         textSize(9);
         const wish = buyerOf(order).wants(order);
-        const wants = named && textWidth(wish) > w ? order.strain : wish; // The name matters more than 'only'
+        const badge = named ? min(rowH, 22 * m.k) : 0;
+        if (named) drawStrainBadge(order.strain, x + badge / 2, y(1), badge);
+        const wx = x + (badge && badge + 4), ww = w - (badge && badge + 4);
+        const wants = named && textWidth(wish) > ww ? order.strain : wish; // The name matters more than 'only'
         textAlign(LEFT, CENTER);
         fill(...UI.ink);
-        if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', x, y(1), w, size);
-        else fitText(wants, x, y(1), w, size);
+        if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', wx, y(1), ww, size);
+        else fitText(wants, wx, y(1), ww, size);
         if (!terse) drawStat(full ? '[done] Order full' : `[order] Room for ${floor(order.left)}g`, daysLeft(order), x, y(2), w, size);
     }
     if (order && !tight) {
@@ -12616,7 +12780,7 @@ function drawSaleDraft(area) {
     const rows = [['Selling', `${draft.grams}g`],
         ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * draft.premium)} extra)` : '')],
         ['Left in stock', `${draft.amount - draft.grams}g`]];
-    if (order) rows.push([buyerOf(order).name, `room for ${floor(order.left)}g, ${daysLeft(order)}`]);
+    if (order) rows.push([buyerName(order), `room for ${floor(order.left)}g, ${daysLeft(order)}`]);
     if (ended) rows.push(['Order', 'has ended']);
     const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
     rows.forEach(([label, value], i) => drawStat(label, value, info.x, info.y + batchH + 4 + rowH * (i + 0.5), info.w, min(16 * m.k, rowH * 0.75)));
@@ -13291,7 +13455,7 @@ function indoorGoal(owner = player) {
         { text: 'Grow a female plant in the barn', done: over || stocked || !!plant },
         { text: `Raise it to ${want}% quality`, done: over || stocked || good },
         { text: 'Harvest it when it is ripe', done: over || stocked },
-        { text: 'Sell it to Lamplight Co.', done: over }
+        { text: 'Sell it to Marty of Lamplight Co.', done: over }
     ];
     return { live, order, want, batch, plant, stocked, over, steps };
 }
@@ -13299,8 +13463,8 @@ function indoorGoal(owner = player) {
 // What to do now: { text, to }. to: 'upgrades', 'market' or 'lab' when that is the place to go.
 function indoorMove({ order, want, batch, plant, stocked, over }) {
     if (over) return { to: 'lab', text: 'Goal reached. The same care earns more on a strain with a higher price: choose one to breed in the Genetics Lab.' };
-    if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Lamplight Co. They pay ${money(order.premium)} a gram over its price.` }
-        : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Lamplight Co. has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
+    if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Marty of Lamplight Co. He pays ${money(order.premium)} a gram over its price.` }
+        : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Marty of Lamplight Co. has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
     if (growLocation !== 'indoor') return { text: plants.length ? 'Harvest every tray, then move indoors from the pause menu.' : 'Move indoors from the pause menu, then plant there.' };
     if (!plant) return plants.length >= trayCount() ? { text: 'Every tray holds a male plant, and those give only seeds. Harvest one and plant again.' }
         : { text: 'Plant a seed. About half grow into female plants, which give the harvest.' };
@@ -13416,7 +13580,7 @@ function drawActivity(area, owner) {
             indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
             landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Still glowing beyond the fence. Nobody has looked yet' : 'A meteor, beyond the fence'],
             meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One seed, from beyond the fence'],
-            order: () => [`[order] Filled a ${e.size}g order`, `${BUYERS.find(b => b.kind === e.buyer).name} • ${e.strain}`]
+            order: () => [`[order] Filled a ${e.size}g order`, `${CAST[BUYERS.find(b => b.kind === e.buyer).who].title} • ${e.strain}`]
         }[e.kind]();
         drawCard(r);
         const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
