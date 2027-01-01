@@ -62,4 +62,4 @@ The cat and the mouse are heard one sound at a time, at least five seconds apart
 
 Loops repeat 0.25 seconds of themselves at each end, because MP3 adds silence there. The game loops inside that margin. A replacement loop needs the same margin and its length in `LOOPS`.
 
-`menu.mp3` and `gameplay.mp3`, in the game's main folder, are music and are not covered here.
+`menu.mp3` and `gameplay.mp3`, in the game's main folder, are the old soundtrack, which the game no longer uses.

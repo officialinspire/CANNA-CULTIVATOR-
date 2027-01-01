@@ -6069,19 +6069,21 @@ function ambienceMix() {
 }
 
 // Called every frame. Ambience belongs to the place the player is in: full there, lower on screens
-// that cover it while time runs, and silent when paused or in the menus.
+// that cover it while time runs, and silent when paused or in the menus. A menu whose music could not
+// be had gets the quiet field instead.
 function updateAmbience() {
     const preview = gameState === 'settings' && millis() < ambiencePreview;
     const playing = !document.hidden && PLAY_STATES.includes(gameState) && !gamePaused ? (gameState === 'growing' ? 1 : 0.5) : 0;
+    const calm = !document.hidden && !PLAY_STATES.includes(gameState) && !gamePaused && musicMissing();
     const step = min(deltaTime, 100) / 700;
     const towards = (level, want) => want > level ? min(want, level + step) : max(want, level - step);
-    sceneLevel = towards(sceneLevel, preview ? 1 : growLocation === 'outdoor' ? playing : 0);
+    sceneLevel = towards(sceneLevel, preview ? 1 : calm ? 0.6 : growLocation === 'outdoor' ? playing : 0);
     barnLevel = towards(barnLevel, growLocation === 'indoor' ? playing : 0);
     updateBarnCue();
 
     const ctx = liveAudio();
     if (!ctx) return;
-    const mix = preview && growLocation !== 'outdoor' ? { rain: 0, blizzard: 0, field: 1, fan: 1 } : ambienceMix();
+    const mix = calm || (preview && growLocation !== 'outdoor') ? { rain: 0, blizzard: 0, field: 1, fan: 1 } : ambienceMix();
     const duck = ctx.currentTime < duckUntil ? 0.45 : 1;
     for (let name in LOOPS) {
         const level = mix[name] * (LOOPS[name].indoor ? barnLevel : sceneLevel) * audioSettings.ambienceVolume;
@@ -6377,29 +6379,27 @@ function storeAudioSettings() {
 }
 
 // === MUSIC ===
-// The screen, sky and weather decide the track, looked at afresh every frame, so nothing else has
+// The screen and the weather decide the track, looked at afresh every frame, so nothing else has
 // to start or stop music. Tracks are fetched when first wanted. The one playing carries on until
 // the next is ready, then they cross over, and a track that comes back goes on from where it was.
 //
 // loop: seconds [from, to]. Every file ends in a fade or silence, so these are bar lines where the
 // music on both sides matches. Anything before the first is an intro, heard once.
-// gain: evens out loudness. spare: what plays if the file cannot be had.
+// If a file cannot be had there is no music in its place, only the ambience. See musicMissing().
 const MUSIC = {
-    title: { file: 'assets/music/main-menu.mp3', loop: [6.6, 71.4642], gain: 1, spare: 'oldTitle' },
-    menus: { file: 'assets/music/in-game-menus.mp3', loop: [39.96, 231.96], gain: 1, spare: 'oldTitle' },
-    day: { file: 'assets/music/daytime.mp3', loop: [8.2, 206.8208], gain: 1, spare: 'night' },
-    rain: { file: 'assets/music/rain.mp3', loop: [14.72, 142.72], gain: 1, spare: 'night' },
-    frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1, spare: 'night' }, // Snow too: it falls only in a frost
-    night: { file: 'gameplay.mp3', loop: [6.24, 102.24], gain: 0.86 }, // Until night has a track of its own
-    oldTitle: { file: 'menu.mp3', loop: [6.58, 150.5799], gain: 0.74 }
+    title: { file: 'assets/music/main-menu.mp3', loop: [6.6, 71.4642], gain: 1 }, // Golden Sunrise. gain: evens out loudness
+    menus: { file: 'assets/music/in-game-menus.mp3', loop: [39.96, 231.96], gain: 1 }, // Genome Sequence
+    day: { file: 'assets/music/daytime.mp3', loop: [8.2, 206.8208], gain: 1 }, // Sunlit Drift, at night too
+    rain: { file: 'assets/music/rain.mp3', loop: [14.72, 142.72], gain: 1 }, // Rainy Dub
+    frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1 } // Frosty Dub. Snow too: it falls only in a frost
 };
 const MUSIC_SETTLE_MS = 250; // A change must last this long, so passing through a screen changes nothing
-const MUSIC_HOLD_MS = 45000; // Days and weather pass in seconds, so a field track is heard at least this long before another
+const MUSIC_HOLD_MS = 45000; // Weather passes in seconds, so a field track is heard at least this long before another
 const MUSIC_BACK_MS = 15000; // And at least this long after coming back to it
-const FIELD_MUSIC = ['day', 'night', 'rain', 'frost'];
+const FIELD_MUSIC = ['day', 'rain', 'frost'];
 // Seconds a level takes to change
 const MUSIC_HANDOFF = 1.2; // From one screen's track to another's
-const MUSIC_DRIFT = 3; // As the sky or the weather turns
+const MUSIC_DRIFT = 3; // As the weather turns
 const MUSIC_DIM = 0.6; // For a pause, or the end of one
 const MUSIC_PAUSED = 0.45; // Level of the field's music while paused
 const MUSIC_KEEP_SECS = 500; // Decoded music held in memory, about 23 MB a minute: enough for the store's and the field's together
@@ -6412,7 +6412,7 @@ const musicVoices = {};
 const musicSpot = {}; // name -> seconds, where it left off
 let musicWant = null; // What the game calls for now
 let musicWantAt = 0;
-let musicNow = null; // What is playing, which may be a spare
+let musicNow = null; // What is playing
 let fieldTrack = null; // { name, place, heard: milliseconds } the field's choice, kept while the player is in the store or a menu
 let musicBus = null; // Volume and ducking, for all tracks together
 let musicLevel = -1; // Last sent to musicBus
@@ -6423,10 +6423,10 @@ function fieldMusic() {
         if (weather.current === 'frost') return 'frost';
         if (weather.current === 'rainy') return 'rain';
     }
-    return skyPhase() === 'night' ? 'night' : 'day';
+    return 'day';
 }
 
-// The field's track, held long enough to be music. The sky turns every few seconds, and a visit to the
+// The field's track, held long enough to be music. The weather can turn within seconds, and a visit to the
 // store must not change what the player comes back to.
 function heldFieldMusic() {
     const suits = fieldMusic();
@@ -6451,12 +6451,16 @@ function musicForScreen() {
     return musicWant; // Settings and the like keep what they were opened over
 }
 
-// The track to play for name: itself, its spare if it failed, or null while there is nothing yet
+// Whether name can play. Asks for its file if not.
 function readyMusic(name) {
-    const file = musicFiles[name];
-    if (file && file.audio) return name;
-    loadMusic(name);
-    return musicFiles[name].failedAt && MUSIC[name].spare ? readyMusic(MUSIC[name].spare) : null;
+    if (!musicFiles[name] || !musicFiles[name].audio) loadMusic(name);
+    return !!musicFiles[name].audio;
+}
+
+// The track this screen calls for could not be fetched or decoded. It is asked for again now and then.
+function musicMissing() {
+    const file = audioSettings.musicEnabled && musicFiles[musicWant];
+    return !!file && !file.audio && !!file.failedAt;
 }
 
 function loadMusic(name) {
@@ -6625,10 +6629,14 @@ function updateMusic() {
     }
     if (fieldTrack && !gamePaused && want === fieldTrack.name) fieldTrack.heard += min(deltaTime, 100);
 
-    const name = readyMusic(want); // Asked for at once. The track before it plays on until it is there.
-    if (name) musicFiles[name].used = performance.now();
+    const ready = readyMusic(want); // Asked for at once. The track before it plays on until it is there.
+    if (ready) musicFiles[want].used = performance.now();
     if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
-    if (name && name !== musicNow) startMusic(name, ctx);
+    if (ready && want !== musicNow) startMusic(want, ctx);
+    else if (musicNow && musicMissing()) { // It is not coming, so the one before it makes way for the ambience
+        fadeMusic(musicNow, ctx, MUSIC_HANDOFF);
+        musicNow = null;
+    }
     trimMusic();
 }
 
