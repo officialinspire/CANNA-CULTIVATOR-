@@ -48,7 +48,7 @@ Match the portraits in row-major order. All buyers are 21 or older. Use their fi
 |---|---|---|
 | Top left | Sunny, longtime hippie and strain hunter | I've driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket. |
 | Top right | Darnell, the neighborhood dealmaker | I need the grade on the order. My people ask questions. Especially the ones who still owe me money. |
-| Bottom left | Marty, smoke-shop owner | I pay for reliable indoor stock. Put the batch number on the ticket. Last time I got a receipt that just said “trust me.” |
+| Bottom left | Marty, smoke-shop owner | I pay for reliable indoor stock. Put the batch number on the ticket. Last time I got a receipt that just said “trust me.” (Retired: Nina buys the indoor stock now. See The Plugs.) |
 | Bottom right | Grandma June, Frost Cellar regular | I asked for FROST+, honey. I drove here in January. That doesn't mean I'm paying a premium for cold hands. |
 | Optional encounter | Earl | Come back when you're twenty-one. We sell here. We don't do birthdays by negotiation. |
 
@@ -186,3 +186,89 @@ After a quality sale, a whole order and a rare strain.
 | prologue 2 | Earl | Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks. |
 | prologue 2 | Earl | Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology. |
 | prologue 4 | Earl | One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps. |
+
+## The Plugs
+
+These are in the game, in `PLUGS` and `STORY_TALKS` in `index.js`. Change both together. All six are adults, and so is everybody they sell to. Trent is 22 and checks IDs. Marty and Nina insult each other's shops, never each other's customers.
+
+Earl's memory in Sunny's scene is played straight. The farmhand answers it with what is in the room, and nobody makes a joke until he is back.
+
+### Darnell
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Darnell | I need the grade on the order. My people ask questions. Especially the ones who still owe me money. |
+| First meeting | Darnell | Now, your price. I had a different number in mind. It’s like yours, but smaller. |
+| First meeting | Earl | I had a gate in mind. It’s like an open one, but shut. |
+| Takes the job “Just a Sample” | Darnell | Ten grams, as a sample. Five under your price, since we’re friends. |
+| Takes the job “Just a Sample” | Farmhand | We met last week. |
+| Takes the job “Just a Sample” | Darnell | And look how far we’ve come. If it’s right, I’ll take eighty more at a real price. |
+| Loyal | Darnell | Full price. Don’t tell anybody I said that. I’ve got a reputation to keep low. |
+
+### Sunny
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Sunny | I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket. |
+| Takes the job “A Plate with Some Colors” | Sunny | Three strains. I like a plate with some colors on it. Say, Earl, you ever get mushrooms out here? |
+| Takes the job “A Plate with Some Colors” | Earl | I’ve got a cow pasture. Everything I ever found in it, I scraped off my boot. |
+| Takes the job “A Plate with Some Colors” | Sunny | You never tried them, though? |
+| Takes the job “A Plate with Some Colors” | Earl | Once. Nineteen seventy-six. The walls came in, and I knew how many steps across they were. I could hear the lock. |
+| Takes the job “A Plate with Some Colors” | Farmhand | Earl. This is the barn. That’s the cat. Look, the door’s open. |
+| Takes the job “A Plate with Some Colors” | Earl | ...So it is. And there she is. Thank you. |
+| Takes the job “A Plate with Some Colors” | Sunny | Sorry, man. Just the weed, then. |
+| Takes the job “A Plate with Some Colors” | Earl | Just the weed, Sunny. It comes with a label. |
+| Loyal | Sunny | You’re my people now. I’d have a ceremony, but last time a goat ate the wreath. |
+
+### Grandma June
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Grandma June | I buy for the whole Thursday card table, honey. Fourteen of us, and about nine good knees. |
+| First meeting | Grandma June | So I buy big. FROST+ when you have it. I drove here in January. That doesn’t mean I’m easily impressed by cold hands. |
+| Takes the job “The Thursday Circle” | Grandma June | Three hundred grams, for the circle. Delores has the one hip, Walt has the other, and the bridge final runs all weekend. |
+| Takes the job “The Thursday Circle” | Earl | That’s more than the whole county buys at Christmas. |
+| Takes the job “The Thursday Circle” | Grandma June | The county doesn’t have Walt. |
+| Loyal | Grandma June | I told the whole table this is the only farm we buy from. Walt put it to a vote. I didn’t count his. |
+
+### Marty
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Marty | I run a smoke shop. My customers count change. I need stock they can afford, and this time I need it to not be stems. |
+| First meeting | Marty | Nina’s got a chandelier in her dispensary. For weed. I’ve got a bell on the door and it works fine. |
+| Takes the job “The Bottom Shelf” | Marty | A hundred and twenty grams, nothing fancy. Nina sells one gram in a box with a magnet in it. You know what mine comes in? A bag. It closes. |
+| Loyal | Marty | I threw the white boxes out. Your jars are in the front window, where Nina can see them from her chandelier. |
+
+### Nina
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Nina | Nina Pike. I own the licensed dispensary on Depot Street. My lab tests everything, so bring me indoor, with a number on it. |
+| First meeting | Nina | Did Marty mention the chandelier? It’s a light fixture. He’d know that if he ever changed a bulb. |
+| Takes the job “Short Supply” | Nina | My usual supplier is short, and I have eighty grams of empty shelf. Indoor, ninety percent, and I do check. |
+| Takes the job “Short Supply” | Nina | Marty checks his by holding it up to the window. You should see the window. |
+| Loyal | Nina | You’re on the permanent shelf. Printed label and everything. Marty’s still on masking tape. |
+
+### Trent
+
+| When | Speaker | Line |
+|---|---|---|
+| First meeting | Trent | Trent. Twenty-two, senior year, second one. Campus demand is up and to the right. All twenty-one and over. I check. There’s a spreadsheet. |
+| First meeting | Earl | Is he selling me something? |
+| First meeting | Farmhand | He’s buying, Earl. |
+| First meeting | Trent | I like to think we’re all shareholders. |
+| Takes the job “Q4 Deliverables” | Trent | Okay, headline number: one hundred grams. One strain, consistent quality, ten days. Guidance is firm. |
+| Takes the job “Q4 Deliverables” | Earl | What happens if it’s late? |
+| Takes the job “Q4 Deliverables” | Trent | We’d have to restate the semester. |
+| Loyal | Trent | I’m moving you from vendor to strategic partner. It’s not a raise. It’s more of a feeling. Strong year, though. |
+
+### The invitation
+
+After all six are loyal. Nobody knows who it is from, and nothing in the game says.
+
+| Speaker | Line |
+|---|---|
+| Earl | Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market. |
+| Earl | Six people who can’t agree on a light fixture agree on you. Somebody noticed. |
+| On the card | “I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it. |
