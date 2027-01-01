@@ -160,10 +160,24 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 **New game** asks how you want to play. The farm and its rules are the same either way.
 - **Story**: Earl "Cornbread" Mercer, who runs a fictional crew on a backwoods Michigan farm, takes you round it: picking a plant, water, N, P and K, pests and spray, when to harvest, indoors against outdoors, the Store, and replanting. Each step is done with the real controls, ends when it has really happened, and rings the one control it is about. After that he speaks up now and then: about equipment when you can first buy it, the Genetics Lab, what goes on in the field, and himself. Some of what he suspects is wrong, and you can tell him so
 - **Free Grow**: no tour and no talk. Games from before Story was added carry on as Free Grow
-- **Story in the pause menu** shows your milestones, turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
+- **Milestones, under Story in the pause menu,** turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
-#### Third Wave
-In Story, once you have made a few sales, you meet Qiao Ren and his Third Wave crew: a fictional syndicate out to corner the town with cheap warehouse weed. Earl won't race them on price. The town is won back with three sales through the normal Market, in any order:
+#### The campaign: Black Spruce Hollow
+Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and scenes never give cash, seeds or anything else.
+
+| Chapter | When |
+|---|---|
+| 1. Black Spruce Hollow | At the start of a Story game: how Earl came home, and fifty years of field in summer and barn in winter |
+| 2. First Shift | Straight after it: odd weather, empty order hooks, and you are hired. Then the tour |
+| 3. Half Price | At your first visit to the Market, or after the first sale if that is part of the tour |
+| 4. Same Box Twice | Two buyers, on later visits to the Market, a day or more apart: the first once you have made 2 sales, the second once you have made 3 |
+| 5. Third Wave | In the field, a couple of days after the last of them |
+| 6. Back at the Gate | Once the town is won back, see below |
+| 7. | Locked for now |
+
+**Story in the pause menu** has the chapters, where any scene you have reached can be played again, the clues found so far, and your milestones. Playing a scene again changes nothing.
+
+Qiao Ren and his Third Wave crew are a fictional syndicate out to corner the town with cheap warehouse weed. Earl won't race them on price. The town is won back with three sales through the normal Market, in any order:
 
 | Milestone | What does it |
 |---|---|
@@ -173,7 +187,9 @@ In Story, once you have made a few sales, you meet Qiao Ren and his Third Wave c
 
 Each gets a short answer from across town, and all three bring the ending. Third Wave never touches your farm, your prices or your orders, and there is no time limit. Goats, deer, pests and weather remain the only trouble on the farm. These sales also count in Free Grow, where nobody talks about them.
 
-The step you are on, what Earl has already said, your answers and your milestones are part of the save.
+Story games from before the campaign carry on where they were. The chapters they are already past can be watched from the menu, and the rest arrive as you play.
+
+The step you are on, the scenes and talks you have had, the clues, your answers and your milestones are part of the save.
 
 ### Care buttons (for the selected plant):
 1. 💧 **Water** - 10 water, +30%
