@@ -27,9 +27,44 @@ const newPlayer = () => ({
     ladybug: newLadybug(), // See LADYBUG GUARD
     meteor: newMeteor(), // See METEOR
     story: newStory(), // See STORY
+    plugs: newPlugs(), // See THE PLUGS
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
+
+// === THE PLUGS ===
+// Six regulars, all adults of 21 or more. Each has market orders of a kind of their own and one
+// signature assignment, a job, which is taken on this screen, runs until a day in the game and is
+// delivered to through the Market by the same sale as everything else. All of it is in player.plugs:
+// { buyers: { id: { met, favor, loyal, done, missed, job } }, recent, invite }. met, loyal, done, missed
+// and invite are the day it happened, or null. Ids of buyers and jobs are saved, so never rename them.
+//
+// Favor: FAVOR.order for a buyer's whole market order, FAVOR.job for their job, and FAVOR.miss less for
+// a job that runs out. A market order that closes costs nothing. Loyal, for good: FAVOR.loyal, and the
+// job done. A job that ran out can be taken again the next day.
+const FAVOR = { order: 1, job: 2, miss: 1, loyal: 3 };
+
+// days: how long a job stays open. then: what it asks for once the first part is in.
+const PLUGS = [ // In the order their market orders come round
+    { id: 'darnell', likes: 'Top grade. Starts low.', hi: 'My people ask questions. Especially the ones who still owe me money.',
+        loyal: 'Full price. Don’t tell anybody I said that. I’ve got a reputation to keep low.',
+        job: { id: 'darnell-sample', name: 'Just a Sample', kind: 'grade', quality: 85, size: 10, premium: -5, days: 20, then: { size: 80, premium: 4 } } },
+    { id: 'sunny', likes: 'Variety.', hi: 'I’ve driven forty minutes for weirder things.',
+        loyal: 'You’re my people now. I’d have a ceremony, but last time a goat ate the wreath.',
+        job: { id: 'sunny-variety', name: 'A Plate with Some Colors', kind: 'variety', size: 60, premium: 3, days: 20 } },
+    { id: 'june', likes: 'Bulk, and FROST+.', hi: 'I buy for the whole Thursday card table, honey.',
+        loyal: 'I told the whole table this is the only farm we buy from. Walt put it to a vote. I didn’t count his.',
+        job: { id: 'june-circle', name: 'The Thursday Circle', kind: 'bulk', quality: 60, size: 300, premium: 3, days: 30 } },
+    { id: 'marty', likes: 'Affordable stock.', hi: 'My customers count change. I need stock they can afford.',
+        loyal: 'I threw the white boxes out. Your jars are in the front window, where Nina can see them from her chandelier.',
+        job: { id: 'marty-shelf', name: 'The Bottom Shelf', kind: 'value', cap: 25, size: 120, premium: 2, days: 15 } },
+    { id: 'nina', likes: 'Indoor, verified.', hi: 'My lab tests everything. Indoor, with a number on it.',
+        loyal: 'You’re on the permanent shelf. Printed label and everything. Marty’s still on masking tape.',
+        job: { id: 'nina-shortage', name: 'Short Supply', kind: 'indoor', quality: 90, size: 80, premium: 6, days: 20 } },
+    { id: 'trent', likes: 'One steady batch, on time.', hi: 'Campus demand is up and to the right.',
+        loyal: 'I’m moving you from vendor to strategic partner. It’s not a raise. It’s more of a feeling. Strong year, though.',
+        job: { id: 'trent-batch', name: 'Q4 Deliverables', kind: 'batch', quality: 80, size: 100, premium: 4, days: 10 } }
+];
 
 // What has to be remembered about farm mishaps. Days here are days spent outdoors with something growing.
 const MISHAP_GRACE = 20; // The first crop is ripe by then
@@ -7431,7 +7466,7 @@ const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the late
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
 // 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story.
 // 8: no meteor, and animals were all goats
-const SAVE_VERSION = 11;
+const SAVE_VERSION = 12;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -7521,6 +7556,7 @@ function normalizeSave(data, raw) {
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
     };
     numberBatches(owner, from.nextBatch);
+    owner.plugs = savedPlugs(from.plugs, from.story, floor(num(data.gameTime, 0) / DAY_TICKS)); // Blank in older saves
     owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
     owner.journal = savedJournal(from.journal);
     owner.mishaps = savedMishaps(from.mishaps, floor(num(data.gameTime, 0) / DAY_TICKS), goodEvent);
@@ -8607,11 +8643,11 @@ const CAST = {
     qiao: { name: 'Qiao Ren', title: 'Qiao Ren, Third Wave', mark: 'QR' },
     lamps: { name: 'Third Wave crew', title: 'Third Wave, on lamps', mark: '3W' },
     boxes: { name: 'Third Wave crew', title: 'Third Wave, on boxes', mark: '3W' },
-    sunny: { name: 'Sunny', title: 'Sunny, Strain Hunter', mark: 'S' },
+    sunny: { name: 'Sunny', title: 'Sunny the Hippie', card: 'Sunny the Hippie', mark: 'S' },
     darnell: { name: 'Darnell', title: 'Darnell, Top Shelf Co.', mark: 'D' },
-    marty: { name: 'Marty', title: 'Marty, Lamplight Co.', mark: 'M' },
-    nina: { name: 'Nina', title: 'Nina, Depot Street', mark: 'N' },
-    trent: { name: 'Trent', title: 'Trent, 24, “people ask”', mark: 'T' },
+    marty: { name: 'Marty', title: 'Marty, Lamplight Smokes', mark: 'M' },
+    nina: { name: 'Nina', title: 'Nina Pike, Depot Street', card: 'Nina Pike', mark: 'N' },
+    trent: { name: 'Trent', title: 'Trent, 22, “people ask”', mark: 'T' },
     hand: { name: 'You', title: 'You, the farmhand', mark: 'You' },
     june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J' },
     kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?' }
@@ -8633,7 +8669,7 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
     { id: 'challenge', name: 'Told Earl he was wrong', icon: 'info' },
     { id: 'trust', name: 'Heard Earl out', icon: 'done' },
     // Against Third Wave: see sellBatch(). They ask for nothing the market did not already pay for.
-    { id: 'quality', name: 'Quality: a sale to Darnell or Marty', icon: 'quality' },
+    { id: 'quality', name: 'Quality: a sale to Darnell or Nina', icon: 'quality' },
     { id: 'reliable', name: 'Reliable: filled a whole order', icon: 'order', stat: 'ordersFilled' },
     { id: 'rare', name: 'Rare: sold a strain of your own', icon: 'plant' },
     { id: 'market', name: 'Won the town back', icon: 'buyer' }
@@ -8893,11 +8929,14 @@ const gear = (id, money, place = null) => {
     return !item.owned(player.inventory) && !upgradeBefore(item) && player.money >= max(money, item.cost) && (!place || place === growLocation);
 };
 const reached = id => player.story.milestones[id] !== undefined;
-// A buyer says hello when the Market is opened and their order is the first of theirs to be seen there.
-// One at most for each visit to the Store, so that selling stays quick.
+// A buyer says hello in the Market once they have been met, see meetBuyers(). One at most for each
+// visit to the Store, so that selling stays quick. after: a scene that has to have introduced them.
 let helloDue = false;
-const hello = (kind, by, line) => ({ id: 'meet-' + kind, where: 'shop', lines: [says(by, line)],
-    when: () => helloDue && storeTab === 'sell' && !saleDraft && player.market.some(order => order.kind === kind && order.left >= 1 && orderOpen(order)) });
+const hello = (id, by, lines, after = null) => ({ id, where: 'shop', lines: lines.map(line => typeof line === 'string' ? says(by, line) : line),
+    when: () => atMarket() && plugOf(by).met !== null && (!after || talked(after)) });
+// What is said over a job once it is taken, and when its buyer turns loyal
+const jobTalk = (who, lines) => ({ id: 'job-' + who, where: 'shop', lines: lines.map(line => typeof line === 'string' ? says(who, line) : line),
+    when: () => storeTab === 'plugs' && (!!plugOf(who).job || plugOf(who).done !== null) });
 const stat = key => player.achievements ? player.achievements.stats[key] : 0;
 const atMarket = () => helloDue && storeTab === 'sell' && !saleDraft;
 const daysSinceClue = id => player.story.clues[id] === undefined ? -1 : today() - (player.story.clues[id] ?? 0);
@@ -8959,10 +8998,29 @@ const STORY_TALKS = [
         push: [says('kid', 'Good day, fellow adult. I have a mortgage.'), 'Got any ID on you?', says('kid', 'It’s in my other moustache.'),
             'Come back when you’re twenty-one. We sell here. We don’t do birthdays by negotiation.'],
         agree: ['Done. Twenty-one or older, every time, no exceptions. He asked if the cat was hiring.'] },
-    hello('grade', 'darnell', 'I need the grade on the order. My people ask questions. Especially the ones who still owe me money.'),
-    hello('strain', 'sunny', 'I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket.'),
-    hello('frost', 'june', 'I asked for FROST+, honey. I drove here in January. That doesn’t mean I’m easily impressed by cold hands.'),
-    hello('indoor', 'marty', 'I pay for reliable indoor stock. Put the batch number on the ticket. Last time I got a receipt that just said “trust me.”'),
+    ...PLUGS.map(({ id, loyal }) => ({ id: 'loyal-' + id, where: 'shop', lines: [says(id, loyal)], when: () => plugOf(id).loyal !== null && !saleDraft })),
+    hello('meet-grade', 'darnell', ['I need the grade on the order. My people ask questions. Especially the ones who still owe me money.',
+        'Now, your price. I had a different number in mind. It’s like yours, but smaller.', says('earl', 'I had a gate in mind. It’s like an open one, but shut.')]),
+    hello('meet-strain', 'sunny', ['I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket.']),
+    hello('meet-frost', 'june', ['I buy for the whole Thursday card table, honey. Fourteen of us, and about nine good knees.', 'So I buy big. FROST+ when you have it. I drove here in January. That doesn’t mean I’m easily impressed by cold hands.']),
+    hello('meet-marty', 'marty', ['I run a smoke shop. My customers count change. I need stock they can afford, and this time I need it to not be stems.',
+        'Nina’s got a chandelier in her dispensary. For weed. I’ve got a bell on the door and it works fine.']),
+    hello('meet-nina', 'nina', ['Nina Pike. I own the licensed dispensary on Depot Street. My lab tests everything, so bring me indoor, with a number on it.',
+        'Did Marty mention the chandelier? It’s a light fixture. He’d know that if he ever changed a bulb.'], 'nina'),
+    hello('meet-trent', 'trent', ['Trent. Twenty-two, senior year, second one. Campus demand is up and to the right. All twenty-one and over. I check. There’s a spreadsheet.',
+        says('earl', 'Is he selling me something?'), says('hand', 'He’s buying, Earl.'), 'I like to think we’re all shareholders.'], 'trent'),
+    jobTalk('darnell', ['Ten grams, as a sample. Five under your price, since we’re friends.', says('hand', 'We met last week.'), 'And look how far we’ve come. If it’s right, I’ll take eighty more at a real price.']),
+    jobTalk('sunny', ['Three strains. I like a plate with some colors on it. Say, Earl, you ever get mushrooms out here?',
+        says('earl', 'I’ve got a cow pasture. Everything I ever found in it, I scraped off my boot.'), 'You never tried them, though?',
+        says('earl', 'Once. Nineteen seventy-six. The walls came in, and I knew how many steps across they were. I could hear the lock.'),
+        says('hand', 'Earl. This is the barn. That’s the cat. Look, the door’s open.'), says('earl', '...So it is. And there she is. Thank you.'),
+        'Sorry, man. Just the weed, then.', says('earl', 'Just the weed, Sunny. It comes with a label.')]),
+    jobTalk('june', ['Three hundred grams, for the circle. Delores has the one hip, Walt has the other, and the bridge final runs all weekend.',
+        says('earl', 'That’s more than the whole county buys at Christmas.'), 'The county doesn’t have Walt.']),
+    jobTalk('marty', ['A hundred and twenty grams, nothing fancy. Nina sells one gram in a box with a magnet in it. You know what mine comes in? A bag. It closes.']),
+    jobTalk('nina', ['My usual supplier is short, and I have eighty grams of empty shelf. Indoor, ninety percent, and I do check.', 'Marty checks his by holding it up to the window. You should see the window.']),
+    jobTalk('trent', ['Okay, headline number: one hundred grams. One strain, consistent quality, ten days. Guidance is firm.', says('earl', 'What happens if it’s late?'), 'We’d have to restate the semester.']),
+    { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', 'Six people who can’t agree on a light fixture agree on you. Somebody noticed.'] },
 
     { id: 'cat', when: () => growLocation === 'indoor' && today() >= 14, lines: ['Cat’s on the payroll. Mice, mostly. She’s behind on her paperwork.'] },
     { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: ['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'Now I just listen. Plants like it too.'] },
@@ -9142,6 +9200,7 @@ function drawSceneScreen() {
 function updateStory() {
     const { story } = player;
     if (runId === null || modal || gamePaused || pressed.held || mishapScene || meteorScene || gameState === 'scene') return;
+    meetBuyers();
     const first = openingScene();
     if (first) return openScene(first);
     const step = tourStep();
@@ -10692,7 +10751,7 @@ function isRepeat(by) {
 // === MODAL ===
 // For a decision with a cost. Anything routine is a toast. While one is open the clock holds, the
 // screen behind is drawn but its controls are not in buttons, and so nothing there can be reached.
-let modal = null; // { title, text, rows, confirm, danger, run, cue, focusAfter, opener, age }
+let modal = null; // { title, text, rows, confirm: or none when there is only something to read, danger, run, cue, focusAfter, opener, age }
 
 // rows: [label, value] pairs. run: what Confirm does. focusAfter: where the keyboard goes after
 // confirming, if the control that opened the modal will no longer be usable.
@@ -10767,13 +10826,11 @@ function drawModal() {
 
     const w = (area.w - m.gap) / 2;
     const { opener, run, focusAfter, cue } = modal;
-    buttons = [
-        new Button(area.x, btnY, w, btnH, modal.cancel || '[cross] Cancel', () => closeModal(opener, 'close'), 'quiet', 'modal-cancel'),
-        new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
-            closeModal(focusAfter || opener, cue);
-            run();
-        }, modal.danger ? 'danger' : 'primary', 'modal-confirm')
-    ];
+    buttons = [new Button(modal.confirm ? area.x : area.x + (area.w - w) / 2, btnY, w, btnH, modal.cancel || '[cross] Cancel', () => closeModal(opener, 'close'), 'quiet', 'modal-cancel')];
+    if (modal.confirm) buttons.push(new Button(area.x + w + m.gap, btnY, w, btnH, modal.confirm, () => {
+        closeModal(focusAfter || opener, cue);
+        run();
+    }, modal.danger ? 'danger' : 'primary', 'modal-confirm'));
     for (let btn of buttons) {
         btn.checkHover(pointer.x, pointer.y);
         btn.display();
@@ -12651,21 +12708,58 @@ const seedPrice = name => STARTER_STRAINS.includes(name) ? STARTER_SEED_PRICE : 
 // change it. Open orders are kept in player.market: { id, kind, strain, quality, premium, size, left }.
 const ORDER_EVERY = 3;
 const ORDER_DAYS = 6;
-const BUYERS = [ // In turn, so the two that are open always differ. who: of CAST, all well over 21
+// What an order can ask for. who: whose market orders are of this kind, see THE PLUGS.
+const BATCH_SPREAD = 5; // Percent of quality either side of the first delivery that still counts as the same batch
+const VARIETY = 3; // Strains, in equal parts
+const ORDER_KINDS = [
     { kind: 'grade', who: 'darnell', wants: o => `Quality ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
     { kind: 'strain', who: 'sunny', wants: o => `${o.strain} only`, takes: (o, batch) => batch.strain === o.strain },
+    { kind: 'variety', who: 'sunny', wants: o => `${VARIETY} strains, ${o.size / VARIETY}g of each`,
+        takes: (o, batch) => strainGrams(o, batch.strain) > 0 ? orderLeft(o, batch) >= 1 : Object.keys(gotOf(o).strains).length < VARIETY },
     { kind: 'frost', who: 'june', wants: () => 'FROST+ harvests only', takes: (o, batch) => !!batch.frostPlus },
-    { kind: 'indoor', who: 'marty', wants: o => `Grown indoors, ${o.quality}% or more`, takes: (o, batch) => batch.location === 'indoor' && batch.quality >= o.quality }
+    { kind: 'bulk', who: 'june', wants: o => `Any strain, ${o.quality}% or more`, takes: (o, batch) => batch.quality >= o.quality },
+    { kind: 'value', who: 'marty', wants: o => `Base price ${money(o.cap)}/g or less`, takes: (o, batch) => batch.price <= o.cap },
+    { kind: 'indoor', who: 'nina', wants: o => `Grown indoors, ${o.quality}% or more`, takes: (o, batch) => batch.location === 'indoor' && batch.quality >= o.quality },
+    { kind: 'batch', who: 'trent', wants: o => {
+        const { first } = gotOf(o);
+        return first ? `${first.strain}, ${max(o.quality, ceil(first.quality - BATCH_SPREAD))}% to ${min(100, floor(first.quality + BATCH_SPREAD))}%` : `One batch, ${o.quality}% or more`;
+    }, takes: (o, batch) => {
+        const { first } = gotOf(o);
+        return batch.quality >= o.quality && (!first || (batch.strain === first.strain && abs(batch.quality - first.quality) <= BATCH_SPREAD));
+    } }
 ];
 
 const today = () => floor(gameTime / DAY_TICKS);
-const buyerOf = order => BUYERS.find(buyer => buyer.kind === order.kind);
-const buyerName = order => CAST[buyerOf(order).who].name;
-const orderEnds = order => order.id * ORDER_EVERY + ORDER_DAYS; // The first day it is gone
-const orderOpen = (order, day = today()) => day >= order.id * ORDER_EVERY && day < orderEnds(order);
-const orderTakes = (order, batch) => buyerOf(order).takes(order, batch);
+const kindOf = order => ORDER_KINDS.find(({ kind }) => kind === order.kind);
+const whoOf = order => order.who || kindOf(order).who;
+const buyerName = order => CAST[whoOf(order)].name;
+const orderEnds = order => order.due ?? order.id * ORDER_EVERY + ORDER_DAYS; // The first day it is gone. due: only a job has one
+const orderOpen = (order, day = today()) => (order.due !== undefined || day >= order.id * ORDER_EVERY) && day < orderEnds(order);
+const orderTakes = (order, batch) => kindOf(order).takes(order, batch);
+// What has been delivered: grams, those times their quality, grams by strain, and the first batch of
+// an order that wants them alike. Missing until something has.
+const gotOf = order => order.got || { grams: 0, quality: 0, strains: {} };
+const strainGrams = (order, strain) => gotOf(order).strains[strain] || 0;
+const orderLeft = (order, batch) => order.kind === 'variety' ? order.size / VARIETY - strainGrams(order, batch.strain) : order.left;
 // Most grams of a batch an order can take: the whole batch, or whole grams of it
-const orderRoom = (order, batch) => batch.amount <= order.left ? batch.amount : floor(order.left);
+const orderRoom = (order, batch) => batch.amount <= orderLeft(order, batch) ? batch.amount : floor(orderLeft(order, batch));
+const partsDone = order => Object.values(gotOf(order).strains).filter(grams => order.size / VARIETY - grams < 1).length;
+const orderDone = order => order.kind === 'variety' ? partsDone(order) >= VARIETY : order.left < 1;
+const progressOf = order => order.kind === 'variety' ? `${partsDone(order)} of ${VARIETY} strains in` : `Room for ${floor(order.left)}g`;
+const bonus = ({ premium }) => `${premium < 0 ? '−' : '+'}${money(abs(premium))}`; // On top of the base price
+
+// An order after some of a batch has gone to it
+function afterDelivery(order, batch, grams) {
+    const got = gotOf(order);
+    return {
+        left: order.left - grams,
+        got: {
+            grams: got.grams + grams, quality: got.quality + grams * batch.quality,
+            strains: { ...got.strains, [batch.strain]: strainGrams(order, batch.strain) + grams },
+            ...(order.kind === 'batch' ? { first: got.first || { strain: batch.strain, quality: batch.quality } } : {})
+        }
+    };
+}
 
 // Repeatable 0..1 numbers from text
 function textDice(text) {
@@ -12679,15 +12773,16 @@ function textDice(text) {
     };
 }
 
-// other: the kind that is open beside it. One left from before there were four buyers may be the
-// same, and then the next buyer takes this turn.
-function makeOrder(id, run, strains, other) {
-    const first = floor(textDice(`${run}:buyers`)() * BUYERS.length);
+// other: who has the order that is open beside it. In a save from before there were six buyers that
+// may be the same one, and then the next buyer takes this turn. frost: FROST+ has been harvested.
+function makeOrder(id, run, strains, other, frost) {
+    const first = floor(textDice(`${run}:buyers`)() * PLUGS.length);
     const turn = id + 1 + first; // The first order of a run is number -1
-    const { kind } = [turn, turn + 1].map(n => BUYERS[n % BUYERS.length]).find(buyer => buyer.kind !== other);
+    const { id: who } = [turn, turn + 1].map(n => PLUGS[n % PLUGS.length]).find(buyer => buyer.id !== other);
     const roll = textDice(`${run}:order:${id}`);
     const pick = list => list[floor(roll() * list.length)];
     const size = 40 + 10 * floor(roll() * 9); // 40g to 120g, less than a good harvest
+    const kind = who === 'june' && !(frost && roll() < 0.5) ? 'bulk' : { darnell: 'grade', sunny: 'strain', june: 'frost', marty: 'value', nina: 'indoor', trent: 'batch' }[who];
     const order = { id, kind, premium: 0, size, left: size };
     if (kind === 'grade') {
         order.quality = pick([85, 90, 95]);
@@ -12698,6 +12793,16 @@ function makeOrder(id, run, strains, other) {
     } else if (kind === 'strain') {
         order.strain = pick(strains);
         order.premium = max(2, round(strainDatabase[order.strain].price * (0.1 + roll() * 0.05)));
+    } else if (kind === 'batch') {
+        order.quality = pick([75, 80, 85]);
+        order.premium = { 75: 2, 80: 3, 85: 4 }[order.quality];
+    } else if (kind === 'bulk') { // The biggest: a harvest or two
+        order.quality = 60;
+        order.size = order.left = size + 120;
+        order.premium = pick([2, 3]);
+    } else if (kind === 'value') {
+        order.cap = 25;
+        order.premium = pick([1, 2]);
     } else {
         order.premium = pick([3, 4, 5]);
     }
@@ -12709,14 +12814,14 @@ function refreshMarket() {
     if (runId === null) return false;
     const newest = floor(today() / ORDER_EVERY);
     const before = player.market || [];
-    let changed = !player.market;
+    let changed = settleJobs() || !player.market;
     // An order keeps its place on the screen while the other one is replaced
     const orders = [];
     for (let id of [newest - 1, newest]) {
         const open = before.find(order => order.id === id);
         if (!open) changed = true;
         const beside = orders[0] || before.find(order => order.id === newest);
-        orders.push(open || makeOrder(id, runId, player.unlockedStrains, beside && beside.kind));
+        orders.push(open || makeOrder(id, runId, player.unlockedStrains, beside && whoOf(beside), frostPlusStrains(player).length > 0));
     }
     player.market = orders.sort((a, b) => (a.id & 1) - (b.id & 1));
     return changed;
@@ -12724,26 +12829,28 @@ function refreshMarket() {
 
 // The orders in a save that are whole. Any other is made again.
 function savedMarket(list) {
-    const good = o => o !== null && typeof o === 'object' && Number.isSafeInteger(o.id) && BUYERS.some(({ kind }) => kind === o.kind) &&
-        Number.isInteger(o.premium) && o.premium > 0 && o.premium <= 100 && Number.isInteger(o.size) && o.size > 0 && o.size <= 120 &&
+    const graded = ['grade', 'indoor', 'bulk', 'batch'];
+    const good = o => o !== null && typeof o === 'object' && Number.isSafeInteger(o.id) && o.kind !== 'variety' && ORDER_KINDS.some(({ kind }) => kind === o.kind) &&
+        Number.isInteger(o.premium) && o.premium > 0 && o.premium <= 100 && Number.isInteger(o.size) && o.size > 0 && o.size <= 240 &&
         Number.isFinite(o.left) && o.left >= 0 && o.left <= o.size &&
-        (!['grade', 'indoor'].includes(o.kind) || Number.isFinite(o.quality)) &&
+        (!graded.includes(o.kind) || Number.isFinite(o.quality)) && (o.kind !== 'value' || Number.isFinite(o.cap)) &&
         (o.kind !== 'strain' || (typeof o.strain === 'string' && Object.hasOwn(strainDatabase, o.strain)));
-    return (Array.isArray(list) ? list : []).filter(good).map(({ id, kind, strain, quality, premium, size, left }) =>
-        ({ id, kind, premium, size, left, ...(kind === 'grade' || kind === 'indoor' ? { quality } : kind === 'strain' ? { strain } : {}) }));
+    return (Array.isArray(list) ? list : []).filter(good).map(({ id, kind, strain, quality, cap, premium, size, left, got }) =>
+        ({ id, kind, premium, size, left, ...(graded.includes(kind) ? { quality } : kind === 'strain' ? { strain } : kind === 'value' ? { cap } : {}), ...(savedGot(got) ? { got: savedGot(got) } : {}) }));
 }
 
-const findOrder = id => (player.market || []).find(order => order.id === id && orderOpen(order));
+// By its number, or a job by its name
+const findOrder = id => (typeof id === 'string' ? openJobs() : player.market || []).find(order => order.id === id && orderOpen(order));
 const daysLeft = order => {
     const days = orderEnds(order) - today();
     return days <= 1 ? 'last day' : `${days} days left`;
 };
 
-// The buyer picked on the market tab: an order's id, or null for the base buyer. It stays on an
+// The buyer picked on the market tab: the id of an order or a job, or null for the base buyer. It stays on an
 // order that has ended until the player picks again, so that no button changes its price by itself.
 let marketBuyer = null;
 
-let storeTab = 'supplies'; // 'supplies', 'seeds', 'upgrades' or 'sell'
+let storeTab = 'supplies'; // 'supplies', 'seeds', 'upgrades', 'sell', or 'plugs', which is behind the last
 // The part of a batch being weighed out: { id, grams, amount, price }, or null. amount and price are
 // the batch as the player saw it, and must still be true when the sale is made. A sale to a market
 // order adds { order, premium, room }: its id, what it pays on top, and the most it can take.
@@ -12753,6 +12860,7 @@ function openStore() {
     saleDraft = null;
     marketBuyer = null;
     helloDue = true;
+    if (storeTab === 'plugs') storeTab = 'sell';
     refreshMarket();
     gameState = 'shop';
     storyDid('store');
@@ -12813,8 +12921,8 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
         : order === null ? (premium ? 'Choose a buyer' : null)
         : !buyer ? `That order has ended. The base buyer pays ${money(price)}/g`
         : buyer.premium !== premium ? 'That offer has changed. Check it and try again'
-        : !orderTakes(buyer, batch) ? `${buyerName(buyer)} wants: ${buyerOf(buyer).wants(buyer)}`
-        : grams > buyer.left ? (buyer.left >= 1 ? `That order only has room for ${floor(buyer.left)}g` : 'That order is already full') : null;
+        : !orderTakes(buyer, batch) ? `${buyerName(buyer)} wants: ${kindOf(buyer).wants(buyer)}`
+        : grams > orderLeft(buyer, batch) ? (orderLeft(buyer, batch) >= 1 ? `That order only has room for ${floor(orderLeft(buyer, batch))}g` : 'That order is already full') : null;
     if (trouble) {
         addNotification(trouble, 'error');
         return false;
@@ -12822,15 +12930,19 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const payout = grams * (batch.price + premium);
     if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
     else batch.amount -= grams;
-    const filled = !!buyer && buyer.left >= 1 && buyer.left - grams < 1;
+    const open = !!buyer && !orderDone(buyer);
+    if (buyer) Object.assign(buyer, afterDelivery(buyer, batch, grams));
+    const part = open && orderDone(buyer); // All that it asked for so far
+    const filled = part && buyer.last !== false;
+    let news = [];
     if (buyer) {
-        buyer.left -= grams;
         if (buyer.kind === 'indoor' && player.journal.indoor === null) {
             player.journal.indoor = today();
             logJournal({ kind: 'indoor', strain: batch.strain, quality: floor(batch.quality) });
             addNotification('[quality] Field Journal goal complete: a premium indoor batch', 'success');
         }
-        if (filled) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size });
+        if (filled) logJournal({ kind: 'order', strain: batch.strain, buyer: buyer.kind, size: buyer.size, who: whoOf(buyer) });
+        news = creditPlug(buyer, part, batch.strain);
         if (filled) storyDid('reliable');
         if (buyer.kind === 'grade' || buyer.kind === 'indoor') storyDid('quality');
     }
@@ -12838,8 +12950,9 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     player.money += payout;
     actionDone('sale');
     addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', { strain: batch.strain });
-    recordAchievement({ sales: 1, salesTotal: payout, premiumSales: buyer ? 1 : 0, ordersFilled: filled ? 1 : 0 }); // Saves the cash, stock and order together
+    for (let line of news) addNotification(line, 'success');
     storyDid('sale');
+    recordAchievement({ sales: 1, salesTotal: payout, premiumSales: premium > 0 ? 1 : 0, ordersFilled: filled ? 1 : 0 }); // Saves the cash, stock, order and favor together
     return true;
 }
 
@@ -12852,6 +12965,12 @@ function drawShop() {
 
     const m = metrics();
     const selling = storeTab === 'sell';
+    if (storeTab === 'plugs') {
+        const room = drawHeader('The Plugs', `Day ${today()} • ${PLUGS.filter(({ id }) => plugOf(id).loyal !== null).length} of ${PLUGS.length} loyal`);
+        drawPlugs({ ...room, h: room.h - m.btn - m.gap });
+        pop();
+        return;
+    }
     const area = drawHeader(selling ? 'Harvest Market' : 'Farm Store', `${selling ? `Day ${today()} • ` : ''}[cash] Cash: ${money(player.money)}`);
     const used = drawTabs(area.y, [
         { id: 'supplies', label: '[supplies] Supplies' }, { id: 'seeds', label: '[seeds] Seeds' }, { id: 'upgrades', label: '[upgrade] Upgrades' }, { id: 'sell', label: '[sell] Market' }
@@ -13005,21 +13124,29 @@ function drawBatch(batch, r, order) {
     }
     fill(...UI.soft);
     fitText(`${batch.location ? `[${batch.location}] ${batch.location === 'indoor' ? 'Indoor' : 'Outdoor'} • ` : ''}Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
-    fitText(`${batch.amount}g at ${money(batch.price)}${order ? ` + ${money(order.premium)}` : ''}/g`, x, y + lineH, w, size);
+    fitText(`${batch.amount}g at ${money(batch.price)}${order ? ` ${bonus(order).replace(/^./, '$& ')}` : ''}/g`, x, y + lineH, w, size);
 }
 
 // The buyers, then the harvest at what the picked buyer pays for it: side by side in landscape
 function drawMarket(area) {
     const m = metrics();
     const lines = 4; // Of text on an order
-    const cards = [null, ...player.market.filter(order => orderOpen(order))];
+    const job = typeof marketBuyer === 'string' && findOrder(marketBuyer); // Picked on The Plugs: it has the place to itself
+    const cards = [null, ...(job ? [job] : player.market.filter(order => orderOpen(order)))];
+    const baseW = w => w * 0.6 - m.gap / 2;
+    const plugsButton = (x, y, w) => buttons.push(new Button(x + baseW(w) + m.gap, y, w - baseW(w) - m.gap, m.btn, `[order] Plugs${openJobs().length ? ` (${openJobs().length})` : ''}`, () => {
+        playButtonSFX();
+        storeTab = 'plugs';
+        marketBuyer = null;
+    }, 'secondary', 'plugs'));
     const gap = m.gap;
     if (m.portrait) {
         const baseH = m.btn, orderH = min(area.h * 0.28, 24 * m.k * lines);
         const w = (area.w - gap) / 2;
         cards.forEach((order, i) => drawBuyer(order, order
-            ? { x: area.x + (i - 1) * (w + gap), y: area.y + baseH + gap, w, h: orderH }
-            : { x: area.x, y: area.y, w: area.w, h: baseH }));
+            ? { x: area.x + (i - 1) * (w + gap), y: area.y + baseH + gap, w: job ? area.w : w, h: orderH }
+            : { x: area.x, y: area.y, w: baseW(area.w), h: baseH }));
+        plugsButton(area.x, area.y, area.w);
         const used = baseH + orderH + gap * 2;
         drawSellList({ ...area, y: area.y + used, h: area.h - used });
         return;
@@ -13028,17 +13155,18 @@ function drawMarket(area) {
     const baseH = m.btn, orderH = min((area.h - baseH - gap * 2) / 2, 26 * m.k * lines);
     const top = area.y + (area.h - baseH - (orderH + gap) * 2) / 2;
     cards.forEach((order, i) => drawBuyer(order, order
-        ? { x: area.x, y: top + baseH + gap + (i - 1) * (orderH + gap), w, h: orderH }
-        : { x: area.x, y: top, w, h: baseH }));
+        ? { x: area.x, y: top + baseH + gap + (i - 1) * (orderH + gap), w, h: job ? min(orderH * 2 + gap, 104 * m.k) : orderH }
+        : { x: area.x, y: top, w: baseW(w), h: baseH }));
+    plugsButton(area.x, top, w);
     drawSellList({ ...area, x: area.x + w + gap, w: area.w - w - gap });
 }
 
-// One buyer to pick. order: a market order, or null for the base buyer
+// One buyer to pick. order: a market order or a job, or null for the base buyer
 function drawBuyer(order, r) {
     const m = metrics();
     const id = order ? order.id : null;
     const picked = marketBuyer === id;
-    const full = order && order.left < 1;
+    const full = order && orderDone(order);
     const fits = order ? player.harvestedWeed.filter(batch => orderTakes(order, batch)).length : 0;
     const inset = 8 * m.k;
     let x = r.x + inset, w = r.w - inset * 2;
@@ -13054,7 +13182,7 @@ function drawBuyer(order, r) {
     const named = order && order.kind === 'strain';
     const wide = r.w >= 220 * m.k;
     const face = !order ? 0 : wide ? min(r.h - 8, 54 * m.k) : min(26 * m.k, rowH);
-    if (order) drawPerson(buyerOf(order).who, { x, y: wide ? r.y + (r.h - face) / 2 : max(r.y + 2, y(0) - face / 2), w: face, h: face }, true);
+    if (order) drawPerson(whoOf(order), { x, y: wide ? r.y + (r.h - face) / 2 : max(r.y + 2, y(0) - face / 2), w: face, h: face }, true);
     const lead = face && face + 6;
     if (wide) {
         x += lead;
@@ -13063,13 +13191,13 @@ function drawBuyer(order, r) {
     const nameX = wide ? 0 : lead;
     const nameW = w - nameX - (picked ? 6 * m.k : 0), nameSize = min(15 * m.k, rowH * 0.85);
     textSize(nameSize);
-    const title = order && CAST[buyerOf(order).who].title;
-    drawStat(!order ? '[buyer] Base buyer, 21+' : textWidth(title) * 1.1 < nameW - 52 * m.k ? title : buyerName(order),
-        order ? `+${money(order.premium)}/g` : 'Any harvest, no limit', x + nameX, y(0), nameW, nameSize);
+    const title = order && CAST[whoOf(order)].title;
+    drawStat(!order ? (wide ? '[buyer] Base buyer, 21+' : 'Base, 21+') : textWidth(title) * 1.1 < nameW - 52 * m.k ? title : buyerName(order),
+        order ? `${bonus(order)}/g` : wide ? 'No limit' : 'Any', x + nameX, y(0), nameW, nameSize);
     if (order) {
         textStyle(NORMAL);
         textSize(9);
-        const wish = buyerOf(order).wants(order);
+        const wish = kindOf(order).wants(order);
         const badge = named ? min(rowH, 22 * m.k) : 0;
         if (named) drawStrainBadge(order.strain, x + badge / 2, y(1), badge);
         const wx = x + (badge && badge + 4), ww = w - (badge && badge + 4);
@@ -13078,7 +13206,7 @@ function drawBuyer(order, r) {
         fill(...UI.ink);
         if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', wx, y(1), ww, size);
         else fitText(wants, wx, y(1), ww, size);
-        if (!terse) drawStat(full ? '[done] Order full' : `[order] Room for ${floor(order.left)}g`, daysLeft(order), x, y(2), w, size);
+        if (!terse) drawStat(full ? '[done] Order full' : `[order] ${progressOf(order)}`, daysLeft(order), x, y(2), w, size);
     }
     if (order && !tight) {
         textStyle(BOLD);
@@ -13120,7 +13248,7 @@ function drawSellList(area) {
         const sale = { id, amount, price, ...(order ? { order: order.id, premium: order.premium, room } : {}) };
         drawCard(r);
         drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 }, takes ? order : null);
-        const why = ended ? '[recent] Order ended. Pick a buyer' : order && !takes ? '[cross] Not what this buyer wants' : order && room <= 0 ? '[order] Order full' : '';
+        const why = ended ? (typeof marketBuyer === 'string' ? '[done] Job closed. Pick a buyer' : '[recent] Order ended. Pick a buyer') : order && !takes ? '[cross] Not what this buyer wants' : order && room <= 0 ? '[order] Order full' : '';
         if (why) {
             const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, why, () => {}, 'secondary', 'sell-' + id);
             btn.enabled = false;
@@ -13161,9 +13289,9 @@ function drawSaleDraft(area) {
     const batchH = min(66 * m.k, info.h * 0.42);
     drawBatch(batchOf(draft.id), { ...info, h: batchH }, order);
     const rows = [['Selling', `${draft.grams}g`],
-        ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * draft.premium)} extra)` : '')],
+        ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * abs(draft.premium))} ${draft.premium < 0 ? 'less' : 'extra'})` : '')],
         ['Left in stock', `${draft.amount - draft.grams}g`]];
-    if (order) rows.push([buyerName(order), `room for ${floor(order.left)}g, ${daysLeft(order)}`]);
+    if (order) rows.push([buyerName(order), `${progressOf(order).toLowerCase()}, ${daysLeft(order)}`]);
     if (ended) rows.push(['Order', 'has ended']);
     const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
     rows.forEach(([label, value], i) => drawStat(label, value, info.x, info.y + batchH + 4 + rowH * (i + 0.5), info.w, min(16 * m.k, rowH * 0.75)));
@@ -13196,6 +13324,328 @@ function drawSaleDraft(area) {
             sellBatch(draft);
         }
     });
+}
+
+// === THE PLUGS AT WORK ===
+// Who they are and how favor is counted is near the top, under THE PLUGS
+const plugOf = id => player.plugs.buyers[id];
+const favorNeeded = state => max(0, FAVOR.loyal - state.favor);
+
+function newPlugs() {
+    return { buyers: Object.fromEntries(PLUGS.map(({ id }) => [id, { met: null, favor: 0, loyal: null, done: null, missed: null, job: null }])), recent: [], invite: null };
+}
+
+// A job as an order the Market can sell to. part: 0, or 1 once its first part is in
+function makeJob({ id: who, job }, taken, part = 0) {
+    const { id, name, kind, days, then, ...rest } = job;
+    const terms = part ? { ...rest, ...then } : rest;
+    return { id, who, name, kind, ...terms, left: terms.size, taken, due: taken + days, part, last: part === 1 || !then };
+}
+
+const openJobs = () => PLUGS.map(({ id }) => plugOf(id).job).filter(job => job && orderOpen(job));
+
+// Why a buyer's job cannot be taken now, or null
+function jobTrouble({ id }) {
+    const { met, job, done, missed } = plugOf(id);
+    return met === null ? 'You have not met yet' : done !== null ? 'That job is done' : job ? 'You have that job already'
+        : missed !== null && missed >= today() ? 'Ask again tomorrow' : null;
+}
+
+function takeJob(plug) {
+    const trouble = jobTrouble(plug);
+    if (trouble) {
+        addNotification(trouble, 'error');
+        return false;
+    }
+    const job = plugOf(plug.id).job = makeJob(plug, today());
+    addNotification(`[order] Job taken: ${job.name}. Until day ${job.due}`, 'success');
+    checkpoint();
+    return true;
+}
+
+// Whoever has an order up when the Market is looked at has been met
+function meetBuyers() {
+    if (gameState !== 'shop' || storeTab !== 'sell') return;
+    const fresh = player.market.filter(order => orderOpen(order) && plugOf(whoOf(order)).met === null).map(whoOf);
+    if (!fresh.length) return;
+    for (let who of fresh) plugOf(who).met = today();
+    addNotification(`[buyer] You met ${fresh.map(who => CAST[who].name).join(' and ')}. See The Plugs`, 'info');
+    checkpoint();
+}
+
+// Jobs that have run out. Returns whether there were any.
+function settleJobs() {
+    let any = false;
+    for (let { id } of PLUGS) {
+        const state = plugOf(id);
+        if (!state.job || orderOpen(state.job)) continue;
+        const { id: job, due } = state.job;
+        Object.assign(state, { job: null, missed: due, favor: max(0, state.favor - FAVOR.miss) });
+        noteOrder({ id: job, who: id, day: due, missed: true });
+        addNotification(`[recent] ${CAST[id].name}’s job ran out. You can ask again`, 'warning');
+        any = true;
+    }
+    return any;
+}
+
+// What a sale did for the buyer's favor. Part of sellBatch(), which saves it with everything else.
+// Returns what to tell the player.
+function creditPlug(order, filled, strain) {
+    const who = whoOf(order), state = plugOf(who), news = [];
+    if (state.met === null) state.met = today();
+    if (!filled) return news;
+    if (order.who && !order.last) {
+        state.job = { ...makeJob(PLUGS.find(({ id }) => id === who), order.taken, 1) };
+        news.push(`[order] ${CAST[who].name} liked it. Now ${state.job.size}g at ${bonus(state.job)}/g`);
+        return news;
+    }
+    if (order.who) Object.assign(state, { job: null, done: today() });
+    state.favor = min(FAVOR.loyal, state.favor + (order.who ? FAVOR.job : FAVOR.order));
+    noteOrder({ id: order.id, who, day: today(), quality: order.got.grams > 0 ? order.got.quality / order.got.grams : 0, strains: Object.keys(order.got.strains) });
+    if (state.loyal === null && state.done !== null && state.favor >= FAVOR.loyal) {
+        state.loyal = today();
+        logJournal({ kind: 'loyal', strain, who });
+        news.push(`[achievements] ${CAST[who].name} is loyal now`);
+        if (player.plugs.invite === null && PLUGS.every(({ id }) => plugOf(id).loyal !== null)) {
+            player.plugs.invite = today();
+            news.push('[info] An invitation came. See The Plugs');
+        }
+    } else news.push(`[order] ${CAST[who].name}: favor ${state.favor} of ${FAVOR.loyal}`);
+    return news;
+}
+
+// --- Market share ---
+// Earl's shop beside Third Wave, by the orders filled in the last SHARE.days days. Each is worth a
+// point, and another for SHARE.grade quality or more; so is every different strain in them, and every
+// loyal buyer. Half the price is worth SHARE.pull to Third Wave, and so is a point for each job missed.
+// It is a score and nothing more: no price or order looks at it.
+const SHARE = { days: 30, grade: 85, pull: 10, kept: 24 };
+
+function noteOrder(entry) {
+    player.plugs.recent = [entry, ...player.plugs.recent].slice(0, SHARE.kept);
+}
+
+function marketShare() {
+    const recent = player.plugs.recent.filter(({ day }) => today() - day < SHARE.days);
+    const filled = recent.filter(({ missed }) => !missed);
+    const parts = {
+        filled: filled.length,
+        grade: filled.filter(({ quality }) => quality >= SHARE.grade).length,
+        strains: new Set(filled.flatMap(({ strains }) => strains)).size,
+        loyal: PLUGS.filter(({ id }) => plugOf(id).loyal !== null).length,
+        missed: recent.length - filled.length
+    };
+    const ours = parts.filled + parts.grade + parts.strains + parts.loyal;
+    return { ...parts, ours, theirs: SHARE.pull + parts.missed, percent: round(ours / (ours + SHARE.pull + parts.missed) * 100) };
+}
+
+// Nobody in Story has a name for the other side until the campaign gives them one
+const rivalName = () => player.story.mode === 'story' && !talked('rival') ? 'Half-price boxes' : 'Third Wave';
+
+function showShare() {
+    const s = marketShare();
+    openModal({
+        title: 'Market share', text: `Orders filled in the last ${SHARE.days} days, against somebody selling at half price. It changes no prices.`,
+        rows: [['Orders filled', `${s.filled}`], [`Of ${SHARE.grade}% quality or more`, `+${s.grade}`], ['Different strains', `+${s.strains}`], ['Loyal Plugs', `+${s.loyal}`],
+            [rivalName(), `${SHARE.pull}${s.missed ? ` + ${s.missed} missed` : ''}`], ['Earl’s share', `${s.ours} of ${s.ours + s.theirs} • ${s.percent}%`]],
+        cancel: '[back] Close'
+    });
+}
+
+// --- Saves ---
+// Anything that is not whole goes back to its start. What a job asks for comes from PLUGS, and only
+// how far it has come from the save.
+function savedGot(got) {
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!object(got) || !object(got.strains) || !(got.grams >= 0) || !(got.quality >= 0) || !(got.grams < 1e6)) return null;
+    const { first } = got;
+    return {
+        grams: got.grams, quality: min(got.quality, got.grams * 100),
+        strains: Object.fromEntries(Object.entries(got.strains).filter(([name, grams]) => knownStrain(name) && Number.isFinite(grams) && grams > 0)),
+        ...(object(first) && knownStrain(first.strain) && Number.isFinite(first.quality) ? { first: { strain: first.strain, quality: first.quality } } : {})
+    };
+}
+
+function savedPlugs(from, story, day) {
+    const plugs = newPlugs();
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const when = value => Number.isFinite(value) ? floor(constrain(value, 0, day)) : null;
+    if (!object(from) || !object(from.buyers)) { // From before The Plugs. Whoever has said hello has been met.
+        const met = { darnell: 'meet-grade', sunny: 'meet-strain', june: 'meet-frost', marty: 'meet-indoor' };
+        const seen = object(story) && Array.isArray(story.seen) ? story.seen : [];
+        for (let who in met) if (seen.includes(met[who])) plugs.buyers[who].met = day;
+        return plugs;
+    }
+    for (let plug of PLUGS) {
+        const was = from.buyers[plug.id], state = plugs.buyers[plug.id];
+        if (!object(was)) continue;
+        Object.assign(state, { met: when(was.met), done: when(was.done), missed: when(was.missed), loyal: when(was.loyal),
+            favor: Number.isFinite(was.favor) ? floor(constrain(was.favor, 0, FAVOR.loyal)) : 0 });
+        if (state.done === null) state.loyal = null;
+        if (object(was.job) && was.job.id === plug.job.id && state.done === null && when(was.job.taken) !== null) {
+            const job = makeJob(plug, when(was.job.taken), was.job.part === 1 && plug.job.then ? 1 : 0);
+            const got = savedGot(was.job.got);
+            if (got && Number.isFinite(was.job.left)) Object.assign(job, { left: constrain(was.job.left, 0, job.size), got });
+            if (!orderDone(job)) state.job = job;
+        }
+        if (state.met === null && (state.job || state.done !== null || state.favor > 0)) state.met = day;
+    }
+    plugs.recent = (Array.isArray(from.recent) ? from.recent : []).filter(e => object(e) && PLUGS.some(({ id }) => id === e.who) && when(e.day) !== null &&
+        (e.missed === true || (Number.isFinite(e.quality) && Array.isArray(e.strains)))).slice(0, SHARE.kept).map(({ id, who, day, missed, quality, strains }) =>
+        ({ id: typeof id === 'string' ? id.slice(0, 40) : Number.isSafeInteger(id) ? id : 0, who, day: when(day), ...(missed === true ? { missed: true } : { quality: constrain(quality, 0, 100), strains: [...new Set(strains.filter(knownStrain))] }) }));
+    if (PLUGS.every(({ id }) => plugs.buyers[id].loyal !== null)) plugs.invite = when(from.invite) ?? day;
+    return plugs;
+}
+
+// --- Screen ---
+// Part of the Store, reached from the Market
+function toOrder(id) {
+    playButtonSFX();
+    storeTab = 'sell';
+    marketBuyer = id;
+    pageAnchors['store-sell'] = 0;
+}
+
+function askJob(plug) {
+    const trouble = jobTrouble(plug);
+    if (trouble) return addNotification(trouble, 'error');
+    const job = makeJob(plug, today()), { then } = plug.job;
+    openModal({
+        title: job.name, text: `${CAST[plug.id].name} wants ${job.size}g${then ? ' to start with' : ''}, in as many deliveries as you like.`,
+        rows: [['Wants', kindOf(job).wants(job)], ['Pays', `${money(abs(job.premium))}/g ${job.premium < 0 ? 'under' : 'over'} base price`],
+            ...(then ? [['Then', `${then.size}g at ${bonus(then)}/g`]] : []), ['Time', `${plug.job.days} days, to day ${job.due}`], ['Favor', `+${FAVOR.job} done, −${FAVOR.miss} if it runs out`]],
+        cancel: '[back] Not now', confirm: '[check] Take the job', run: () => takeJob(plug), focusAfter: 'plug-' + plug.id
+    });
+}
+
+function readInvitation() {
+    openModal({
+        title: 'An invitation', text: '“I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it.',
+        rows: [['Came', `Day ${player.plugs.invite}`], ['From', 'Unsigned']], cancel: '[back] Put it away'
+    });
+}
+
+// What a buyer's card says: { line, button: [label, action, look] or null, trouble }
+function plugNow(plug) {
+    const state = plugOf(plug.id), { job } = state;
+    if (state.met === null) return { line: 'You haven’t met. They turn up in the Market when they have an order.' };
+    const order = player.market.find(o => orderOpen(o) && !orderDone(o) && whoOf(o) === plug.id);
+    const toMarket = order && [`[sell] Order: ${floor(order.left)}g`, () => toOrder(order.id), 'secondary'];
+    if (job && orderOpen(job)) return { line: `${job.name}: ${kindOf(job).wants(job)}. ${progressOf(job)}, ${daysLeft(job)}.`, button: ['[sell] Deliver', () => toOrder(job.id), 'primary'], live: true };
+    if (state.loyal !== null) return { line: `“${plug.loyal}”`, button: toMarket };
+    if (state.done !== null) return { line: `${plug.job.name} is done. Fill ${favorNeeded(state)} more of ${CAST[plug.id].name}’s market orders.`, button: toMarket };
+    const trouble = jobTrouble(plug);
+    return { line: state.missed !== null ? `${plug.job.name} ran out on day ${state.missed}. The offer stands.` : `“${plug.hi}”`,
+        button: [trouble ? '[recent] Ask again tomorrow' : '[order] See the job', () => askJob(plug), 'primary'], off: !!trouble };
+}
+
+function drawPlugs(area) {
+    const m = metrics();
+    drawShare({ ...area, h: m.btn });
+    area = { ...area, y: area.y + m.btn + m.gap, h: area.h - m.btn - m.gap };
+    const count = PLUGS.length + 1;
+    const grid = gridLayout(area, count, min(198 * m.k, area.w), 128 * m.k, 420 * m.k, 210 * m.k);
+    const { page, items } = pageOf('plugs', count, grid);
+    for (let { index, cell } of items) PLUGS[index] ? drawPlug(PLUGS[index], cell) : drawInvitation(cell);
+    drawFooter(grid, page, 'plugs', { label: '[back] Back', action: () => {
+        playButtonSFX('close');
+        storeTab = 'sell';
+    } });
+}
+
+// The two sides as one bar. Pressing it shows how it is counted.
+function drawShare(r) {
+    const m = metrics(), { percent } = marketShare();
+    const w = min(r.w, 620 * m.k), x = r.x + (r.w - w) / 2;
+    drawCard({ x, y: r.y, w, h: r.h });
+    const icon = r.h - 10, left = x + 7 + icon + 7, room = x + w - 9 - left;
+    if (storyIcons.gauge) drawArtImage(storyIcons.gauge, { x: x + 7, y: r.y + 5, w: icon, h: icon });
+    else drawMenuIcon('sell', x + 7 + icon / 2, r.y + r.h / 2, icon * 0.7, UI.amber);
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textAlign(LEFT, CENTER);
+    fill(...UI.mint);
+    fitText(`Earl’s shop ${percent}%`, left, r.y + r.h * 0.32, room * 0.48, 14 * m.k);
+    textAlign(RIGHT, CENTER);
+    fill(...UI.soft);
+    fitText(`${rivalName()} ${100 - percent}%`, left + room, r.y + r.h * 0.32, room * 0.5, 14 * m.k);
+    const y = r.y + r.h * 0.62, h = r.h * 0.2;
+    noStroke();
+    fill(...UI.bg);
+    rect(left, y, room, h, h / 2);
+    fill(...UI.mint);
+    if (percent > 0) rect(left, y, max(h, room * percent / 100), h, h / 2);
+    fill(...UI.ink);
+    rect(left + room / 2 - 1, y - 2, 2, h + 4); // Halfway
+    const btn = new Button(x, r.y, w, r.h, '', showShare, 'quiet', 'share');
+    btn.ghost = true;
+    buttons.push(btn);
+}
+
+function drawPlug(plug, r) {
+    const m = metrics(), state = plugOf(plug.id);
+    const met = state.met !== null, loyal = state.loyal !== null;
+    const { line, button, off, live } = plugNow(plug);
+    const inset = 8 * m.k;
+    drawCard(r, loyal ? UI.raised : UI.surface, loyal ? UI.mint : live ? UI.amber : UI.edge, loyal || live ? 2 : 1.5);
+    const btnY = r.y + r.h - m.btn - 6;
+    const headH = min(46 * m.k, (btnY - r.y) * 0.5), face = headH;
+    drawingContext.save();
+    if (!met) drawingContext.globalAlpha *= 0.45;
+    drawPerson(plug.id, { x: r.x + inset, y: r.y + 5, w: face, h: face }, true);
+    drawingContext.restore();
+    const x = r.x + inset + face + 7 * m.k, w = r.x + r.w - inset - x, rowH = headH / 2;
+    textFont(UI_FONT);
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    fill(...UI.ink);
+    fitText(CAST[plug.id].card || CAST[plug.id].name, x, r.y + 5 + rowH * 0.5, w, min(15 * m.k, rowH * 0.85));
+    // Favor as marks and as words
+    const dot = min(9 * m.k, rowH * 0.5), y = r.y + 5 + rowH * 1.5;
+    for (let i = 0; i < FAVOR.loyal; i++) {
+        stroke(...(loyal ? UI.mint : UI.amber));
+        strokeWeight(1.5);
+        if (i < state.favor || loyal) fill(...(loyal ? UI.mint : UI.amber));
+        else noFill();
+        ellipse(x + dot / 2 + 1 + i * (dot + 4), y, dot, dot);
+    }
+    noStroke();
+    textStyle(NORMAL);
+    fill(...(loyal ? UI.mint : UI.soft));
+    const wordsX = x + FAVOR.loyal * (dot + 4) + 4;
+    const favor = `Favor ${state.favor}/${FAVOR.loyal}`, wordSize = min(12.5 * m.k, rowH * 0.75);
+    textSize(wordSize);
+    const both = textWidth(`${favor} • ${plug.likes}`) * 0.85 < x + w - wordsX; // Else only the favor: the job says the rest
+    fitText(loyal ? `Loyal since day ${state.loyal}` : !met ? 'Not met' : both ? `${favor} • ${plug.likes}` : favor, wordsX, y, x + w - wordsX, wordSize);
+    fill(...UI.ink);
+    const textY = r.y + 5 + headH + 3, foot = button ? btnY : r.y + r.h - 6;
+    fitParagraph(line, { x: r.x + inset, y: textY, w: r.w - inset * 2, h: foot - textY - 3 }, 13.5 * m.k, 9, LEFT, TOP);
+    if (!button) return;
+    const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, button[0], button[1], button[2], 'plug-' + plug.id);
+    btn.enabled = !off;
+    buttons.push(btn);
+}
+
+function drawInvitation(r) {
+    const m = metrics(), { invite } = player.plugs, here = invite !== null;
+    const loyal = PLUGS.filter(({ id }) => plugOf(id).loyal !== null).length;
+    drawCard(r, here ? UI.raised : UI.surface, here ? UI.amber : UI.edge, here ? 2 : 1.5);
+    const btnY = r.y + r.h - m.btn - 6, size = min(46 * m.k, (btnY - r.y) * 0.5), inset = 8 * m.k;
+    const box = { x: r.x + inset, y: r.y + 5, w: size, h: size };
+    if (here && storyIcons.folder) drawArtImage(storyIcons.folder, box);
+    else drawMenuIcon(here ? 'info' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.6, here ? UI.amber : UI.soft);
+    const x = box.x + size + 7 * m.k, w = r.x + r.w - inset - x;
+    textFont(UI_FONT);
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    fill(...(here ? UI.ink : UI.soft));
+    fitText(here ? 'An invitation' : '???', x, r.y + 5 + size * 0.25, w, min(15 * m.k, size * 0.42));
+    textStyle(NORMAL);
+    fill(...UI.soft);
+    fitText(here ? `Day ${invite} • Unsigned` : `${loyal} of ${PLUGS.length} loyal`, x, r.y + 5 + size * 0.75, w, min(12.5 * m.k, size * 0.38));
+    const textY = r.y + 8 + size;
+    fitParagraph(here ? 'It was under the cat. Nobody saw who brought it.' : 'Somebody is waiting to see whether all six come round.', { x: r.x + inset, y: textY, w: r.w - inset * 2, h: (here ? btnY : r.y + r.h - 6) - textY - 3 }, 13.5 * m.k, 9, LEFT, TOP);
+    if (here) buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, '[info] Read it', readInvitation, 'primary', 'invite'));
 }
 
 // === PAUSE MENU ===
@@ -13378,8 +13828,8 @@ let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
 // event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality },
 // { kind: 'animal', strain, who: 'deer' if it was one }, { kind: 'theft', strain }, { kind: 'raid', strain, fine },
-// { kind: 'landing' or 'meteor', strain: the one it brings }, or
-// { kind: 'order', strain, buyer, size }. Call before recordAchievement(), which saves the run.
+// { kind: 'landing' or 'meteor', strain: the one it brings },
+// { kind: 'loyal', strain: of the sale that did it, who }, or { kind: 'order', strain, buyer: the kind of order, size, who }. Call before recordAchievement(), which saves the run.
 function logJournal(event) {
     player.journal.log = [{ ...event, day: today() }, ...player.journal.log].slice(0, JOURNAL_LIMIT);
 }
@@ -13393,7 +13843,8 @@ function goodEvent(e) {
         (e.kind === 'raid' && Number.isInteger(e.fine) && e.fine >= 0 && e.fine <= RAID_FINE.most) ||
         (e.kind === 'indoor' && Number.isInteger(e.quality) && e.quality >= 0 && e.quality <= 100) ||
         (e.kind === 'cross' && Array.isArray(e.parents) && e.parents.length === 2 && e.parents.every(known)) ||
-        (e.kind === 'order' && BUYERS.some(({ kind }) => kind === e.buyer) && Number.isInteger(e.size) && e.size > 0 && e.size <= 120));
+        (e.kind === 'loyal' && PLUGS.some(({ id }) => id === e.who)) ||
+        (e.kind === 'order' && ORDER_KINDS.some(({ kind }) => kind === e.buyer) && Number.isInteger(e.size) && e.size > 0 && e.size <= 300));
 }
 
 function savedJournal(from) {
@@ -13402,7 +13853,7 @@ function savedJournal(from) {
         pin: knownStrain(pin) && strainDatabase[pin].parents ? pin : null,
         indoor: Number.isSafeInteger(indoor) && indoor >= 0 ? indoor : null,
         log: (Array.isArray(log) ? log : []).filter(goodEvent).slice(0, JOURNAL_LIMIT).map(({ kind, strain, day, parents, isNew, buyer, size, quality, fine, who }) =>
-            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : kind === 'animal' && who === 'deer' ? { who } : {}) }))
+            ({ kind, strain, day, ...(kind === 'cross' ? { parents: [...parents], isNew: isNew === true } : kind === 'order' ? { buyer, size, ...(PLUGS.some(({ id }) => id === who) ? { who } : {}) } : kind === 'loyal' ? { who } : kind === 'indoor' ? { quality } : kind === 'raid' ? { fine } : kind === 'animal' && who === 'deer' ? { who } : {}) }))
     };
 }
 
@@ -13827,7 +14278,7 @@ const INDOOR_GRADE = 90; // Aimed for while no order says otherwise
 
 function indoorGoal(owner = player) {
     const live = owner === player;
-    const order = (owner.market || []).find(o => o.kind === 'indoor' && o.left >= 1 && (!live || orderOpen(o))) || null;
+    const order = [...(owner.market || []), owner.plugs.buyers.nina.job].find(o => o && o.kind === 'indoor' && o.left >= 1 && (!live || orderOpen(o))) || null;
     const want = order ? order.quality : INDOOR_GRADE;
     const batch = owner.harvestedWeed.filter(b => b.location === 'indoor').sort((a, b) => b.quality - a.quality)[0] || null;
     // The ripe plant that is good enough, or else the healthiest
@@ -13840,7 +14291,7 @@ function indoorGoal(owner = player) {
         { text: 'Grow a female plant in the barn', done: over || stocked || !!plant },
         { text: `Raise it to ${want}% quality`, done: over || stocked || good },
         { text: 'Harvest it when it is ripe', done: over || stocked },
-        { text: 'Sell it to Marty of Lamplight Co.', done: over }
+        { text: 'Sell it to Nina of Depot Street', done: over }
     ];
     return { live, order, want, batch, plant, stocked, over, steps };
 }
@@ -13848,8 +14299,8 @@ function indoorGoal(owner = player) {
 // What to do now: { text, to }. to: 'upgrades', 'market' or 'lab' when that is the place to go.
 function indoorMove({ order, want, batch, plant, stocked, over }) {
     if (over) return { to: 'lab', text: 'Goal reached. The same care earns more on a strain with a higher price: choose one to breed in the Genetics Lab.' };
-    if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Marty of Lamplight Co. He pays ${money(order.premium)} a gram over its price.` }
-        : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Marty of Lamplight Co. has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
+    if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Nina of Depot Street. She pays ${money(order.premium)} a gram over its price.` }
+        : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Nina of Depot Street has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
     if (growLocation !== 'indoor') return { text: plants.length ? 'Harvest every tray, then move indoors from the pause menu.' : 'Move indoors from the pause menu, then plant there.' };
     if (!plant) return plants.length >= trayCount() ? { text: 'Every tray holds a male plant, and those give only seeds. Harvest one and plant again.' }
         : { text: 'Plant a seed. About half grow into female plants, which give the harvest.' };
@@ -13931,7 +14382,7 @@ function drawIndoorGoal(area, owner, readOnly) {
     for (let item of kit.filter(u => fits || u === next)) {
         rows.push([`[${item.icon}] ${item.name}`, !item.owned(inv) ? money(item.cost) : item.id === 'reservoir' ? `${floor(inv.tank)} of ${RESERVOIR.holds}` : 'owned', item.owned(inv) ? true : null]);
     }
-    rows.push(['[indoor] Lamplight Co.', order ? `${order.quality}%+, +${money(order.premium)}/g, ${readOnly ? `${floor(order.left)}g` : daysLeft(order)}` : 'no order now', order ? true : null]);
+    rows.push(['[indoor] Nina’s order', order ? `${order.quality}%+, +${money(order.premium)}/g, ${readOnly ? `${floor(order.left)}g` : daysLeft(order)}` : 'no order now', order ? true : null]);
     const rowH = min(r.h / rows.length, 32 * m.k), mark = 18 * m.k, size = min(15 * m.k, rowH * 0.82);
     rows.forEach(([label, value, ok], i) => {
         const y = r.y + rowH * (i + 0.5);
@@ -13965,7 +14416,8 @@ function drawActivity(area, owner) {
             indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
             landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Still glowing beyond the fence. Nobody has looked yet' : 'A meteor, beyond the fence'],
             meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One seed, from beyond the fence'],
-            order: () => [`[order] Filled a ${e.size}g order`, `${CAST[BUYERS.find(b => b.kind === e.buyer).who].title} • ${e.strain}`]
+            order: () => [`[order] Filled a ${e.size}g order`, `${CAST[e.who || (e.buyer === 'indoor' ? 'marty' : ORDER_KINDS.find(k => k.kind === e.buyer).who)].title} • ${e.strain}`], // Marty had the indoor orders before Nina came
+            loyal: () => [`[achievements] ${CAST[e.who].name} is loyal`, `For good • ${e.strain}`]
         }[e.kind]();
         drawCard(r);
         const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;

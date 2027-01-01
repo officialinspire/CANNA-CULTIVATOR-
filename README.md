@@ -181,7 +181,7 @@ Qiao Ren and his Third Wave crew are a fictional syndicate out to corner the tow
 
 | Milestone | What does it |
 |---|---|
-| Quality | Any sale to Darnell or Marty, who both want high quality |
+| Quality | Any sale to Darnell or Nina, who both want high quality |
 | Reliable | Filling a buyer's whole order |
 | Rare | Selling any strain that is not one of the three starters, to anyone |
 
@@ -220,11 +220,34 @@ Hides every bar, label and message, and fills the window with the field or the b
 - **Seeds**: starter seeds for $15, and any strain you have bred for twice its price per gram. Store seeds are never FROST+
 - **Upgrades**: each is bought once. The barn's own three are under **Indoor upgrades** below. *Better lights* raise grow light power to 150%, and indoor plants grow 25% faster for bigger harvests (they ripen in the same time). The *frost cover* halves frost damage outdoors, while plants still gather FROST+ exposure at full speed. The *fifth tray* ($15,000) lets you grow five plants at once instead of four, indoors and outdoors
 - **Market**: the Harvest Market. The base buyer takes any harvest at its normal price, with no limit. Sell a whole batch, or choose **Sell part** to weigh out some of it and see the payout and what stays in stock first
-  - Two more buyers are open at a time, out of four: *Darnell* of Top Shelf Co. wants high quality, *Sunny* the Strain Hunter a strain you have unlocked, *Grandma June* of the Frost Cellar FROST+, and *Marty* of Lamplight Co. a harvest **grown indoors** at 85%, 90% or 95% quality or more, for $3, $5 or $7 a gram extra. They all pay a few dollars more per gram for 40g to 120g. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
-  - Everyone who buys is an adult of 21 or more. In Story each of the four says hello once, when you first open the Market with an order of theirs in it, one at most per visit. A kid who tries his luck at the gate is sent home
+  - Two more buyers are open at a time, out of the six regulars known as [The Plugs](#the-plugs). They all pay a little more per gram than the base price. Each card shows the extra, the room left, whether your harvest fits and how long the order stays
+  - Everyone who buys is an adult of 21 or more. In Story each of the six says hello once, one at most per visit. A kid who tries his luck at the gate is sent home
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer
 
-  - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Marty.
+  - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Nina.
+
+#### The Plugs
+Six named regulars, one button away in the Market. Each has market orders of a kind of their own, and one signature job.
+
+| Buyer | Market orders | Signature job | Pays | Time |
+|---|---|---|---|---|
+| Darnell | 85%, 90% or 95% quality: +$2, $3 or $4 | *Just a Sample*: 10g at 85% or more, then 80g | −$5, then +$4 | 20 days |
+| Sunny the Hippie | One strain you have unlocked: 10% to 15% extra, $2 at least | *A Plate with Some Colors*: 20g each of 3 strains | +$3 | 20 days |
+| Grandma June | 160g to 240g of anything at 60% or more: +$2 or $3. Once you have grown FROST+, sometimes that instead: +$3 to $5 | *The Thursday Circle*: 300g at 60% or more | +$3 | 30 days |
+| Marty | Base price of $25/g or less: +$1 or $2 | *The Bottom Shelf*: 120g of the same | +$2 | 15 days |
+| Nina Pike | Grown indoors at 85%, 90% or 95%: +$3, $5 or $7 | *Short Supply*: 80g, indoors, 90% or more | +$6 | 20 days |
+| Trent | One batch at 75%, 80% or 85%: +$2, $3 or $4 | *Q4 Deliverables*: 100g of one batch at 80% or more | +$4 | 10 days |
+
+Apart from June's large orders, a market order is for 40g to 120g. *One batch* means one strain, with every delivery within 5% of the quality of the first. Orders and jobs can be filled in as many deliveries as you like.
+
+**Favor.** A buyer is met when you open the Market while they have an order, and then offers the job. You can have all six jobs at once.
+- Filling their whole market order: +1. Finishing their job: +2
+- A job that runs out: −1, never below 0. It can be taken again the next day, and starts over
+- A market order that closes costs nothing, and the base buyer always buys
+- **Loyal** is 3 favor with the job done. It is for good, and is written down once, in the save and in Recent Activity
+- Once all six are loyal, an unsigned invitation turns up among The Plugs
+
+**Market share** sets Earl's shop beside Third Wave, by the orders and jobs filled in the last 30 days. Earl's shop gets a point for each one filled, another if it averaged 85% quality or more, one for each different strain in them, and one for each loyal buyer. Third Wave gets 10 for selling at half price, and one for each job you let run out in that time. The share is Earl's points out of them all. It is a score: no price or order depends on it. In Story it says *Half-price boxes* until you have found out whose they are.
 
 ### Indoor upgrades:
 | Upgrade | Price | What it does | Water |
@@ -250,7 +273,7 @@ Hides every bar, label and message, and fills the window with the field or the b
 - **Collection**: all 37 strains, and a secret one once you have found it, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
 - **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
-- **Recent Activity**: your last 30 crosses, first FROST+ harvests, the indoor goal, filled market orders, farm mishaps and anything that fell from the sky
+- **Recent Activity**: your last 30 crosses, buyers turning loyal, first FROST+ harvests, the indoor goal, filled market orders, farm mishaps and anything that fell from the sky
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
 **Move outdoors / Move indoors** (pause menu) carries on the same game in the other place once every tray is empty. Cash, supplies, seeds, harvest and strains come along; the weather starts clear.
