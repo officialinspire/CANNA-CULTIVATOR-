@@ -27,7 +27,7 @@ JSON.parse(read(art[0]), (key, value) => {
 });
 const files = [...new Set([
     'index.html', 'index.js', 'styles.css', 'manifest.webmanifest',
-    'inspiresoftwareintro.mp4', 'menu.mp3', 'gameplay.mp3', ...art,
+    'inspiresoftwareintro.mp4', ...art,
     ...Object.entries(FOLDERS).flatMap(([dir, wanted]) => walk(dir).filter(path => wanted.test(path)))
 ])].sort();
 
