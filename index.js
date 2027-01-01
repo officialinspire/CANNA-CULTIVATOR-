@@ -12068,7 +12068,7 @@ function drawPauseMenu() {
     const cols = m.short ? 3 : height < entries.length * (m.btn + m.gap) + 90 * m.k ? 2 : 1;
     const spare = (cols - entries.length % cols) % cols; // Resume takes what would be left over
     const rows = ceil(entries.length / cols);
-    const inner = drawPanel((cols > 1 ? 640 : 400) * m.k, (cols > 1 ? 300 : 470 + (entries.length - 7) * 54) * m.k);
+    const inner = drawPanel((cols > 1 ? 640 : 400) * m.k, (cols === 3 ? 300 : cols === 2 ? 110 + rows * 54 : 470 + (entries.length - 7) * 54) * m.k);
     const area = drawHeader('Paused', `Day ${floor(gameTime / DAY_TICKS)} • $${player.money.toLocaleString('en-US')} • ${progressSaved ? 'Saved' : 'Not saved'}`, inner);
     const w = (area.w - m.gap * (cols - 1)) / cols;
     const h = (area.h - m.gap * (rows - 1)) / rows;
