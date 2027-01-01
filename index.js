@@ -1468,6 +1468,13 @@ function skyState() {
     return sky;
 }
 
+// How strongly a high sun shines on the field, 0 to 1. Cloud takes it away before the sky is fully grey.
+// For looks only: plants grow by their own light.
+function highSun() {
+    const cover = shownCover === null ? skyCover() : shownCover;
+    return smooth01((sin(dayNightCycle) - 0.5) / 0.3) * (1 - smooth01((cover - 0.15) / 0.5));
+}
+
 // The sky overhead and at the horizon, in this season's tint and greyer under cloud
 function skyTones(sky, cover) {
     const tint = seasonPalette().sky;
@@ -1564,6 +1571,8 @@ function skyPlace(p, x, lift) {
     return [g.plantArea.x + g.plantArea.w / 2 + x * (g.plantArea.w / 2 - 45), rise - lift * (rise - peak)];
 }
 
+const SUNLIGHT = [255, 232, 140];
+
 // Soft light over the scenery and plants. Labels and controls are drawn after it.
 function drawSceneLight(field) {
     if (growLocation !== 'outdoor') return drawCanopyLight(field); // Grow lamps light the plants indoors
@@ -1571,8 +1580,21 @@ function drawSceneLight(field) {
     const veil = mixRgb([255, 255, 255], [204, 212, 226], shownCover || 0);
     const sky = skyState();
     const light = sky.light.map((v, i) => v * veil[i] / 255);
-    if (min(...light) > 253) return;
     const ctx = drawingContext;
+    const sun = highSun();
+    if (sun > 0.02) { // Warm, and strongest on the field. Overlay leaves white and black alone.
+        const above = field.h * 0.25; // Painted bright already
+        const shine = ctx.createLinearGradient(0, field.y + above, 0, field.y + field.h);
+        shine.addColorStop(0, rgbCss(SUNLIGHT, 0));
+        shine.addColorStop(0.3, rgbCss(SUNLIGHT, 0.32 * sun));
+        shine.addColorStop(1, rgbCss(SUNLIGHT, 0.3 * sun));
+        ctx.save();
+        ctx.globalCompositeOperation = 'overlay';
+        ctx.fillStyle = shine;
+        ctx.fillRect(field.x, field.y + above, field.w, field.h - above);
+        ctx.restore();
+    }
+    if (min(...light) > 253) return;
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgbCss(light);
@@ -2102,7 +2124,7 @@ function paintFieldTree(ctx, tall, land, light) {
     };
     if (light) {
         const { side, rgb } = EDGE_LIGHT[light];
-        ctx.strokeStyle = rgbCss(rgb, 0.8);
+        ctx.strokeStyle = rgbCss(rgb, side ? 0.8 : 0.45);
         if (bare > 0.5) {
             ctx.globalAlpha = 0.45;
             ctx.translate(side * 0.012, 0);
@@ -2115,7 +2137,7 @@ function paintFieldTree(ctx, tall, land, light) {
             ctx.globalCompositeOperation = 'source-over';
             ctx.lineWidth = 0.028;
             ctx.beginPath();
-            ctx.arc(x, y, r - 0.014, side < 0 ? PI * 0.98 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 2.02);
+            ctx.arc(x, y, r - 0.014, ...(side ? [PI * (side < 0 ? 0.98 : 1.45), PI * (side < 0 ? 1.55 : 2.02)] : litArc(0)));
             ctx.stroke();
         }
         return;
@@ -2254,17 +2276,19 @@ function paintNearLand(ctx, p, land, calm) {
     });
 }
 
-// Low sun or moon: light along the edges that face it, and the shadows the fence throws.
-// side: -1 lit from the left, 1 from the right.
+// Light along the edges that face the sun or moon, and the shadows the fence throws.
+// side: -1 lit from the left, 1 from the right, 0 from above.
 const EDGE_LIGHT = {
     dawn: { side: -1, rgb: [255, 206, 140], reach: 1.5 },
     dusk: { side: 1, rgb: [255, 168, 92], reach: 3 },
-    moon: { side: -1, rgb: [206, 224, 255], reach: 1.2 }
+    moon: { side: -1, rgb: [206, 224, 255], reach: 1.2 },
+    noon: { side: 0, rgb: [255, 240, 160], reach: 0.3 }
 };
+const litArc = side => side < 0 ? [PI * 1.02, PI * 1.55] : side > 0 ? [PI * 1.45, PI * 1.98] : [PI * 1.16, PI * 1.84]; // Of a round crown
 
 function paintEdgeLight(ctx, p, kind, bare) {
     const { side, rgb, reach } = EDGE_LIGHT[kind];
-    const lit = rgbCss(rgb, 0.85);
+    const lit = rgbCss(rgb, side ? 0.85 : 0.5);
     // What stands in front takes away the light on what is behind it
     const hide = paint => {
         ctx.globalCompositeOperation = 'destination-out';
@@ -2277,7 +2301,7 @@ function paintEdgeLight(ctx, p, kind, bare) {
             hide(() => discs(ctx, [[x, y, r, q]]));
             ctx.lineWidth = line;
             ctx.beginPath();
-            ctx.ellipse(x, y, max(1, r - line / 2), max(1, r * q - line / 2), 0, side < 0 ? PI * 1.02 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 1.98);
+            ctx.ellipse(x, y, max(1, r - line / 2), max(1, r * q - line / 2), 0, ...litArc(side));
             ctx.stroke();
         }
     };
@@ -2290,16 +2314,16 @@ function paintEdgeLight(ctx, p, kind, bare) {
             ctx.beginPath();
             ctx.moveTo(x + side * s * 0.36, y + s * 1.9);
             ctx.lineTo(x + side * s * 0.22, y);
-            ctx.stroke();
+            if (side) ctx.stroke();
         }
         hide(() => { hillPath(ctx, p, hill); ctx.fill(); });
         ctx.lineWidth = 1.4;
-        ctx.globalAlpha = 0.6;
+        ctx.globalAlpha = side ? 0.6 : 0.3;
         hillPath(ctx, p, hill, false);
         ctx.stroke();
         ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = bare || kind === 'moon' ? 0.4 : 0.7;
+    ctx.globalAlpha = bare || kind === 'moon' || !side ? 0.4 : 0.7;
     const trees = treeLine(p);
     crowns(trees.filter((_, i) => i % 3), 1.2); // Painted in this order
     crowns(trees.filter((_, i) => i % 3 === 0), 1.2);
@@ -2308,7 +2332,9 @@ function paintEdgeLight(ctx, p, kind, bare) {
     const s = p.far * 0.3;
     ctx.lineWidth = max(1.4, s * 0.13);
     ctx.beginPath();
-    [[0.8, 0], [0.8, -0.95], [0.53, -1.5], [0, -1.85]].forEach(([dx, dy]) => ctx.lineTo(p.barnX + side * dx * s, p.horizon + dy * s));
+    (side ? [[0.8, 0], [0.8, -0.95], [0.53, -1.5], [0, -1.85]].map(([dx, dy]) => [side * dx, dy])
+        : [[-0.8, -0.95], [-0.53, -1.5], [0, -1.85], [0.53, -1.5], [0.8, -0.95]]) // The roof
+        .forEach(([dx, dy]) => ctx.lineTo(p.barnX + dx * s, p.horizon + dy * s));
     ctx.stroke();
     hedgeTops(p).forEach(spots => hide(() => discs(ctx, spots)));
 
@@ -2328,7 +2354,7 @@ function paintEdgeLight(ctx, p, kind, bare) {
     ctx.fill();
     ctx.fillStyle = lit;
     for (let up of [0.46, 0.86]) ctx.fillRect(0, f.foot - f.tall * up, width, max(1, f.rail * 0.4));
-    for (let x of f.posts) ctx.fillRect(x + side * f.w / 2 - (side > 0 ? f.w * 0.35 : 0), f.foot - f.tall, f.w * 0.35, f.tall);
+    if (side) for (let x of f.posts) ctx.fillRect(x + side * f.w / 2 - (side > 0 ? f.w * 0.35 : 0), f.foot - f.tall, f.w * 0.35, f.tall);
 
     // The lip of the bed
     ctx.strokeStyle = rgbCss(rgb, 0.5);
@@ -2347,7 +2373,7 @@ function paintHedgeLight(ctx, p, kind) {
         discs(ctx, [[x, y, r, q]]);
         ctx.globalCompositeOperation = 'source-over';
         ctx.beginPath();
-        ctx.ellipse(x, y, max(1, r - 0.7), max(1, r * q - 0.7), 0, side < 0 ? PI * 1.02 : PI * 1.45, side < 0 ? PI * 1.55 : PI * 1.98);
+        ctx.ellipse(x, y, max(1, r - 0.7), max(1, r * q - 0.7), 0, ...litArc(side));
         ctx.stroke();
     }
 }
@@ -2356,11 +2382,12 @@ function paintHedgeLight(ctx, p, kind) {
 function edgeLight(sky) {
     const h = sky.height;
     const clear = 1 - (shownCover || 0) * 0.75;
+    if (h > 0.62) return ['noon', smooth01((h - 0.62) / 0.2) * highSun()];
     if (h < -0.28) return ['moon', smooth01((-h - 0.28) / 0.35) * clear];
     return [cos(dayNightCycle) > 0 ? 'dawn' : 'dusk', smooth01((h + 0.28) / 0.25) * (1 - smooth01((h - 0.15) / 0.5)) * clear];
 }
 
-// Each pot's shadow on the bed: short at midday, long when the sun or moon is low
+// Each pot's shadow on the bed: short, dark and clear at midday, long when the sun or moon is low
 function drawPlantShadows(g) {
     const sky = skyState();
     const sun = sky.height > 0;
@@ -2385,6 +2412,20 @@ function drawPlantShadows(g) {
         ctx.quadraticCurveTo(plant.x - r + dx * 0.6, y + dy * 1.6, plant.x + dx, y + dy * 1.6);
         ctx.quadraticCurveTo(plant.x + r + dx * 0.9, y + dy * 1.2, plant.x + r, y);
         ctx.closePath();
+        ctx.fill();
+    }
+    const noon = highSun();
+    if (noon > 0.02) for (let [colour, across, deep] of [[`rgba(26, 12, 20, ${0.34 * noon})`, 0, 7], [`rgba(18, 8, 14, ${0.5 * noon})`, 1, 4]]) {
+        ctx.fillStyle = colour;
+        ctx.beginPath(); // The leaves' shade on the bed, then the pot's own about its foot
+        for (let plant of plants) {
+            const size = plant.viewScale;
+            const pot = min(plant.width, 14 + plant.width * 0.4);
+            const r = (across ? pot * 1.02 : max(pot * 1.25, plant.halfWidth() * 0.82)) * size;
+            const x = plant.x + away * r * 0.18, y = plant.y + 23 * size;
+            ctx.moveTo(x + r, y);
+            ctx.ellipse(x, y, r, deep * size, 0, 0, TWO_PI);
+        }
         ctx.fill();
     }
     ctx.restore();
@@ -2476,7 +2517,9 @@ function drawOutdoorScene() {
     ctx.rect(0, 0, width, p.h); // Clouds stay out of the top bar
     ctx.clip();
 
-    const { top, low } = skyTones(sky, cover);
+    const sun = highSun();
+    const tones = skyTones(sky, cover);
+    const top = mixRgb(tones.top, [48, 152, 244], 0.7 * sun), low = mixRgb(tones.low, [212, 240, 255], 0.75 * sun);
     const gradient = ctx.createLinearGradient(0, 0, 0, horizon);
     for (let t of [0, 0.25, 0.5, 0.75, 1]) gradient.addColorStop(t, rgbCss(mixRgb(top, low, t * t)));
     ctx.fillStyle = gradient;
@@ -2522,7 +2565,7 @@ function drawOutdoorScene() {
         const high = smooth01(sky.height / 0.6);
         const warm = mixRgb([255, 140, 70], [255, 248, 190], high);
         ctx.globalAlpha = sky.sunAlpha * veil;
-        glow(x, y, max(200, width * 0.35), warm, 0.75 - 0.4 * high);
+        glow(x, y, max(200, width * 0.35), mixRgb(warm, [255, 253, 226], sun), 0.75 - 0.4 * high + 0.3 * sun);
         ctx.fillStyle = rgbCss(warm, 0.22);
         disc(x, y, 52 * size);
         ctx.fillStyle = rgbCss(warm, 0.4);
@@ -2558,7 +2601,7 @@ function drawOutdoorScene() {
     }
 
     // Clouds: more, denser and greyer as cover rises. drawSceneLight tints them later.
-    ctx.fillStyle = rgbCss(mixRgb([255, 255, 255], [168, 177, 190], cover), 0.45 + cover * 0.4);
+    ctx.fillStyle = rgbCss(mixRgb([255, 255, 255], [168, 177, 190], cover), 0.45 + cover * 0.4 + 0.25 * sun);
     for (let i = 0; i < 8; i++) {
         ctx.globalAlpha = constrain(3 + cover * 5 - i, 0, 1); // Later clouds fade in with cover
         if (!ctx.globalAlpha) break;
@@ -4918,7 +4961,9 @@ class Plant {
         this.drawStem(view);
         leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
         for (let flower of flowers) this.drawFlower(flower, view);
-        if (light.lamp) this.drawLampSheen(view);
+        const noon = light.lamp ? 0 : highSun();
+        if (light.lamp) this.drawSheen(view, 0.42, 0.3);
+        else if (noon > 0.02) this.drawSheen(view, 0.5 * noon, 0.12);
         this.drawSurfaceFx(view);
         this.drawPests(view);
         this.drawLadybug(view);
@@ -5130,17 +5175,17 @@ class Plant {
         ctx.restore();
     }
 
-    // Lamplight catching the upper leaves, along one side of the middle rib
-    drawLampSheen(view) {
+    // Lamplight or high sun catching the upper leaves, along one side of the middle rib
+    drawSheen(view, alpha, from) {
         const ctx = drawingContext;
         const { shape, bend, light, lit } = view;
         ctx.save();
-        ctx.strokeStyle = `rgba(${light.rgb}, 0.42)`;
+        ctx.strokeStyle = `rgba(${light.rgb}, ${alpha})`;
         ctx.lineCap = 'round';
         ctx.lineWidth = max(1.1 / this.viewScale, this.width * 0.022);
         ctx.beginPath();
         shape.leaves.forEach((leaf, i) => {
-            if (leaf.back || leaf.size < 6 || leaf.y > shape.top * 0.3) return;
+            if (leaf.back || leaf.size < 6 || leaf.y > shape.top * from) return;
             const turn = this.leafTurn(leaf, i, view);
             const at = along => [leaf.x + bend(leaf.y) + sin(turn) * leaf.size * along + cos(turn) * lit * leaf.size * 0.05,
                 leaf.y - cos(turn) * leaf.size * along + sin(turn) * lit * leaf.size * 0.05];
