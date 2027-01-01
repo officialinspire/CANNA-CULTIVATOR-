@@ -1,5 +1,5 @@
 // === GAME STATE ===
-let gameState = 'openingCredits'; // openingCredits, titleScreen, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData, photo
+let gameState = 'openingCredits'; // openingCredits, titleScreen, modeSelect, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData, photo, story
 const newPlayer = () => ({
     money: 500,
     inventory: {
@@ -25,6 +25,7 @@ const newPlayer = () => ({
     journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
     mishaps: newMishaps(), // See FARM MISHAPS
     ladybug: newLadybug(), // See LADYBUG GUARD
+    story: newStory(), // See STORY
     completedFirstHarvest: false,
     unlockedStrains: ['Northern Lights', 'Sour Diesel', 'Purple Haze'] // Track unlocked strains
 });
@@ -4035,6 +4036,11 @@ function frostResistance(strain) {
 // time they take to ripen does not change.
 const LIGHT_BOOST = 1.25;
 
+// Every feed counts the same towards health. On top of that each has a job of its own, which it does
+// while the plant has at least this much: N in leaf, P at the moment it ripens, K all the time.
+const FEED_ROLE = { least: 60, leaf: 1.15, bud: 1.1, tough: 0.75 }; // tough: what is left of new pests and frost
+const wellFed = (plant, name) => plant.nutrients[name] >= FEED_ROLE.least;
+
 // Chance of more pests on a plant each tick. The barn keeps some out, but never all.
 const PEST_CHANCE = { outdoor: 0.0005, indoor: 0.0003 };
 
@@ -4240,7 +4246,7 @@ function updateMishaps() {
     const state = player.mishaps;
     if (growLocation !== 'outdoor' || gameState !== 'growing' || today() <= state.rolled) return;
     state.rolled = today();
-    if (!plants.length) return;
+    if (!plants.length || (player.story.step !== null && !player.story.replay)) return; // Not during the first tour
     state.raidSafe = max(0, state.raidSafe - 1);
     if (state.safe > 0) {
         state.safe--;
@@ -5121,7 +5127,7 @@ class Plant {
     }
 
     update() {
-        this.age += timeSpeed;
+        if (!tourHolds(this)) this.age += timeSpeed;
         
         // Update growth stage - MUCH slower progression
         this.stage = stageAt(this.strain, this.age);
@@ -5130,6 +5136,7 @@ class Plant {
         if (this.health > 50 && this.stage !== 'harvest') {
             let growthRate = strainDatabase[this.strain].growthRate;
             if (this.stage === 'vegetative') growthRate *= 1.5;
+            if (this.stage !== 'flowering' && wellFed(this, 'nitrogen')) growthRate *= FEED_ROLE.leaf;
             if (this.location === 'indoor' && player.inventory.lights.power >= 150) growthRate *= LIGHT_BOOST;
             this.height += growthRate * 0.05 * timeSpeed;
             this.width = this.height * 0.4;
@@ -5157,7 +5164,7 @@ class Plant {
         // Pest increase - much slower, and none while a ladybug is there
         if (random() < PEST_CHANCE[this.location] && !isGuarded(this)) {
             const before = pestBand(this.pests);
-            this.pests = min(100, this.pests + random(3, 8));
+            this.pests = min(100, this.pests + random(3, 8) * (wellFed(this, 'potassium') ? FEED_ROLE.tough : 1));
             const band = pestBand(this.pests);
             if (band !== before) { // Found, or a step worse
                 addNotification(before ? `[pests] ${band.name} pests on ${this.strain} now: ${pestPercent(this.pests)}`
@@ -5187,7 +5194,7 @@ class Plant {
         this.frostExposure = min(100, this.frostExposure + FROST.exposurePerTick * timeSpeed);
         this.frostDamage = min(100, this.frostDamage +
             FROST.exposurePerTick * timeSpeed * FROST.damagePerExposure * (1 - frostResistance(this.strain)) *
-            (player.inventory.frostCover ? FROST.coverDamage : 1));
+            (player.inventory.frostCover ? FROST.coverDamage : 1) * (wellFed(this, 'potassium') ? FEED_ROLE.tough : 1));
 
         if (!wasReady && this.earnedFrostPlus()) {
             addNotification(`[frost] ${this.strain} is FROST+! Keep damage under ${FROST.maxDamage}%`, 'success', { strain: this.strain });
@@ -5281,7 +5288,7 @@ class Plant {
         if (this.gender === 'male') return 0;
         let baseYield = this.height * 0.5;
         let healthMultiplier = this.health / 100;
-        return floor(baseYield * healthMultiplier * this.buds.length * 0.5);
+        return floor(baseYield * healthMultiplier * this.buds.length * 0.5 * (wellFed(this, 'phosphorus') ? FEED_ROLE.bud : 1));
     }
 
     // The growing screen draws labels itself, after the scene's light has been laid over the plants
@@ -6081,7 +6088,13 @@ class Button {
     display() {
         const down = this.isPressed();
         push();
-        if (this.ghost) { // Hit area over something already drawn; only hover and press show
+        if (this.ghost) { // Hit area over something already drawn; only hover, press and a hint show
+            if (this.suggested) {
+                noFill();
+                stroke(...UI.amber);
+                strokeWeight(4);
+                rect(this.x + 1, this.y + 1, this.w - 2, this.h - 2, 9);
+            }
             if (this.hovered || down) {
                 if (down) fill(...UI.mint, 40);
                 else noFill();
@@ -6841,7 +6854,7 @@ function musicForScreen() {
         fieldTrack = null; // The next game chooses afresh
         return 'title';
     }
-    if (['strainSelect', 'strainList', 'hybridization', 'shop'].includes(gameState)) {
+    if (['modeSelect', 'strainSelect', 'strainList', 'hybridization', 'shop'].includes(gameState)) {
         if (fieldTrack) fieldTrack.heard = min(fieldTrack.heard, MUSIC_HOLD_MS - MUSIC_BACK_MS);
         return 'menus';
     }
@@ -7103,8 +7116,8 @@ function updateWeather() {
 const SAVE_KEY = 'cannaCultivatorSave';
 const BACKUP_KEY = 'cannaCultivatorSaveBackup'; // The good save before the latest write
 // 1: saves without a version, run id or revision. 2: harvest batches without ids. 3: never more than four plants.
-// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs
-const SAVE_VERSION = 7;
+// 4: no reservoir or drip feed, and batches without a location. 5: no farm mishaps. 6: no ladybugs. 7: no story
+const SAVE_VERSION = 8;
 const IMPORT_LIMIT = 2e6; // Characters. A real save is a few thousand.
 
 let runId = null; // null when no game is being played
@@ -7243,6 +7256,7 @@ function normalizeSave(data, raw) {
     const isNew = !object(from.achievements);
     if (!isNew) owner.achievements = from.achievements;
     owner.achievements = achievementRecord(owner, grown.length);
+    owner.story = savedStory(from.story, owner.achievements.stats, floor(now / DAY_TICKS));
     const sky = data.weather;
     const calm = newWeather();
     const version = Number.isFinite(data.version) ? data.version : 1;
@@ -7538,6 +7552,8 @@ function applySave(save, raw, message) {
     player = save.player;
     plants = grown;
     selectedPlant = null;
+    storyTalk = null;
+    storyLine = 0;
     clearLab();
     gameTime = save.gameTime;
     dayNightCycle = save.dayNightCycle;
@@ -8254,6 +8270,549 @@ function drawMiniPlant(x, y, s, leafColor) {
     pop();
 }
 
+// === STORY ===
+// Earl "Cornbread" Mercer runs a fictional crew on a fictional Michigan farm, and shows new growers
+// round it. Story mode is a choice made with each new game: the rules are the same in Free Grow, and
+// Earl keeps quiet there. All that is remembered is in player.story, inside the normal save:
+// { mode, step: of the tour, or null, replay, seen: one-time talks, choices, milestones, last }.
+// Ids of steps, talks and milestones are saved, so never rename them.
+//
+// In the field and the barn he talks on a strip that has its own place above the plants, so it covers
+// nothing. On other screens, and when he wants an answer, he has a dialog that is put away first.
+let storyPick = 'story'; // For the next new game
+let storyLine = 0; // How far into the lines on show. After a reload a talk starts over.
+let storyTalk = null; // The one-time talk on the strip: an entry of STORY_TALKS
+let storyShownAt = { key: null, at: 0 };
+let earlArt = null; // { whole, face }, once loaded
+
+function newStory(mode = 'free') {
+    return { mode, step: null, replay: false, seen: [], choices: {}, milestones: {}, last: 0 };
+}
+
+const STORY_MILESTONES = [ // stat: of player.achievements, which has counted these since before there was a story
+    { id: 'tour', name: 'Learned the ropes from Earl', icon: 'select' },
+    { id: 'harvest', name: 'Brought in a harvest', icon: 'harvest', stat: 'harvests' },
+    { id: 'sale', name: 'Made the first sale', icon: 'sell', stat: 'sales' },
+    { id: 'hybrid', name: 'Bred a strain of your own', icon: 'breed', stat: 'hybrids' },
+    { id: 'frost', name: 'Brought in a FROST+ plant', icon: 'frost', stat: 'frostHarvests' },
+    { id: 'challenge', name: 'Told Earl he was wrong', icon: 'info' },
+    { id: 'trust', name: 'Heard Earl out', icon: 'done' }
+];
+
+// --- The tour ---
+// A step with does is over once that has really happened, see storyDid(). Until then its control is
+// ringed: aim gives ids, best first. Without does, or when can() says it is not possible now, as in
+// a replay with nothing ripe, there is a Next button. prime: what the first tour arranges for the step.
+const anyPlant = test => plants.some(test);
+const canFeed = name => player.inventory.nutrients[name] >= 5 && anyPlant(p => p.nutrients[name] < 99.5);
+const trayOf = test => `plant-slot-${max(0, plants.findIndex(test))}`;
+const aimCare = (id, test = () => true) => selectedPlant && test(selectedPlant) ? [id, 'more'] : [trayOf(test)];
+const inFlower = plant => plant.stage === 'flowering';
+const TOUR = [
+    { id: 'hello', lines: () => ['Welcome to the Cornbread Mafia. Sounds bigger on paper. In person it’s me, a cat, and a tractor that starts when it feels respected.',
+        ...(player.story.replay ? ['Going round again? Good. I’ve forgotten most of it myself. We’ll use whatever you’ve got growing.']
+            : ['The young plant in the first tray is yours. The runt beside her is mine. We’ll practise on the pair of them.'])] },
+    { id: 'select', does: 'select', can: () => plants.length > 0, aim: () => ['plant-slot-0'],
+        lines: () => ['Pick your plant in the first tray. She’s got a whole panel telling you what’s wrong. I had to learn by looking disappointed at mine.'],
+        otherwise: 'Nothing planted just now. When there is, pick a plant and her panel tells you what’s wrong.' },
+    { id: 'water', does: 'water', can: () => player.inventory.water >= 10 && anyPlant(p => p.water < 99.5), aim: () => aimCare('water', p => p.water < 99.5),
+        lines: () => ['Check the water gauge on her panel, then press Water. You’re watering a plant. You ain’t putting out the barn.'],
+        otherwise: 'Nobody’s thirsty, or you’re out of water. Either way: gauge first, then Water.' },
+    { id: 'nitrogen', does: 'nitrogen', can: () => canFeed('nitrogen'), aim: () => aimCare('nitrogen', p => !inFlower(p) && p.nutrients.nitrogen < 99.5 || plants.every(inFlower)),
+        lines: () => [`N is for leafy growth. Hold it at ${FEED_ROLE.least}% or more while she’s young and she grows faster. Press Feed N.`],
+        otherwise: `N is for leafy growth. Hold it at ${FEED_ROLE.least}% or more while a plant is young.` },
+    { id: 'phosphorus', does: 'phosphorus', can: () => canFeed('phosphorus'), aim: () => aimCare('phosphorus', p => inFlower(p) || !anyPlant(inFlower)),
+        lines: () => [`P is for flowering. ${anyPlant(inFlower) ? 'Pick the one in flower and press Feed P.' : 'Press Feed P.'} ${FEED_ROLE.least}% or more when she ripens means heavier buds.`],
+        otherwise: `P is for flowering. ${FEED_ROLE.least}% or more when a plant ripens means heavier buds.` },
+    { id: 'potassium', does: 'potassium', can: () => canFeed('potassium'), aim: () => aimCare('potassium'),
+        lines: () => [`K makes a plant tough. At ${FEED_ROLE.least}% or more, new pests and frost do her less harm. Press Feed K.`],
+        otherwise: `K makes a plant tough. At ${FEED_ROLE.least}% or more, new pests and frost do her less harm.` },
+    { id: 'pests', does: 'pesticide', can: () => player.inventory.pesticide >= 1 && anyPlant(p => p.pests > 0), aim: () => aimCare('pesticide', p => p.pests > 0),
+        prime: () => {
+            const plant = plants.find(p => !inFlower(p)) || plants[0];
+            if (!plant) return;
+            plant.pests = max(plant.pests, 34);
+            plant.calculateHealth();
+        },
+        lines: () => ['Bugs on the leaves, and “Pests” on her card. That’s customers who ain’t paying. Pick her and press Spray.'],
+        otherwise: 'No pests today. You’ll see bugs on the leaves and “Pests” on the card. Pick that plant and press Spray.' },
+    { id: 'ripe', does: 'harvest', can: () => anyPlant(p => p.stage === 'harvest'), aim: () => aimCare('harvest', p => p.stage === 'harvest'),
+        prime: () => {
+            const plant = plants.find(inFlower);
+            if (!plant) return;
+            plant.age = 3000 + strainDatabase[plant.strain].flowering * 3;
+            plant.stage = 'harvest';
+            plant.yield = max(1, plant.calculateYield());
+        },
+        lines: () => ['My runt’s done: copper hairs, and her card says Ready. That’s the only time to cut. Pick her and press Harvest.'],
+        otherwise: 'Nothing’s ripe yet. Wait for copper hairs and “Ready” on the card, then press Harvest. Not before.' },
+    { id: 'place', lines: () => ['Indoors, the lights and the water are your job. Better lamps, a tank, then a drip line. Steady care makes top grade, and healthy parents for crossing.',
+        'Outdoors the light is free and the sky makes decisions without consulting you. Rain, frost, more bugs, and a goat with no respect for property.',
+        'Genetics Lab’s in the Pause menu. Cross the right two ripe plants, in the right conditions, and you get something new. Pest spray works the same in both places.'] },
+    { id: 'store', does: 'store', aim: () => ['shop'],
+        lines: () => [player.harvestedWeed.length ? 'Now you’ve got something to sell, so the Store matters. Press Store.' : 'Supplies, seeds and equipment all come from the Store. Press Store and have a look.'] },
+    { id: 'sell', does: 'sale', can: () => player.harvestedWeed.length > 0,
+        aim: () => gameState !== 'shop' ? ['shop'] : storeTab !== 'sell' ? ['tab-sell'] : ['sale-commit', ...buttons.filter(b => /^sell-/.test(b.id)).map(b => b.id)],
+        dialog: () => ['Supplies, seeds and upgrades are along the top. Market is where we get paid. Open it and sell that harvest.'],
+        lines: () => ['You’ve still got a harvest to sell. Press Store, open Market, and sell it.'],
+        otherwise: 'Nothing to sell just now. When there is, it goes through the Market tab in the Store.' },
+    { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant'],
+        lines: () => ['An empty tray is a chair nobody’s sitting in. Press Plant and choose a seed.'],
+        otherwise: 'When a tray is free and you’ve got a seed, press Plant. An empty tray earns nothing.' },
+    { id: 'bye', lines: () => ['That’s the tour. Nobody’s grading your handwriting. I’ll holler when something’s worth hollering about, and you can hear this again from Story in the Pause menu.'] }
+];
+const tourAt = id => TOUR.findIndex(step => step.id === id);
+const tourStep = () => TOUR[tourAt(player.story.step)] || null;
+const tourWaits = step => !!step.does && (!step.can || step.can());
+
+function startTour(replay) {
+    Object.assign(player.story, { step: TOUR[0].id, replay });
+    storyTold.clear();
+    storyLine = 0;
+    storyTalk = null;
+}
+
+// The first tour has a plant of Earl's in the second tray, held in flower until its step comes
+function setUpTour() {
+    const young = plants[0];
+    Object.assign(young, { gender: 'female', water: 45, nutrients: { nitrogen: 50, phosphorus: 50, potassium: 50 } });
+    const strain = STARTER_STRAINS.find(name => name !== young.strain);
+    const runt = new Plant(strain, growLocation, width / 2, height / 2);
+    Object.assign(runt, { gender: 'female', height: 36, width: 14.4, water: 75, nutrients: { nitrogen: 70, phosphorus: 50, potassium: 60 } });
+    runt.age = 3000 + strainDatabase[strain].flowering * 2 + 1;
+    runt.stage = stageAt(strain, runt.age);
+    runt.regrowBuds();
+    while (runt.buds.length < 2) runt.buds.push({ x: random(-8, 8), y: random(-35, -10), size: 7, crystals: [], density: strainDatabase[strain].budDensity });
+    runt.buds.length = 2; // A runt: worth a little, not a head start
+    plants.push(runt);
+    startTour(false);
+}
+
+const tourHolds = plant => player.story.step !== null && !player.story.replay && plant.stage === 'flowering' && tourAt(player.story.step) < tourAt('ripe');
+
+function nextTourStep() {
+    const { story } = player;
+    const next = TOUR[tourAt(story.step) + 1];
+    storyLine = 0;
+    if (!next) return endTour(true);
+    story.step = next.id;
+    if (next.prime && !story.replay) next.prime();
+    checkpoint(); // With what was arranged for the step, so a reload comes back to the same place
+}
+
+function endTour(finished) {
+    Object.assign(player.story, { step: null, replay: false, last: today() });
+    storyLine = 0;
+    if (finished) reachMilestone('tour');
+    checkpoint();
+}
+
+function requestSkipTour() {
+    openModal({
+        title: 'Skip the tour?', text: 'Your plants and everything you have stay as they are. Story in the Pause menu plays the tour again.',
+        cancel: '[back] Keep going', confirm: '[next] Skip tour', run: () => endTour(false), focusAfter: 'escape'
+    });
+}
+
+// Something the player did has succeeded
+function storyDid(what) {
+    const { milestones } = player.story;
+    for (let { id } of STORY_MILESTONES) if (id === what && milestones[id] === undefined) milestones[id] = today();
+    if (what === 'store' && !talked('store')) player.story.seen.push('store');
+    const step = tourStep();
+    if (step && step.does === what) nextTourStep();
+}
+
+function reachMilestone(id) {
+    if (player.story.milestones[id] === undefined) player.story.milestones[id] = today();
+}
+
+// --- One-time talks ---
+// The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
+// where: a screen it belongs to, other than the field. aim: as for the tour.
+const TALK_REST = 2;
+const lately = kind => player.journal.log.some(event => event.kind === kind && today() - event.day <= 2);
+const gear = (id, money, place = null) => {
+    const item = UPGRADES.find(other => other.id === id);
+    return !item.owned(player.inventory) && !upgradeBefore(item) && player.money >= max(money, item.cost) && (!place || place === growLocation);
+};
+const stat = key => player.achievements ? player.achievements.stats[key] : 0;
+const STORY_TALKS = [
+    { id: 'goat', when: () => lately('animal'), lines: ['That goat stood there chewing while I hollered. I’ll give it this. It knows good product.'] },
+    { id: 'theft', when: () => lately('theft'), lines: ['Took the plant and left a seed. That’s either a thief with manners or one in a hurry.', 'I already had three neighbours tried and sentenced before breakfast. Cat talked me down.'] },
+    { id: 'raid', when: () => lately('raid'), lines: ['Well. Sit a minute. Sirens still put my back against a wall before I know I’ve stood up.', 'It passes. It always passes. Then you plant again, because the trays don’t care what kind of day you had.'] },
+    { id: 'ladybug', when: () => anyPlant(isGuarded), lines: ['Leave that little red one alone. She’s the only help around here that works for lunch.'] },
+
+    { id: 'store', when: () => player.harvestedWeed.length > 0, aim: () => ['shop'], lines: ['You’ve got something to sell, so now the Store matters. Market is the last tab. Supplies, seeds and equipment are the others.'] },
+    { id: 'gear-lights', when: () => stat('harvests') > 0 && gear('lights', 300, 'indoor'), aim: () => ['shop'],
+        lines: ['You can afford better lamps now. Everything in the barn grows faster under ’em. Buy ’em if you’ve still got cash to feed what’s under there.'] },
+    { id: 'gear-cover', when: () => weather.current === 'frost' && gear('cover', 200, 'outdoor'), aim: () => ['shop'],
+        lines: ['Cold’s in. The Store has a frost cover. Halves the damage, and she still earns her FROST+.'] },
+    { id: 'gear-reservoir', when: () => gear('reservoir', 1500, 'indoor'), aim: () => ['shop'],
+        lines: ['You can afford the water tank. A tank buys you time. Water still has to come from somewhere, so keep it filled. Ask me how I know.'] },
+    { id: 'gear-drip', when: () => gear('drip', 6000, 'indoor'), aim: () => ['shop'],
+        lines: ['With the tank in, you can hang a drip line. It waters and feeds the whole barn. Takes your job, really. You’ll find another one. Trim something.'] },
+    { id: 'gear-tray', when: () => gear('tray', 15000), aim: () => ['shop'],
+        lines: ['Store’s got a fifth tray, and you’ve got the money. One more plant every round, indoors or out. Pays for itself slow, like most good things.'] },
+
+    { id: 'lab', where: 'hybridization', when: () => true, lines: ['Check both parents and the conditions before you cross. Both have to be ripe. Once you commit, those trays are empty.', 'Healthy parents, better seed. I know how that sounds, coming from me.'] },
+    { id: 'crop', when: () => stat('harvests') > 1, lines: ['That one was all you. I only stood near it, which some days is most of what I do.'] },
+    { id: 'hybrid', when: () => stat('hybrids') > 0, lines: ['You made a new one. Forty years at this and I still get a little stupid about that part.'] },
+    { id: 'frost', when: () => stat('frostHarvests') > 0, lines: ['FROST+. She took the cold and came out better for it. Doesn’t work on everybody. Nice when it does.'] },
+
+    { id: 'buyer', when: () => stat('sales') > 1, ask: ['He paid us, Earl', 'I’ll watch him'],
+        lines: ['That buyer wore a clean shirt to a barn. Nobody does that unless he’s counting something. I say we cut him off.'],
+        push: ['He did. Cash, on the day, for the weight on the ticket.', 'I spent a long time in a camp, waiting for men in clean shirts to keep their word. That’s mine to carry. It ain’t his fault he owns an iron.'],
+        agree: ['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.'] },
+    { id: 'cat', when: () => growLocation === 'indoor' && today() >= 14, lines: ['Cat’s on the payroll. Mice, mostly. She’s behind on her paperwork.'] },
+    { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: ['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'Now I just listen. Plants like it too.'] },
+    { id: 'stranger', when: () => today() >= 20 && talked('buyer'), ask: ['Did you ask them?', 'Lock the gate'],
+        lines: ['There’s been a truck by the fence two mornings running. Somebody with binoculars. I wrote down the plate and I moved the tractor to block the lane.'],
+        push: ['...No.', 'All right, I asked. She counts sandhill cranes for the state. She gave me a sticker. I’m going to go move the tractor.'],
+        agree: ['Locked it. She waved at me through it. She’s counting cranes, for the state. I’ve felt taller.'] },
+    { id: 'door', when: () => today() >= 26, lines: ['You’ll notice I leave the barn door open of an evening. Fifty-some years home, and I still like a door I can open from the inside.'] },
+    { id: 'dale', when: () => today() >= 32 && talked('stranger'), ask: ['Got any proof?', 'Sounds like Dale'],
+        lines: ['My good post digger’s gone. It was Dale up the road. It’s been Dale since 1984.'],
+        push: ['Proof. Huh.', 'It was behind the freezer. Dale came over and helped me look. Brought a pie. I’d been saving up that grudge for forty years, and it was a pretty good pie.'],
+        agree: ['That’s what I told him. Then he found it behind my freezer. He’d brought a pie. You could’ve stopped me, you know. I’d rather be told.'] },
+    { id: 'trust', when: () => today() >= 40 && talked('dale'), lines: () => player.story.milestones.challenge !== undefined
+        ? ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
+            'You do that for me. You say “Earl, got any proof?” and I hate it, and then I sleep. Don’t quit.']
+        : ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
+            'I’ve been wrong about everybody this year. Next time, tap on the wall, would you? I can take it.'] }
+];
+const talked = id => player.story.seen.includes(id);
+
+function finishTalk(talk) {
+    if (!talked(talk.id)) player.story.seen.push(talk.id);
+    if (talk.id === 'trust') reachMilestone('trust');
+    player.story.last = today();
+    storyTalk = null;
+    storyLine = 0;
+    checkpoint();
+}
+
+const linesOf = entry => typeof entry.lines === 'function' ? entry.lines() : entry.lines;
+const nextTalk = () => STORY_TALKS.find(talk => !talked(talk.id) && (talk.where || 'growing') === gameState && talk.when());
+
+// Once a frame: see whether Earl has something to say here
+function updateStory() {
+    const { story } = player;
+    if (runId === null || modal || gamePaused || pressed.held || mishapScene) return;
+    const step = tourStep();
+    if (step) {
+        if (gameState === 'shop' && step.dialog && tourWaits(step) && !storyTold.has(step.id)) openStoryDialog({ id: step.id, lines: step.dialog() }, () => storyTold.add(step.id));
+        return;
+    }
+    if (story.mode !== 'story' || storyTalk) return;
+    if (gameState === 'growing' && today() - story.last < TALK_REST) return;
+    const talk = nextTalk();
+    if (!talk) return;
+    if (talk.ask || talk.where) openStoryDialog(talk, () => finishTalk(talk));
+    else {
+        storyTalk = talk;
+        storyLine = 0;
+    }
+}
+const storyTold = new Set(); // Dialogs of this tour that were put away since the page loaded
+
+// --- The strip ---
+// What is on it: { key, lines, count, waits, tour }, or null. It makes way for what happens in the field.
+function storyStrip() {
+    if ((gameState !== 'growing' && gameState !== 'paused') || mishapScene || runId === null) return null;
+    const step = tourStep();
+    if (step) {
+        const waits = tourWaits(step);
+        return { key: step.id, lines: step.does && !waits ? [step.otherwise] : linesOf(step), waits, tour: `${tourAt(step.id) + 1}/${TOUR.length}` };
+    }
+    return storyTalk && { key: storyTalk.id, lines: linesOf(storyTalk), waits: false, tour: null };
+}
+
+// Takes the strip's place from the top of the plants' area, so that it never covers one
+function placeStrip(area) {
+    if (!storyStrip()) return null;
+    const m = metrics();
+    const w = min(area.w - m.pad * 2, 680 * m.k);
+    const h = min((m.portrait ? 112 : m.short ? 88 : 96) * m.k, area.h * 0.5);
+    const strip = { x: area.x + (area.w - w) / 2, y: area.y + m.pad, w, h };
+    area.y += h + m.pad;
+    area.h -= h + m.pad;
+    return strip;
+}
+
+function drawStoryStrip(r) {
+    const strip = storyStrip();
+    if (!r || !strip) return;
+    const m = metrics();
+    const { key, lines, waits, tour } = strip;
+    storyLine = min(storyLine, lines.length - 1);
+    const shown = `${key}:${storyLine}`;
+    if (storyShownAt.key !== shown) storyShownAt = { key: shown, at: millis() };
+    const fresh = reducedMotion.matches ? 1 : min(1, (millis() - storyShownAt.at) / 300);
+
+    push();
+    drawCard(r, [...UI.surface, 250], fresh < 1 ? UI.mint : UI.amber, 2);
+    const inset = 6 * m.k;
+    const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
+    drawEarl({ x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true);
+
+    const more = storyLine < lines.length - 1;
+    const controls = [
+        ...(waits ? [] : [['story-next', more ? 'Next' : tour ? 'Next' : 'Got it', 'primary', () => {
+            playButtonSFX();
+            if (more) storyLine++;
+            else if (tour) nextTourStep();
+            else finishTalk(storyTalk);
+        }]]),
+        ...(tour ? [['story-skip', 'Skip', 'quiet', requestSkipTour]] : [])
+    ];
+    const bw = 58 * m.k, gap = 5 * m.k;
+    const stacked = m.portrait && r.h >= m.btn * 2 + gap + 8;
+    const bh = min(m.btn, r.h - 8);
+    const colW = stacked ? bw : bw * controls.length + gap * (controls.length - 1);
+    const colH = stacked ? bh * controls.length + gap * (controls.length - 1) : bh;
+    const made = controls.map(([id, label, look, action], i) => new Button(r.x + r.w - inset - colW + (stacked ? 0 : i * (bw + gap)),
+        r.y + (r.h - colH) / 2 + (stacked ? i * (bh + gap) : 0), bw, bh, label, action, look, id));
+    buttons.unshift(...made); // First for the keyboard
+
+    const x = r.x + inset + face + 8 * m.k, w = r.x + r.w - inset - colW - 8 * m.k - x;
+    const nameH = 16 * m.k;
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textAlign(LEFT, CENTER);
+    fill(...UI.amber);
+    fitText(tour ? `Earl • ${tour}` : 'Earl', x, r.y + inset + nameH / 2, w, 12.5 * m.k);
+    textStyle(NORMAL);
+    fill(...UI.ink);
+    fitParagraph(lines[storyLine], { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH }, 15 * m.k, 10, LEFT);
+    pop();
+}
+
+// Ring the one control that goes with what Earl is saying, in place of the usual hints
+function markStoryTarget() {
+    if (modal) return;
+    const step = tourStep();
+    const aim = step ? (tourWaits(step) ? step.aim : null) : gameState === 'growing' && storyTalk ? storyTalk.aim : null;
+    if (!aim || !['growing', 'shop'].includes(gameState)) return;
+    const ids = aim();
+    const target = ids.map(id => buttons.find(btn => btn.id === id)).find(Boolean);
+    if (!target) return;
+    for (let btn of buttons) btn.suggested = btn === target;
+}
+
+// --- The dialog ---
+// It is a modal, so the game waits behind it and nothing else can be pressed
+function openStoryDialog(talk, done) {
+    openModal({ title: 'Earl', text: '', story: { talk, lines: linesOf(talk), line: 0, asking: !!talk.ask, done } });
+    focusId = talk.ask && linesOf(talk).length === 1 ? 'story-push' : 'modal-cancel';
+}
+
+function answerEarl(pushed) {
+    const { talk } = modal.story;
+    player.story.choices[talk.id] = pushed ? 'push' : 'agree';
+    if (pushed) reachMilestone('challenge');
+    playButtonSFX();
+    Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, asking: false });
+    focusId = 'modal-cancel';
+}
+
+function drawStoryDialog() {
+    const m = metrics();
+    const { story } = modal;
+    const btnH = m.btn + 4;
+    const area = drawPanel(560 * m.k, (m.portrait ? 430 : 270) * m.k);
+    const last = story.line === story.lines.length - 1;
+    const foot = area.y + area.h - btnH;
+    const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
+    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
+    drawEarl(art, false);
+    const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
+    const nameH = 26 * m.k;
+    textFont(TITLE_FONT);
+    textAlign(LEFT, CENTER);
+    fill(...UI.amber);
+    fitText('Earl “Cornbread” Mercer', words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    fill(...UI.ink);
+    fitParagraph(story.lines[story.line], { ...words, y: words.y + nameH, h: words.h - nameH }, 17 * m.k, 11, LEFT);
+
+    const half = (area.w - m.gap) / 2;
+    buttons = story.asking && last ? [
+        new Button(area.x, foot, half, btnH, story.talk.ask[0], () => answerEarl(true), 'primary', 'story-push'),
+        new Button(area.x + half + m.gap, foot, half, btnH, story.talk.ask[1], () => answerEarl(false), 'primary', 'story-agree')
+    ] : [new Button(area.x + area.w - half, foot, half, btnH, last ? 'Got it' : 'Next', () => {
+        if (!last) {
+            playButtonSFX();
+            story.line++;
+            return;
+        }
+        closeModal(modal.opener, 'close');
+        story.done();
+    }, 'primary', 'modal-cancel')];
+}
+
+// --- Art ---
+function loadStoryArt(art) {
+    const img = new Image();
+    img.onload = () => { // Cut down once to the sizes it is shown at
+        const cut = (x, y, size, to) => {
+            const c = document.createElement('canvas');
+            c.width = c.height = to;
+            const ctx = c.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            const s = img.naturalWidth;
+            ctx.drawImage(img, x * s, y * s, size * s, size * s, 0, 0, to, to);
+            return c;
+        };
+        earlArt = { whole: cut(0, 0, 1, 640), face: cut(0.14, 0.01, 0.6, 288) };
+    };
+    img.src = STRAIN_ART_ROOT + art.earl;
+}
+
+// Earl in a box: his face, or all there is of the picture. Until it has loaded, his initials.
+function drawEarl(box, face) {
+    if (earlArt) return drawArtImage(earlArt[face ? 'face' : 'whole'], box);
+    const size = min(box.w, box.h) * 0.8;
+    push();
+    fill(...UI.raised);
+    stroke(...UI.amber);
+    strokeWeight(2);
+    ellipse(box.x + box.w / 2, box.y + box.h / 2, size, size);
+    noStroke();
+    fill(...UI.ink);
+    textFont(UI_FONT);
+    textAlign(CENTER, CENTER);
+    textSize(size * 0.38);
+    text('EM', box.x + box.w / 2, box.y + box.h / 2);
+    pop();
+}
+
+// --- Screens ---
+function drawModeSelect() {
+    push();
+    drawMenuBackdrop();
+    buttons = [];
+    const m = metrics();
+    const area = drawHeader('New game', 'How do you want to play?');
+    area.h -= m.btn + m.gap;
+    const options = [
+        { id: 'story', title: 'Story', button: '[play] Play Story', look: 'primary',
+            text: 'Earl “Cornbread” Mercer shows you round his Michigan farm, one short step at a time, and has things to say after that. You can skip the tour.' },
+        { id: 'free', title: 'Free Grow', button: '[plant] Free Grow', look: 'secondary',
+            text: 'The same farm and the same rules, without the tour or the talk. Story can be turned on later from the Pause menu.' }
+    ];
+    const cols = m.portrait ? 1 : 2, rows = 2 / cols;
+    const w = min(400 * m.k, (area.w - m.gap * (cols - 1)) / cols);
+    const h = min(330 * m.k, (area.h - m.gap * (rows - 1)) / rows);
+    const x0 = area.x + (area.w - cols * w - m.gap * (cols - 1)) / 2;
+    const y0 = area.y + (area.h - rows * h - m.gap * (rows - 1)) / 2;
+    options.forEach((o, i) => {
+        const r = { x: x0 + (i % cols) * (w + m.gap), y: y0 + floor(i / cols) * (h + m.gap), w, h };
+        const inset = 12 * m.k;
+        const btnY = r.y + r.h - m.btn - inset * 0.7;
+        drawCard(r);
+        const titleH = 34 * m.k;
+        textFont(TITLE_FONT);
+        textStyle(NORMAL);
+        fill(...UI.ink);
+        textAlign(CENTER, CENTER);
+        fitText(o.title, r.x + r.w / 2, r.y + titleH / 2 + 4, r.w - inset * 2, 24 * m.k);
+        const body = { x: r.x + inset, y: r.y + titleH + 4, w: r.w - inset * 2, h: btnY - r.y - titleH - 10 };
+        const artW = min(body.h, body.w * 0.36);
+        const art = { ...body, w: artW };
+        if (o.id === 'story') drawEarl(art, false);
+        else drawMiniPlant(art.x + artW / 2, art.y + art.h / 2 + artW * 0.36, artW / 90, [110, 190, 95]);
+        textFont(UI_FONT);
+        fill(...UI.ink);
+        fitParagraph(o.text, { ...body, x: body.x + artW + inset, w: body.w - artW - inset }, 16 * m.k, 10, LEFT);
+        buttons.push(new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, o.button, () => {
+            playButtonSFX();
+            storyPick = o.id;
+            gameState = 'strainSelect';
+        }, o.look, 'mode-' + o.id));
+    });
+    drawFooter(null, 0, 'mode', { label: '[back] Back', action: () => {
+        playButtonSFX('close');
+        gameState = 'titleScreen';
+    } });
+    pop();
+}
+
+// From the pause menu: what has happened so far, the tour, and whether Earl talks at all
+function drawStoryScreen() {
+    push();
+    drawMenuBackdrop();
+    buttons = [];
+    const m = metrics();
+    const { story } = player;
+    const on = story.mode === 'story';
+    const inner = drawPanel(620 * m.k, 560 * m.k);
+    const area = drawHeader('Story', `${Object.keys(story.milestones).length} of ${STORY_MILESTONES.length} milestones`, inner);
+    const foot = area.y + area.h - m.btn;
+    const body = { ...area, h: area.h - m.btn - m.gap };
+    const art = m.portrait ? { ...body, h: body.h * 0.34 } : { ...body, w: body.w * 0.36 };
+    drawEarl(art, false);
+    const list = m.portrait ? { ...body, y: body.y + art.h + m.gap, h: body.h - art.h - m.gap } : { ...body, x: body.x + art.w + m.gap * 2, w: body.w - art.w - m.gap * 2 };
+    const rowH = min(36 * m.k, list.h / STORY_MILESTONES.length);
+    textFont(UI_FONT);
+    textAlign(LEFT, CENTER);
+    STORY_MILESTONES.forEach(({ id, name, icon }, i) => {
+        const day = story.milestones[id], got = day !== undefined;
+        const y = list.y + (list.h - rowH * STORY_MILESTONES.length) / 2 + rowH * (i + 0.5);
+        const size = min(18 * m.k, rowH * 0.7);
+        drawMenuIcon(got ? 'check' : icon, list.x + size / 2, y, size, got ? UI.mint : UI.soft);
+        textStyle(got ? BOLD : NORMAL);
+        fill(...(got ? UI.ink : UI.soft));
+        fitText(`${name}${got && day !== null ? ` • Day ${day}` : ''}`, list.x + size + 8 * m.k, y, list.w - size - 8 * m.k, min(15 * m.k, rowH * 0.62));
+    });
+    const w = (area.w - m.gap * 2) / 3;
+    const add = (i, label, action, look, id) => buttons.push(new Button(area.x + i * (w + m.gap), foot, w, m.btn, label, action, look, id));
+    const touring = story.step !== null;
+    add(0, '[back] Back', () => {
+        playButtonSFX('close');
+        gameState = 'paused';
+    }, 'quiet', 'escape');
+    add(1, on ? 'Earl talks: On' : 'Earl talks: Off', () => {
+        playButtonSFX();
+        story.mode = on ? 'free' : 'story';
+        story.last = today();
+        storyTalk = null;
+        checkpoint();
+    }, 'quiet', 'story-mode');
+    buttons[1].selected = on;
+    add(2, touring ? '[next] Skip tour' : talkedTour() ? '[recent] Replay tour' : '[play] Take the tour', () => {
+        playButtonSFX('confirm');
+        if (touring) return endTour(false);
+        startTour(true);
+        gamePaused = false;
+        gameState = 'growing';
+        checkpoint();
+    }, 'primary', 'story-tour');
+    matchButtons(buttons);
+    pop();
+}
+const talkedTour = () => player.story.milestones.tour !== undefined;
+
+// --- Saves ---
+// A complete story from a save. One from before there was a story is a Free Grow game.
+function savedStory(from, stats, day) {
+    const story = newStory();
+    const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!object(from)) from = {};
+    if (from.mode === 'story') story.mode = 'story';
+    if (TOUR.some(step => step.id === from.step)) Object.assign(story, { step: from.step, replay: from.replay === true });
+    if (Array.isArray(from.seen)) story.seen = STORY_TALKS.map(talk => talk.id).filter(id => from.seen.includes(id));
+    for (let { id, ask } of STORY_TALKS) if (ask && object(from.choices) && ['push', 'agree'].includes(from.choices[id])) story.choices[id] = from.choices[id];
+    for (let { id, stat } of STORY_MILESTONES) {
+        const when = object(from.milestones) ? from.milestones[id] : undefined;
+        if (Number.isFinite(when)) story.milestones[id] = floor(constrain(when, 0, day));
+        else if (when === null || (stat && stats[stat] > 0)) story.milestones[id] = null; // Done before it was being noted
+    }
+    story.last = Number.isFinite(from.last) ? floor(constrain(from.last, 0, day)) : day;
+    return story;
+}
+
 // === STRAIN ART ===
 // strainDatabase owns the roster; assets/canna-art/manifest.json maps each strain's slug to its
 // images. To add or replace art, add the files and the manifest entry: no screen code changes.
@@ -8274,6 +8833,7 @@ function loadStrainArt() {
             loadMenuArt(manifest.menu);
             for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
             loadAchievementArt(manifest.achievements);
+            if (manifest.story) loadStoryArt(manifest.story);
             STARTER_STRAINS.forEach(name => strainImage(name, 'card'));
         })
         .catch(error => console.log('Strain art manifest unavailable, using fallback art:', error));
@@ -9139,6 +9699,7 @@ function drawFrame() {
         }
     }
 
+    updateStory();
     updateDawn();
     updateAmbience();
     updateMusic();
@@ -9146,6 +9707,10 @@ function drawFrame() {
     // Route to different screens
     if (gameState === 'titleScreen') {
         drawTitleScreen();
+    } else if (gameState === 'modeSelect') {
+        drawModeSelect();
+    } else if (gameState === 'story') {
+        drawStoryScreen();
     } else if (gameState === 'strainSelect') {
         drawStrainSelect();
     } else if (gameState === 'locationSelect') {
@@ -9175,6 +9740,7 @@ function drawFrame() {
     displayNotifications();
 
     // Display buttons
+    markStoryTarget();
     for (let btn of buttons) {
         if (!modal) btn.checkHover(pointer.x, pointer.y);
         btn.display();
@@ -9220,7 +9786,7 @@ function drawTransition() {
 const REPEAT_MS = 300; // Presses closer together than this are repeats
 const REPEAT_REACH = 40; // As are taps this close together
 const REPEAT_LIMIT_MS = 900; // However long someone keeps tapping, the spot works again after this
-const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$/; // Ids of controls that spend or use something up
+const ONE_AT_A_TIME = /^(buy|slot|parent)-\d+$|^seed-|^harvest$|^story-(next|push|agree)$/; // Ids of controls that spend or use something up
 const LAYOUT_CHANGES = /^(sell|part)-\d+$|^sale-commit$|^escape$|^retry$/; // These put other controls under the finger
 let repeatGuard = null; // { x, y, reach } or { key } or { all }, with until and limit
 
@@ -9282,6 +9848,15 @@ function drawModal() {
     noStroke();
     fill(...UI.bg, 190);
     rect(0, 0, width, height);
+    if (modal.story) {
+        drawStoryDialog();
+        for (let btn of buttons) {
+            btn.checkHover(pointer.x, pointer.y);
+            btn.display();
+        }
+        pop();
+        return;
+    }
 
     // As tall as its words need, up to the window
     textFont(UI_FONT);
@@ -9557,7 +10132,7 @@ function drawTitleScreen() {
     // The main action has the top row to itself: Continue with a save, otherwise New Game
     const newGame = { id: 'new', label: 'New game', action: () => {
         playButtonSFX();
-        gameState = 'strainSelect';
+        gameState = 'modeSelect';
     } };
     const saved = { id: 'continue', label: 'Continue', note: saveSlot().summary, look: 'primary', action: () => {
         playButtonSFX();
@@ -9649,7 +10224,7 @@ function drawStrainSelect() {
     const m = metrics();
     // Always show the 3 starter strains on first selection
     const strains = STARTER_STRAINS;
-    const area = drawHeader('Choose your starter', 'Pick the strain for your first plant');
+    const area = drawHeader('Choose your starter', storyPick === 'story' ? 'Earl: “Any of the three will forgive you.”' : 'Pick the strain for your first plant');
     area.h -= m.btn + m.gap;
 
     const grid = gridLayout(area, strains.length, 155 * m.k, 165 * m.k, 300 * m.k, 400 * m.k);
@@ -9665,7 +10240,7 @@ function drawStrainSelect() {
 
     drawFooter(grid, page, 'starter', { label: '[back] Back', action: () => {
         playButtonSFX('close');
-        gameState = 'titleScreen';
+        gameState = 'modeSelect';
     } });
     pop();
 }
@@ -9688,7 +10263,7 @@ function drawLocationSelect() {
     buttons = [];
 
     const m = metrics();
-    const area = drawHeader('Choose a location', `Growing ${selectedStrain}`);
+    const area = drawHeader('Choose a location', storyPick === 'story' ? 'Earl: “Barn’s steady. The field has opinions.”' : `Growing ${selectedStrain}`);
     area.h -= m.btn + m.gap;
     const options = [
         {
@@ -9758,6 +10333,8 @@ function startGrowing(location) {
     playButtonSFX('confirm');
     player = newPlayer();
     player.achievements = carriedAchievements();
+    player.story = newStory(storyPick);
+    storyTalk = null;
     plants = [];
     selectedPlant = null;
     runId = newRunId();
@@ -9772,6 +10349,8 @@ function startGrowing(location) {
 
     // Create first plant (layoutPlants positions it)
     plants.push(new Plant(selectedStrain, location, width / 2, height / 2));
+
+    if (storyPick === 'story') setUpTour();
 
     gameState = 'growing';
     addNotification(`[plant] Started growing ${selectedStrain} ${location}!`, 'success');
@@ -10184,7 +10763,8 @@ function growingLayout() {
         details = { x: width - w - m.pad, y: field.y + m.pad, w, h: min((m.short ? 236 : 300) * m.k, field.h - m.pad * 2) };
         plantArea = { x: 0, y: field.y, w: details.x, h: field.h };
     }
-    return { hudH, tiles, alerts, pause, controlRows, controlsH, controlsY: height - controlsH, field, details, plantArea };
+    const story = placeStrip(plantArea);
+    return { hudH, tiles, alerts, pause, controlRows, controlsH, controlsY: height - controlsH, field, details, plantArea, story };
 }
 
 // Plants are placed by slot on every frame. The x/y kept in saves are only what the
@@ -10231,6 +10811,7 @@ function drawGrowingScreen() {
     drawPlantDetails(selectedPlant, g.details);
     drawControlPanel(g);
     setupGrowingButtons(g);
+    drawStoryStrip(g.story);
     // Messages have the top bar to themselves, clear of plants and controls
     toastZone = { ...g.alerts, max: seasonCardTime > 0 ? 0 : 1 };
     drawSeasonCard(g.alerts);
@@ -10499,6 +11080,7 @@ function setupGrowingButtons(g) {
             const before = value();
             apply();
             showChange(plant, id, before, value());
+            storyDid(id);
         });
         item.suggested = !problem && !!need && need.action === id;
         return item;
@@ -10744,6 +11326,8 @@ function harvestPlant(plant) {
         fullHarvests: full ? 1 : 0,
         yieldTotal: plant.gender === 'female' ? plant.yield : 0
     });
+    if (frostPlus) storyDid('frost');
+    storyDid('harvest');
 }
 
 function plantNewSeed() {
@@ -10770,6 +11354,7 @@ function plantSeedOfStrain(strainName, frostPlus) {
         addNotification(`[plant] Planted ${seed.strain} seed!`, 'success', { strain: seed.strain });
         gameState = 'growing';
         recordAchievement({ planted: 1 });
+        storyDid('plant');
     }
 }
 
@@ -10988,6 +11573,7 @@ function openStore() {
     marketBuyer = null;
     refreshMarket();
     gameState = 'shop';
+    storyDid('store');
 }
 
 // --- Transactions ---
@@ -11068,6 +11654,7 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     actionDone('sale');
     addNotification(`[cash] Sold ${grams}g for ${money(payout)}!${all ? '' : ` ${batch.amount}g left.`}`, 'success', { strain: batch.strain });
     recordAchievement({ sales: 1, salesTotal: payout, premiumSales: buyer ? 1 : 0, ordersFilled: filled ? 1 : 0 }); // Saves the cash, stock and order together
+    storyDid('sale');
     return true;
 }
 
@@ -11457,6 +12044,10 @@ function drawPauseMenu() {
             previousGameState = 'paused';
             gameState = 'strainList';
         }],
+        ['story', '[select] Story', 'secondary', () => {
+            playButtonSFX();
+            gameState = 'story';
+        }],
         ['achievements', '[achievements] Achievements', 'secondary', () => openAchievements('paused')],
         ['hybridize', '[breed] Genetics Lab', 'secondary', () => {
             playButtonSFX('lab');
@@ -11474,7 +12065,7 @@ function drawPauseMenu() {
         ['menu', '[menu] Main menu', 'quiet', requestQuit]
     ];
 
-    const cols = m.short ? 3 : 1;
+    const cols = m.short ? 3 : height < entries.length * (m.btn + m.gap) + 90 * m.k ? 2 : 1;
     const spare = (cols - entries.length % cols) % cols; // Resume takes what would be left over
     const rows = ceil(entries.length / cols);
     const inner = drawPanel((cols > 1 ? 640 : 400) * m.k, (cols > 1 ? 300 : 470 + (entries.length - 7) * 54) * m.k);
@@ -12541,6 +13132,7 @@ function performHybridization(parents, target) {
     addNotification(`[seeds] Created ${count} ${target} seeds!`, 'success', { strain: target });
     gameState = 'growing';
     recordAchievement({ hybrids: 1 });
+    storyDid('hybrid');
     return true;
 }
 
@@ -12653,9 +13245,10 @@ function handlePress(x, y) {
 
     // Handle plant selection in growing screen
     if (gameState === 'growing' && !modal) {
-        const { details: d, field } = growingLayout();
+        const { details: d, field, story: s } = growingLayout();
         if (y < field.y || y > field.y + field.h) return; // Gaps between controls
         if (selectedPlant && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h) return;
+        if (s && y < s.y + s.h + 4 && x > s.x && x < s.x + s.w) return;
         selectPlant(plants.find(p => p.isClicked(x, y)) || null);
     }
 }
@@ -12675,6 +13268,7 @@ function selectPlant(plant) {
     if (plant && plant !== selectedPlant) playButtonSFX();
     for (let p of plants) p.selected = p === plant;
     selectedPlant = plant;
+    if (plant) storyDid('select');
 }
 
 // Everything the keyboard can reach on the current screen
