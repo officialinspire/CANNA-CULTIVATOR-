@@ -22,7 +22,8 @@ Earl is a Michigan grower, Vietnam veteran and former POW, and an old hippie wit
 | First ripe plant | Earl | Cut at the stem and drop the nug in the tray. If you just want it done, use Quick Harvest. Nobody's grading your handwriting. |
 | Deer eats a plant | Earl | That deer stood there chewing while I hollered. I'll give her this. She knows good product. |
 | Ladybug arrives | Earl | Leave that little red one alone. She's the only help around here that works for lunch. |
-| Meteor lands | Earl | I saw that too. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we're closed. |
+| Meteor landed | Earl | It’s still glowing out there. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we're closed. |
+| The same, from the barn | Earl | It’s still glowing out past the fence. Open the Field Journal, in the Pause menu, and press Investigate. I’ll mind the barn. |
 | Meteor Haze discovered | Earl | Meteor Haze. All right. That name's earned. |
 
 ## Third Wave
@@ -272,3 +273,86 @@ After all six are loyal. Nobody knows who it is from, and nothing in the game sa
 | Earl | Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market. |
 | Earl | Six people who can’t agree on a light fixture agree on you. Somebody noticed. |
 | On the card | “I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it. |
+
+## Out by the Cow Pasture
+
+These are in the game, in `SCENES` and `STORY_TALKS` in `index.js`. Change both together. `meteor` is `meteor-night-cards.webp` and `reveal` is `third-wave-reveal-cards.webp`, with cells in reading order. Nobody settles what the stone was: the farmhand and the buyers may doubt it, and what the plant does is true.
+
+### The night
+
+After Sunny's request, at night. The meteor of the atlas crosses the sky on “Then the cow looked up.”
+
+| Picture | Speaker | Line |
+|---|---|---|
+| meteor 1 | Narrator | Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture. |
+| meteor 1 | Earl | I’m not looking for mushrooms. I’m checking the fence. A man can check a fence. |
+| meteor 1 | Earl | And I put a seed in by that end post this afternoon. I’m checking on that, too. |
+| meteor 1 | Narrator | Then the cow looked up. |
+| meteor 2 | Earl | That ain’t a plane. |
+| meteor 3 | Narrator | It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing. |
+| meteor 3 | Earl | That’s right where I put my seed. |
+| meteor 3 | Farmhand | It’s still glowing. One of us ought to go and look. |
+
+### The sprout
+
+Once it has been brought home.
+
+| Picture | Speaker | Line |
+|---|---|---|
+| meteor 4 | Narrator | The stone was blue, and still warm. Beside it, where the seed had gone in, stood a sprout. It was purple, and it had frost on it. |
+| meteor 4 | Earl | That was an ordinary seed. I know, because I’m the one who paid ordinary for it. |
+| meteor 4 | Farmhand | It was a satellite, Earl. Some piece of one. And seeds come up. It’s what they do. |
+| meteor 4 | Earl | I’m not saying aliens. I’m saying I built that hill out of mashed potatoes at supper, and I couldn’t tell you why. |
+| meteor 4 | Earl | If it comes back and plays us five notes, you’re answering it. Now get her in a tray. I think she’s growing while we stand here. |
+
+### Afterwards
+
+| When | Speaker | Line |
+|---|---|---|
+| First Meteor Haze harvest | Farmhand | I still say it was a satellite. But I kept a tally, Earl. She was ripe in half the time of anything else we grow, and the cold barely touches her. |
+| First Meteor Haze harvest | Earl | Satellites don’t do that. |
+| In the Market with it | Sunny | It fell out of the sky? I believe you, Earl. |
+| In the Market with it | Earl | That’s what worries me. |
+| The same, once met | Nina | I don’t believe a word of it. But my lab ran it twice, because they didn’t believe the potency either. |
+| The same, once met | Marty | Sky, truck, I don’t care what it fell off. I can see the buds from here. |
+
+## Who Pays for the Lamps
+
+Mrs. Gray is the returning CIA contact. Third Wave is a fictional international terrorist network, and is only ever described by what it does: front companies, bought officials, and money that has to be washed. Earl gets one dry line and the scene moves on.
+
+### Mrs. Gray
+
+| Picture | Speaker | Line |
+|---|---|---|
+| reveal 1 | Narrator | Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come. |
+| reveal 1 | Farmhand | Is that the buyer? |
+| reveal 2 | Mrs. Gray | Mr. Mercer. You still leave the door open. |
+| reveal 2 | Earl | Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely. |
+| portrait | Mrs. Gray | I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later. |
+| reveal 3 | Mrs. Gray | Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network. |
+| reveal 3 | Mrs. Gray | It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page. |
+| reveal 3 | Mrs. Gray | He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry. |
+| reveal 4 | Farmhand | So every half-price box... |
+| reveal 4 | Mrs. Gray | Helped pay for something worse. Yes. |
+| portrait | Nina | I signed for those boxes. |
+| reveal 4 | Mrs. Gray | You also told these two about Fridays, Ms. Pike. That’s how we found the van. |
+| reveal 4 | Earl | And here I’d been thinking the man was just bad at math. |
+| reveal 4 | Mrs. Gray | The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again. |
+| reveal 4 | Mrs. Gray | So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market. |
+
+| When | Speaker | Line |
+|---|---|---|
+| In the field, until her order is filled | Earl | Her order’s in the Market, with The Plugs. 150 grams at 90% or better. I’ve done harder things for worse company. |
+
+### Epilogue
+
+| Picture | Speaker | Line |
+|---|---|---|
+| reveal 1 | Narrator | The wagon was in the lane again at sundown. It left a good deal lower on its springs. |
+| reveal 2 | Mrs. Gray | It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work. |
+| reveal 3 | Mrs. Gray | The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer. |
+| reveal 4 | Farmhand | And Qiao? |
+| reveal 4 | Mrs. Gray | Talking. He kept very good notes. |
+| prologue 2 | Narrator | The hooks by the barn door filled up. Nobody in town has asked for a half-price box since. |
+| prologue 2 | Earl | A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it. |
+| prologue 2 | Earl | All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board. |

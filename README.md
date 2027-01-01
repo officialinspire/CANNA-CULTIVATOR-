@@ -88,9 +88,10 @@ Weather and pests are the regular challenge. Now and then something sillier happ
 ### Something in the Night Sky (Outdoor)
 Very rarely, a meteor comes down beyond the fence.
 
-- Every night you spend in the field has a chance of **1 in 250**, in any weather and apart from the mishaps. It happens once in a game at most, and never during the first tour
-- It harms nothing. It leaves a glow: press **Investigate**, there or in the Field Journal, whenever you like
-- What you find there is the secret strain **Meteor Haze** and **one seed** of it, once. After that the Seed Store stocks it for $140. No cross makes it
+- In **Free Grow**, every night you spend in the field has a chance of **1 in 250**, in any weather and apart from the mishaps. In **Story** it isn't left to chance: it comes the first night after Sunny has asked Earl about the cow pasture, whether you are in the field or the barn. Either way it happens once in a game at most, and never during the first tour
+- It harms nothing. It leaves a glow and a small purple sprout: press **Investigate**, there or in the Field Journal, whenever you like. Skipping the scene or staying indoors loses nothing
+- What you find there is the secret strain **Meteor Haze** and **one sprouted seed** of it, once. After that the Seed Store stocks it for $140. No cross makes it
+- Meteor Haze lives at **2× normal speed**: it grows and ripens in half the time, and is as tall when it gets there. Water and feed go at the usual rate. It shrugs off **95%** of frost damage, where the hardiest other strains manage 80%, and earns FROST+ by the same rules as the rest. Both are on its card and in its plant panel
 - It is counted apart from the 37 strains of the collection, so **Living Library** never depends on it
 - The night's roll comes from the game and the night, so loading again never rolls differently. The landing and the find are each saved at once
 
@@ -163,7 +164,7 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 - **Milestones, under Story in the pause menu,** turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
 #### The campaign: Black Spruce Hollow
-Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and scenes never give cash, seeds or anything else.
+Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash, seeds or anything else.
 
 | Chapter | When |
 |---|---|
@@ -172,8 +173,9 @@ Story is told in chapters, by full-screen scenes with a picture, whoever is spea
 | 3. Half Price | At your first visit to the Market, or after the first sale if that is part of the tour |
 | 4. Same Box Twice | Two buyers, on later visits to the Market, a day or more apart: the first once you have made 2 sales, the second once you have made 3 |
 | 5. Third Wave | In the field, a couple of days after the last of them |
-| 6. Back at the Gate | Once the town is won back, see below |
-| 7. | Locked for now |
+| 6. Out by the Cow Pasture | The first night after you take Sunny's job, and then once you have gone to look. It doesn't hold up the other chapters |
+| 7. Back at the Gate | Once the town is won back, see below |
+| 8. Who Pays for the Lamps | In the field, a day or more after all six Plugs are loyal and the town is won back. It ends when Mrs. Gray's order is filled |
 
 **Story in the pause menu** has the chapters, where any scene you have reached can be played again, the clues found so far, and your milestones. Playing a scene again changes nothing.
 
@@ -183,7 +185,7 @@ Qiao Ren and his Third Wave crew are a fictional syndicate out to corner the tow
 |---|---|
 | Quality | Any sale to Darnell or Nina, who both want high quality |
 | Reliable | Filling a buyer's whole order |
-| Rare | Selling any strain that is not one of the three starters, to anyone |
+| Rare | Selling any strain that is not one of the three starters, to anyone. Meteor Haze counts |
 
 Each gets a short answer from across town, and all three bring the ending. Third Wave never touches your farm, your prices or your orders, and there is no time limit. Goats, deer, pests and weather remain the only trouble on the farm. These sales also count in Free Grow, where nobody talks about them.
 
@@ -245,7 +247,9 @@ Apart from June's large orders, a market order is for 40g to 120g. *One batch* m
 - A job that runs out: −1, never below 0. It can be taken again the next day, and starts over
 - A market order that closes costs nothing, and the base buyer always buys
 - **Loyal** is 3 favor with the job done. It is for good, and is written down once, in the save and in Recent Activity
-- Once all six are loyal, an unsigned invitation turns up among The Plugs
+- Once all six are loyal, an unsigned invitation turns up among The Plugs. In Story, **Mrs. Gray** comes by after that, once the town is won back too
+- **Hold the Market** is her job: 150g at 90% or better, $10/g over the base price, in 30 days. If it runs out, you can take it again the next day, from the start. Filling it ends the campaign
+- After that the game goes on as before, and she has **The Quiet Order** for you as often as you like, from the day after the last: 100g at 85% or better, +$6/g, 20 days. She isn't one of the six, so she has no favor or loyalty, but her orders count towards Market Share
 
 **Market share** sets Earl's shop beside Third Wave, by the orders and jobs filled in the last 30 days. Earl's shop gets a point for each one filled, another if it averaged 85% quality or more, one for each different strain in them, and one for each loyal buyer. Third Wave gets 10 for selling at half price, and one for each job you let run out in that time. The share is Earl's points out of them all. It is a score: no price or order depends on it. In Story it says *Half-price boxes* until you have found out whose they are.
 
