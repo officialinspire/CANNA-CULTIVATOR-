@@ -1,5 +1,5 @@
 // === GAME STATE ===
-let gameState = 'openingCredits'; // openingCredits, titleScreen, modeSelect, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData, photo, story
+let gameState = 'openingCredits'; // openingCredits, titleScreen, modeSelect, strainSelect, locationSelect, growing, shop, hybridization, paused, settings, strainList, seedSelect, achievements, saveData, photo, story, trim
 const newPlayer = () => ({
     money: 500,
     inventory: {
@@ -5291,22 +5291,41 @@ class Plant {
         return floor(baseYield * healthMultiplier * this.buds.length * 0.5 * (wellFed(this, 'phosphorus') ? FEED_ROLE.bud : 1));
     }
 
-    // The growing screen draws labels itself, after the scene's light has been laid over the plants
-    display(withLabels = true) {
+    // What the parts below are drawn with. still: nothing sways or twinkles.
+    artView(still = false) {
         const cues = plantCues(this);
         const seed = fxSeed(this);
         const budget = fxBudget();
         const light = plantLight(this.location);
         const lit = light.x < 0 ? -1 : 1;
-        const t = reducedMotion.matches ? 0 : (photo ? photo.at : millis()) / 1000;
+        const t = still || reducedMotion.matches ? 0 : (photo ? photo.at : millis()) / 1000;
 
         // Gentle sway: nothing at the soil, most at the tip, never wider than the leaves reach
         const reach = this.width * (this.location === 'outdoor' ? 0.06 : 0.035);
         const sway = !t ? 0 : reach * (this.location === 'outdoor' ? constrain(windLean(this.x, 1.1, seed), -1, 1)
             : sin(t * 1.1 + seed) * 0.7 + sin(t * 0.53 + seed * 2) * 0.3);
         const bend = y => sway * pow(constrain(-y / this.height, 0, 1), 1.5);
-        const view = { cues, seed, budget, light, lit, t, bend, shape: this.shape() };
+        return { cues, seed, budget, light, lit, t, bend, shape: this.shape() };
+    }
 
+    // The pot, stem, leaves and flowers, in the plant's own coordinates
+    drawBody(view) {
+        this.drawPot(view);
+        // Leaves that face away sit behind the stem; flowers go on last so none are hidden
+        const { leaves, flowers } = view.shape;
+        leaves.forEach((leaf, i) => leaf.back && this.drawLeaf(leaf, i, view));
+        this.drawStem(view);
+        leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
+        for (let flower of flowers) this.drawFlower(flower, view);
+        const noon = view.light.lamp ? 0 : highSun();
+        if (view.light.lamp) this.drawSheen(view, 0.42, 0.3);
+        else if (noon > 0.02) this.drawSheen(view, 0.5 * noon, 0.12);
+    }
+
+    // The growing screen draws labels itself, after the scene's light has been laid over the plants
+    display(withLabels = true) {
+        const view = this.artView();
+        const { cues } = view;
         push();
         translate(this.x, this.y);
         push();
@@ -5323,16 +5342,7 @@ class Plant {
             ellipse(0, -this.height / 2, this.halfWidth() * 1.9, this.height + 36);
         }
 
-        this.drawPot(view);
-        // Leaves that face away sit behind the stem; flowers go on last so none are hidden
-        const { leaves, flowers } = view.shape;
-        leaves.forEach((leaf, i) => leaf.back && this.drawLeaf(leaf, i, view));
-        this.drawStem(view);
-        leaves.forEach((leaf, i) => !leaf.back && this.drawLeaf(leaf, i, view));
-        for (let flower of flowers) this.drawFlower(flower, view);
-        const noon = light.lamp ? 0 : highSun();
-        if (light.lamp) this.drawSheen(view, 0.42, 0.3);
-        else if (noon > 0.02) this.drawSheen(view, 0.5 * noon, 0.12);
+        this.drawBody(view);
         this.drawSurfaceFx(view);
         this.drawPests(view);
         if (mishapBitten(this)) this.drawNibbles(view);
@@ -6724,6 +6734,7 @@ document.addEventListener('visibilitychange', () => {
 const HAPTICS = { // Milliseconds on, off, on... A higher rank may interrupt a lower one.
     tap: { rank: -1, pattern: [10] },
     success: { rank: 0, pattern: [25] },
+    snip: { rank: 0, pattern: [18], gap: 60 }, // Several in a row are all felt
     reject: { rank: 1, pattern: [45, 60, 45] },
     achievement: { rank: 2, pattern: [25, 50, 25, 50, 80] }
 };
@@ -6736,9 +6747,9 @@ function hapticsSupported() {
 
 function buzz(kind) {
     if (!audioSettings.hapticsEnabled || !hapticsSupported() || document.hidden) return;
-    const { rank, pattern } = HAPTICS[kind];
+    const { rank, pattern, gap = HAPTIC_GAP_MS } = HAPTICS[kind];
     const now = performance.now();
-    if (now - lastHaptic.at < HAPTIC_GAP_MS && rank <= lastHaptic.rank) return;
+    if (now - lastHaptic.at < gap && rank <= lastHaptic.rank) return;
     lastHaptic = { at: now, rank };
     try {
         navigator.vibrate(pattern);
@@ -6849,7 +6860,7 @@ function heldFieldMusic() {
 function musicForScreen() {
     if (gameState === 'openingCredits') return null; // The intro has its own sound
     // Time holds while paused, and so does the track
-    if (['growing', 'seedSelect', 'paused', 'photo'].includes(gameState)) return heldFieldMusic();
+    if (['growing', 'seedSelect', 'paused', 'photo', 'trim'].includes(gameState)) return heldFieldMusic();
     if (gameState === 'titleScreen') {
         fieldTrack = null; // The next game chooses afresh
         return 'title';
@@ -8456,6 +8467,7 @@ const STORY_TALKS = [
         lines: ['Store’s got a fifth tray, and you’ve got the money. One more plant every round, indoors or out. Pays for itself slow, like most good things.'] },
 
     { id: 'lab', where: 'hybridization', when: () => true, lines: ['Check both parents and the conditions before you cross. Both have to be ripe. Once you commit, those trays are empty.', 'Healthy parents, better seed. I know how that sounds, coming from me.'] },
+    { id: 'trim', where: 'trim', when: () => true, lines: () => [`Close work now. ${{ mouse: 'Drag a ring round the marked stem', keys: 'Press Snip' }[pointerKind] || 'Swipe across each marked stem'}, and the nug drops in the tray. If you just want it done, use Quick Harvest. Weighs the same either way.`] },
     { id: 'crop', when: () => stat('harvests') > 1, lines: ['That one was all you. I only stood near it, which some days is most of what I do.'] },
     { id: 'hybrid', when: () => stat('hybrids') > 0, lines: ['You made a new one. Forty years at this and I still get a little stupid about that part.'] },
     { id: 'frost', when: () => stat('frostHarvests') > 0, lines: ['FROST+. She took the cold and came out better for it. Doesn’t work on everybody. Nice when it does.'] },
@@ -9700,6 +9712,7 @@ function drawFrame() {
     }
 
     updateStory();
+    updateTrim();
     updateDawn();
     updateAmbience();
     updateMusic();
@@ -9721,6 +9734,8 @@ function drawFrame() {
         drawShop();
     } else if (gameState === 'paused') {
         drawPauseMenu();
+    } else if (gameState === 'trim') {
+        drawTrimScreen();
     } else if (gameState === 'photo') {
         drawPhotoView();
     } else if (gameState === 'settings') {
@@ -11143,7 +11158,7 @@ function setupGrowingButtons(g) {
                 : plant ? `${plantProgress(plant)}% grown` : waiting ? `${waiting} ready` : 'None ready',
             ready ? null : plant ? `${plant.strain} is not ready: ${plantProgress(plant)}% grown`
                 : waiting ? 'Select the ready plant first' : 'No plant is ready to harvest',
-            () => harvestPlant(plant), ready ? 'primary' : 'secondary'),
+            () => requestHarvest(plant), ready ? 'primary' : 'secondary'),
         action('plant', '[plant] Plant', full ? `Full ${growing}/${trayCount()}` : inv.seeds.length ? `${inv.seeds.length} seed${inv.seeds.length > 1 ? 's' : ''}` : 'No seeds',
             full ? `All ${trayCount()} trays are full. Harvest a plant first.` : inv.seeds.length ? null : 'No seeds. Harvest or breed plants to get some.',
             plantNewSeed, growing ? 'secondary' : 'primary'),
@@ -11251,9 +11266,9 @@ function drawPlantDetails(plant, r) {
     pop();
 }
 
-function harvestPlant(plant) {
-    if (!plants.includes(plant)) return;
-    actionDone('snip');
+function harvestPlant(plant, cue = 'snip') {
+    if (!plants.includes(plant) || plant.stage !== 'harvest') return;
+    actionDone(cue);
     const full = plants.length > BASE_TRAYS; // Every tray in use, the fifth one too
     // FROST+ (see FROST above) passes on through this harvest's seeds. Seeds from a cross start without it.
     const frostPlus = plant.isFrostPlus();
@@ -11338,6 +11353,301 @@ function plantNewSeed() {
 
     // Go to seed selection screen
     gameState = 'seedSelect';
+}
+
+// === TRIMMING ===
+// Harvesting a ripe female plant opens a close-up of it. Each marked stem is cut once: by swiping
+// across it with a finger or a pen, by tracing a ring round it with a mouse, or with the Snip button.
+// Nothing about the plant or the run changes here. The last cut and Quick Harvest both end in
+// commitTrim(), which is the only way out that harvests. The game is paused, and a reload finds the
+// plant as it was. Cuts belong to places on the plant, so they stay put when the window changes.
+const TRIM_MOST = 5; // Stems to cut. The smaller flowers go with the nearest one.
+const TRIM_APART = 0.22; // Least distance between two of them, in plant heights
+const TRIM_FALL_MS = 520, TRIM_REST_MS = 260; // A nug's fall, and the look at a full tray
+const TRIM_SNIP_MS = 90; // Between two snips heard, when one swipe cuts several
+const TRACE_PARTS = 16, TRACE_NEEDED = 13; // Of the way round
+let trim = null; // While open: { plant, shape, targets, falls, snips, drag, finish }
+let pointerKind = window.matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse'; // What was last used: also 'keys'
+
+const ripeFemale = plant => plants.includes(plant) && plant.stage === 'harvest' && plant.gender === 'female';
+
+// What the Harvest button does. A plant that only gives seeds is harvested at once.
+function requestHarvest(plant) {
+    if (ripeFemale(plant)) openTrim(plant);
+    else harvestPlant(plant);
+}
+
+function openTrim(plant) {
+    const shape = plant.shape();
+    // The largest flowers that stand far enough apart, then the rest shared out among them
+    const targets = [];
+    for (let flower of [...shape.flowers].sort((a, b) => b.size - a.size)) {
+        if (targets.length < TRIM_MOST && targets.every(t => dist(t.x, t.y, flower.x, flower.y) >= plant.height * TRIM_APART)) {
+            targets.push({ x: flower.x, y: flower.y, flowers: [], cut: false, traced: new Set() });
+        }
+    }
+    for (let flower of shape.flowers) {
+        targets.reduce((a, b) => dist(b.x, b.y, flower.x, flower.y) < dist(a.x, a.y, flower.x, flower.y) ? b : a).flowers.push(flower);
+    }
+    targets.sort((a, b) => b.y - a.y); // From the bottom up
+    trim = { plant, shape, targets, falls: [], snips: 0, sinceSnip: TRIM_SNIP_MS, drag: null, finish: null };
+    gameState = 'trim';
+    gamePaused = true;
+    focusId = 'trim-cut';
+    focusState = gameState;
+    const talk = STORY_TALKS.find(({ id }) => id === 'trim');
+    if (!talked('trim') && (player.story.mode === 'story' || player.story.step !== null)) {
+        openStoryDialog(talk, () => finishTalk(talk));
+        modal.opener = 'trim-cut';
+    }
+}
+
+function closeTrim() {
+    trim = null;
+    gamePaused = false;
+    gameState = 'growing';
+}
+
+// The one way a trimmed plant is harvested. It is checked again here, and again by harvestPlant().
+function commitTrim(cue) {
+    if (!trim) return;
+    const { plant } = trim;
+    closeTrim();
+    if (!ripeFemale(plant)) return addNotification('That plant can no longer be harvested', 'error');
+    harvestPlant(plant, cue);
+}
+
+const trimNext = () => trim.targets.find(target => target === trim.aimed && !target.cut) || trim.targets.find(target => !target.cut) || null;
+
+// A target counts once, however often it is crossed, traced or asked for
+function cutTarget(target) {
+    if (!trim || !target || target.cut || trim.finish !== null) return;
+    target.cut = true;
+    trim.snips++;
+    for (let flower of target.flowers) trim.falls.push({ flower, spin: fxNoise(flower.i + 3, 5) * 2 - 1, slot: trim.falls.length, t: reducedMotion.matches ? 1 : -0.12 * target.flowers.indexOf(flower) });
+    if (trim.targets.every(t => t.cut)) trim.finish = TRIM_REST_MS;
+}
+
+// Once a frame, before the screen is drawn
+function updateTrim() {
+    if (!trim || gameState !== 'trim' || modal) return;
+    const passed = min(deltaTime, 50);
+    trim.sinceSnip += passed;
+    if (trim.snips && trim.sinceSnip >= TRIM_SNIP_MS) { // Every cut is heard and felt
+        trim.snips--;
+        trim.sinceSnip = 0;
+        playCue('snip');
+        buzz('snip');
+    }
+    for (let fall of trim.falls) fall.t = min(1, fall.t + passed / TRIM_FALL_MS);
+    if (trim.finish === null || trim.snips || trim.falls.some(fall => fall.t < 1)) return;
+    trim.finish -= passed;
+    if (trim.finish > 0) return;
+    guardRepeats({ all: true }); // A last swipe or key press was not meant for the field
+    commitTrim('confirm');
+    beginTransition('trim');
+}
+
+// Where things are: the plant from its lowest flower up, over a tray, over the buttons
+function trimLayout() {
+    const m = metrics();
+    const { plant, shape } = trim;
+    const top = m.pad + 32 * m.k + (m.portrait || !m.short ? 20 * m.k : 0) + m.gap;
+    const foot = footerArea().y - m.gap;
+    const trayH = (m.short ? 42 : 62) * m.k;
+    const w = min(width - m.pad * 2, 620 * m.k);
+    const view = { x: (width - w) / 2, y: top, w, h: foot - top };
+    const tray = { x: view.x + w * 0.08, y: foot - trayH - 4 * m.k, w: w * 0.84, h: trayH };
+    const low = max(...shape.flowers.map(f => f.y)) + plant.height * 0.1;
+    const high = min(...shape.flowers.map(f => f.y - f.size * 1.08));
+    const half = max(...shape.flowers.map(f => abs(f.x) + f.size * 0.35), ...shape.leaves.map(l => abs(l.x) + l.size * 0.5)); // Leaf tips may be cut off
+    const scaleBy = min((tray.y - view.y - 8 * m.k) / (low - high), view.w / (half * 2));
+    return { view, tray, scale: scaleBy, x: width / 2, y: tray.y - 2 * m.k - low * scaleBy, ring: 25 * m.k };
+}
+
+const trimPoint = (g, { x, y }) => ({ x: g.x + x * g.scale, y: g.y + y * g.scale });
+
+// --- Cutting by pointer ---
+function trimDown(x, y) {
+    if (trim.finish !== null) return;
+    const g = trimLayout();
+    trim.drag = { x, y, moved: 0 };
+    if (pointerKind !== 'mouse') return;
+    // The one being traced: whichever ring the press is on, or the highlighted one
+    const near = trim.targets.filter(t => !t.cut).map(target => ({ target, away: dist(x, y, trimPoint(g, target).x, trimPoint(g, target).y) }))
+        .filter(({ away }) => away < g.ring * 1.5).sort((a, b) => a.away - b.away)[0];
+    if (near && near.target !== trimNext()) trim.aimed = near.target;
+    traceAt(g, x, y);
+}
+
+function trimMove(x, y) {
+    const { drag } = trim;
+    if (!drag || trim.finish !== null || modal) return;
+    const g = trimLayout();
+    const length = dist(drag.x, drag.y, x, y);
+    drag.moved += length;
+    if (pointerKind === 'mouse') {
+        const steps = ceil(length / 4); // A quick hand sends few points
+        for (let i = 1; i <= steps; i++) if (traceAt(g, lerp(drag.x, x, i / steps), lerp(drag.y, y, i / steps))) break;
+    } else if (drag.moved >= 14) { // A tap or a resting finger cuts nothing
+        for (let target of trim.targets) {
+            const p = trimPoint(g, target);
+            if (!target.cut && segmentDistance(p, drag, { x, y }) <= g.ring * 0.62) cutTarget(target);
+        }
+    }
+    Object.assign(drag, { x, y });
+}
+
+function segmentDistance(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const along = dx || dy ? constrain(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0, 1) : 0;
+    return dist(p.x, p.y, a.x + dx * along, a.y + dy * along);
+}
+
+// Note the part of the ring this point is beside. Returns whether that closed it.
+function traceAt(g, x, y) {
+    const target = trimNext();
+    if (!target) return false;
+    const p = trimPoint(g, target), away = dist(x, y, p.x, p.y);
+    if (away < g.ring * 0.4 || away > g.ring * 1.9) return false;
+    target.traced.add(floor((atan2(y - p.y, x - p.x) / TWO_PI + 1) * TRACE_PARTS) % TRACE_PARTS);
+    if (target.traced.size < TRACE_NEEDED) return false;
+    trim.drag.moved = 0;
+    cutTarget(target);
+    return true;
+}
+
+// --- Screen ---
+function drawTrimScreen() {
+    const m = metrics();
+    const { plant, targets, shape, falls } = trim;
+    push();
+    drawMenuBackdrop();
+    buttons = [];
+    const g = trimLayout();
+    const left = targets.filter(t => !t.cut).length;
+    drawHeader(`Trim ${plant.strain}`, left === 0 ? '[check] All cut' : `${{
+        touch: 'Swipe across the marked stems', mouse: 'Press and drag round the ring', keys: 'Press Enter to snip'
+    }[pointerKind]} • ${targets.length - left}/${targets.length}`);
+    toastZone = null; // Messages wait
+
+    // The same parts as in the field, without the sway, and without the flowers that are off
+    const held = plant.viewScale;
+    plant.viewScale = g.scale;
+    const view = plant.artView(true);
+    const on = targets.flatMap(t => t.cut ? [] : t.flowers).sort((a, b) => a.i - b.i);
+    const art = { ...view, shape: { ...shape, flowers: on } };
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, g.view.y - 4 * m.k, width, g.tray.y - g.view.y + 14 * m.k); // Down to behind the tray's far edge
+    ctx.clip();
+    push();
+    translate(g.x, g.y);
+    scale(g.scale);
+    plant.drawBody(art);
+    plant.drawSurfaceFx(art);
+    pop();
+    ctx.restore();
+
+    drawTrimTray(g, m);
+    for (let { flower, spin, slot, t } of falls) {
+        const from = trimPoint(g, flower);
+        const fell = max(0, t) ** 2;
+        // Two rows, filled from the middle outwards
+        const places = max(1, ceil(shape.flowers.length / 2));
+        const row = floor(slot / places), at = slot % places;
+        const across = (at % 2 ? 1 : -1) * ceil(at / 2) / places + row * 0.5 / places;
+        const to = { x: g.tray.x + g.tray.w * (0.5 + across * 0.86), y: g.tray.y + g.tray.h * (row ? 0.56 : 0.38) };
+        // Nearly as large as the tray allows, and the small ones not lost beside the top one
+        const most = min(g.tray.h * 1.25, g.tray.w / places * 2.2) * sqrt(flower.size / max(...shape.flowers.map(f => f.size))) / flower.size;
+        push();
+        translate(lerp(from.x, to.x, fell), lerp(from.y - flower.size * g.scale / 2, to.y, fell));
+        rotate(flower.tilt + spin * 1.5 * fell);
+        scale(lerp(g.scale, min(g.scale, most), fell));
+        plant.drawFlower({ ...flower, x: 0, y: flower.size / 2, tilt: 0 }, view);
+        pop();
+    }
+    plant.viewScale = held;
+    drawTrimLip(g, m);
+    drawTrimMarks(g, m);
+
+    const done = trim.finish !== null;
+    const f = footerArea();
+    const w = (f.w - m.gap * 2) / 3;
+    const add = (i, label, action, look, id) => {
+        const btn = new Button(f.x + i * (w + m.gap), f.y, w, f.h, label, action, look, id);
+        btn.enabled = !done;
+        buttons.push(btn);
+    };
+    add(0, '[back] Cancel', () => {
+        playButtonSFX('close');
+        closeTrim();
+    }, 'quiet', 'escape');
+    add(1, '[harvest] Snip', () => cutTarget(trimNext()), 'secondary', 'trim-cut');
+    add(2, '[ready] Quick Harvest', () => commitTrim('snip'), 'primary', 'trim-quick');
+    matchButtons(buttons);
+    pop();
+}
+
+function drawTrimTray({ tray: r }, m) {
+    noStroke();
+    fill(0, 0, 0, 110);
+    rect(r.x - 4 * m.k, r.y + 6 * m.k, r.w + 8 * m.k, r.h, 12);
+    fill(96, 62, 36);
+    stroke(58, 36, 20);
+    strokeWeight(2);
+    rect(r.x, r.y, r.w, r.h, 12);
+    noStroke();
+    fill(66, 42, 25);
+    rect(r.x + 7 * m.k, r.y + 6 * m.k, r.w - 14 * m.k, r.h - 14 * m.k, 8);
+}
+
+// The near edge of the tray, in front of what lies in it
+function drawTrimLip({ tray: r }, m) {
+    noStroke();
+    fill(122, 80, 46);
+    rect(r.x, r.y + r.h - 9 * m.k, r.w, 9 * m.k, 4, 4, 12, 12);
+    fill(168, 116, 70);
+    rect(r.x + 6 * m.k, r.y + r.h - 9 * m.k, r.w - 12 * m.k, 2 * m.k);
+}
+
+function drawTrimMarks(g, m) {
+    const next = trimNext();
+    const ctx = drawingContext;
+    for (let target of trim.targets) {
+        if (target.cut) continue;
+        const p = trimPoint(g, target);
+        const aimed = target === next, one = pointerKind !== 'touch' && pointerKind !== 'pen';
+        push();
+        translate(p.x, p.y);
+        noFill();
+        if (one && !aimed) { // Its turn will come
+            stroke(...UI.bg);
+            strokeWeight(6 * m.k);
+            point(0, 0);
+            stroke(...UI.soft);
+            strokeWeight(4 * m.k);
+            point(0, 0);
+            pop();
+            continue;
+        }
+        const r = one ? g.ring : g.ring * 0.62;
+        for (let [tint, weight] of [[UI.bg, 5.5], [UI.amber, 3]]) { // Dark under light, over any strain
+            stroke(...tint);
+            strokeWeight(weight * m.k);
+            line(-r * 0.62, 0, r * 0.62, 0);
+            ctx.setLineDash(one ? [6 * m.k, 5 * m.k] : []);
+            ellipse(0, 0, r * 2, r * 2);
+            ctx.setLineDash([]);
+        }
+        if (one) {
+            stroke(...UI.mint);
+            strokeWeight(5 * m.k);
+            for (let part of target.traced) arc(0, 0, r * 2, r * 2, part / TRACE_PARTS * TWO_PI, (part + 1) / TRACE_PARTS * TWO_PI);
+        }
+        pop();
+    }
 }
 
 // === SEED SELECTION SCREEN ===
@@ -13158,10 +13468,12 @@ function setupInput(canvas) {
     canvas.addEventListener('pointerdown', e => {
         if (!e.isPrimary || e.button !== 0) return;
         track(e);
+        pointerKind = e.pointerType || 'mouse';
         focusVisible = false;
         handlePress(pointer.x, pointer.y);
     });
     canvas.addEventListener('pointerup', e => {
+        if (e.isPrimary && trim) trim.drag = null;
         if (!e.isPrimary || !(pressed.held || earlyPress)) return;
         track(e);
         if (earlyPress) earlyPress.release = { x: pointer.x, y: pointer.y };
@@ -13170,8 +13482,14 @@ function setupInput(canvas) {
     canvas.addEventListener('pointercancel', () => {
         pressed.held = false;
         earlyPress = null;
+        if (trim) trim.drag = null;
     });
-    canvas.addEventListener('pointermove', track);
+    canvas.addEventListener('pointermove', e => {
+        track(e);
+        if (!trim || !trim.drag || !e.isPrimary) return;
+        if (e.buttons === 0) trim.drag = null; // Let go outside the window
+        else trimMove(pointer.x, pointer.y);
+    });
     const clear = e => {
         if (e.type === 'pointerleave' || e.pointerType !== 'mouse') pointer = { x: -1, y: -1 };
     };
@@ -13243,6 +13561,8 @@ function handlePress(x, y) {
         return;
     }
 
+    if (gameState === 'trim' && !modal) return trimDown(x, y);
+
     // Handle plant selection in growing screen
     if (gameState === 'growing' && !modal) {
         const { details: d, field, story: s } = growingLayout();
@@ -13284,6 +13604,7 @@ function handleKey(e) {
         return;
     }
     focusVisible = true;
+    pointerKind = 'keys';
     const press = id => {
         const btn = buttons.find(b => b.id === id && b.enabled);
         if (btn && !e.repeat) activate(btn, { key: e.key });
