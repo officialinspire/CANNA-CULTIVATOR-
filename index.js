@@ -6393,14 +6393,15 @@ const MUSIC = {
     rain: { file: 'assets/music/rain.mp3', loop: [14.72, 142.72], gain: 1 }, // Rainy Dub
     frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1 } // Frosty Dub. Snow too: it falls only in a frost
 };
-const MUSIC_SETTLE_MS = 250; // A change must last this long, so passing through a screen changes nothing
+const MUSIC_SETTLE_MS = 120; // A change must last this long, so passing through a screen changes nothing
 const MUSIC_HOLD_MS = 45000; // Weather passes in seconds, so a field track is heard at least this long before another
 const MUSIC_BACK_MS = 15000; // And at least this long after coming back to it
+const MUSIC_TURN_MS = 4000; // Then the weather must have turned for this long, so a passing change leaves the track alone
 const FIELD_MUSIC = ['day', 'rain', 'frost'];
 // Seconds a level takes to change
-const MUSIC_HANDOFF = 1.2; // From one screen's track to another's
+const MUSIC_HANDOFF = 0.5; // From one screen's track to another's, or to the ambience alone
 const MUSIC_DRIFT = 3; // As the weather turns
-const MUSIC_DIM = 0.6; // For a pause, or the end of one
+const MUSIC_DIM = 0.35; // For a pause, or the end of one
 const MUSIC_PAUSED = 0.45; // Level of the field's music while paused
 const MUSIC_KEEP_SECS = 500; // Decoded music held in memory, about 23 MB a minute: enough for the store's and the field's together
 const MUSIC_RETRY_MS = 60000; // Before asking again for a file that failed
@@ -6413,7 +6414,7 @@ const musicSpot = {}; // name -> seconds, where it left off
 let musicWant = null; // What the game calls for now
 let musicWantAt = 0;
 let musicNow = null; // What is playing
-let fieldTrack = null; // { name, place, heard: milliseconds } the field's choice, kept while the player is in the store or a menu
+let fieldTrack = null; // { name, place, heard, turned: milliseconds } the field's choice, kept while the player is in the store or a menu
 let musicBus = null; // Volume and ducking, for all tracks together
 let musicLevel = -1; // Last sent to musicBus
 let musicDuckUntil = 0;
@@ -6430,8 +6431,8 @@ function fieldMusic() {
 // store must not change what the player comes back to.
 function heldFieldMusic() {
     const suits = fieldMusic();
-    if (!fieldTrack || fieldTrack.place !== growLocation || (fieldTrack.heard >= MUSIC_HOLD_MS && fieldTrack.name !== suits)) {
-        fieldTrack = { name: suits, place: growLocation, heard: 0 };
+    if (!fieldTrack || fieldTrack.place !== growLocation || (fieldTrack.heard >= MUSIC_HOLD_MS && fieldTrack.turned >= MUSIC_TURN_MS)) {
+        fieldTrack = { name: suits, place: growLocation, heard: 0, turned: 0 };
     }
     return fieldTrack.name;
 }
@@ -6627,7 +6628,11 @@ function updateMusic() {
         const voice = musicVoices[musicNow], level = musicGain(musicNow);
         if (voice.ramp.to !== level) rampMusic(voice, level, MUSIC_DIM, ctx.currentTime);
     }
-    if (fieldTrack && !gamePaused && want === fieldTrack.name) fieldTrack.heard += min(deltaTime, 100);
+    if (fieldTrack && !gamePaused && want === fieldTrack.name) {
+        const dt = min(deltaTime, 100);
+        fieldTrack.heard += dt;
+        fieldTrack.turned = fieldMusic() === fieldTrack.name ? 0 : fieldTrack.turned + dt;
+    }
 
     const ready = readyMusic(want); // Asked for at once. The track before it plays on until it is there.
     if (ready) musicFiles[want].used = performance.now();
