@@ -166,6 +166,10 @@ The step you are on, what Earl has already said, your answers and your milestone
 
 ### Management buttons:
 1. ✂️ **Harvest** - Turns amber when the selected plant is ready
+   - A ripe **female** plant opens a close-up to **trim**. Swipe across each marked stem with a finger, press and drag round the ring with a mouse, or press **Snip** (Enter on a keyboard), and the nugs fall into the tray. The last cut brings in the harvest
+   - **Quick Harvest** does the same at once. Yield, quality, seeds and FROST+ are the same either way
+   - **Cancel** goes back to the plant as it was. Time stands still while you trim, and a reload in the middle finds the plant untouched
+   - A **male** plant gives its seeds straight away, as before
 2. 🌱 **Plant** - Plant a seed in a free tray
 3. 🏪 **Store** - Buy supplies, seeds and upgrades, and sell your harvest
 
