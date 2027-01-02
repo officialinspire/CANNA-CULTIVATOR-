@@ -429,6 +429,96 @@ def notice():
     return out
 
 
+# --- The story's scenes ---
+def carton():
+    """A light cardboard box pushed across a wooden counter, and let go."""
+    out = np.zeros((2, int(0.85 * SR)))
+    t = seconds(0.55)
+    drag = curve([(0, 0), (0.07, 0.7), (0.3, 1), (0.48, 0.6), (0.55, 0)], t)
+    grip = 0.7 + 0.3 * np.sin(TAU * np.cumsum(curve([(0, 24), (0.3, 41), (0.55, 20)], t)) / SR)  # It sticks and slips
+    add(out, 0.01, (band(len(t), 450, 2600) + 0.5 * band(len(t), 160, 420)) * drag * grip, 0.3, -0.15)
+    t = seconds(0.12)
+    add(out, 0.55, band(len(t), 250, 1500) * np.exp(-t / 0.014) + 0.8 * ring(172, 0.03, 0.12), 0.34, 0.1)
+    return soften(out, 3400)
+
+
+def vent(length=6):
+    """A big fan high in a warehouse wall: motor hum, blades chopping the air, and a guard that ticks."""
+    n = length * SR
+    t = seconds(length)
+    chop = (0.5 + 0.5 * np.sin(TAU * 6 * t)) ** 2  # Whole turns and whole hertz, so the ends meet
+    hum = sum(level * np.sin(TAU * f * t + f) for f, level in ((60, 0.4), (120, 0.5), (180, 0.2), (240, 0.16), (360, 0.06)))
+    out = np.stack([hum * 0.07 * (0.8 + 0.2 * chop) + band(n, 140, 1100) * 0.05 * (0.45 + 0.55 * chop) for _ in 'LR'])
+    for k in range(length * 3 // 2):
+        add(out, 0.1 + k * 2 / 3, ring(1240, 0.006, 0.04) + 0.6 * ring(2110, 0.004, 0.04), 0.035, 0.3, True)
+    return out
+
+
+def crickets(length=8):
+    """A summer night by a pasture: a few near crickets, each at its own pace, over the many far away."""
+    out = np.zeros((2, length * SR))
+    for f, chirps, pulses, level, pan in ((4350, 13, 3, 0.2, -0.6), (4620, 11, 4, 0.13, 0.55), (4130, 9, 3, 0.1, 0.1), (4870, 15, 3, 0.06, -0.2)):
+        t = seconds(0.019)
+        pulse = np.sin(TAU * f * t) * np.sin(np.pi * t / t[-1]) ** 2
+        for k in range(chirps):
+            at = k * length / chirps + rng.uniform(-0.03, 0.03)
+            for j in range(pulses):
+                add(out, at + j * 0.034, pulse, level * (0.75 + 0.25 * j / pulses), pan, True)
+    t = seconds(length)
+    for side in range(2):
+        out[side] += band(length * SR, 3300, 4300, 0.3) * 0.012 * (0.7 + 0.3 * np.sin(TAU * 17 * t + side))
+    return out
+
+
+def impact():
+    """Something heavy comes down a field away: a blow through the ground, its roll off the trees, then falling dirt."""
+    out = np.zeros((2, int(2.4 * SR)))
+    t = seconds(1.9)
+    blow = np.sin(TAU * np.cumsum(curve([(0, 92), (0.12, 52), (0.6, 38), (1.9, 34)], t)) / SR) * np.exp(-t / 0.3)
+    blow += 0.5 * np.sin(TAU * np.cumsum(curve([(0, 210), (0.1, 128), (1.9, 96)], t)) / SR) * np.exp(-t / 0.13)  # For small speakers
+    add(out, 0.01, blow * np.clip(t / 0.008, 0, 1), 0.8)
+    for pan in (-0.6, 0.6):
+        add(out, 0.02, band(len(t), 50, 330) * np.clip(t / 0.05, 0, 1) * np.exp(-t / 0.5), 0.2, pan)
+    for at in 0.6 + rng.exponential(0.32, 26):
+        add(out, min(at, 2.1), ring(rng.uniform(260, 760), rng.uniform(0.006, 0.014)), rng.uniform(0.02, 0.07), rng.uniform(-0.7, 0.7))
+    return room(soften(out, 1300), 0.4, 2)
+
+
+def gravel():
+    """Tyres on a gravel lane, slowing, and the last stones settling as they stop."""
+    out = np.zeros((2, int(1.5 * SR)))
+    for x in rng.uniform(0, 1, 420):
+        at = 1.2 * x ** 1.35
+        t = seconds(rng.uniform(0.006, 0.02))
+        stone = band(len(t), rng.uniform(500, 1100), rng.uniform(2400, 4600)) * np.exp(-t / 0.005)
+        add(out, at, stone, rng.uniform(0.05, 0.3) * curve([(0, 0.25), (0.35, 1), (0.9, 0.7), (1.2, 0.5)], at), rng.uniform(-0.5, 0.5))
+    t = seconds(1.25)
+    add(out, 0, band(len(t), 80, 340) * curve([(0, 0), (0.3, 1), (1.0, 0.6), (1.25, 0)], t), 0.1)
+    return room(soften(out, 3600), 0.18)
+
+
+def cardoor():
+    """A heavy old car door: the handle, then the door swung to and its latch going home."""
+    out = np.zeros((2, int(0.95 * SR)))
+    t = seconds(0.06)
+    add(out, 0.01, band(len(t), 900, 3200) * np.exp(-t / 0.006) + 0.5 * ring(1180, 0.008, 0.06), 0.14, 0.2)
+    t = seconds(0.3)
+    add(out, 0.34, ring(88, 0.07, 0.3) + 0.6 * ring(151, 0.045, 0.3) + 0.5 * band(len(t), 130, 900) * np.exp(-t / 0.03), 0.6, 0.15)
+    for at, f in ((0.332, 760), (0.368, 1020)):
+        add(out, at, ring(f, 0.011) + 0.5 * ring(f * 2.3, 0.006, 0.066), 0.15, 0.15)
+    return room(soften(out, 2600), 0.25, 1.4)
+
+
+def dossier():
+    """A full folder dropped flat on a table, and its papers following."""
+    out = np.zeros((2, int(0.5 * SR)))
+    t = seconds(0.2)
+    add(out, 0.01, band(len(t), 350, 3800) * np.exp(-t / 0.016) + 0.9 * ring(146, 0.04, 0.2) + 0.4 * ring(237, 0.025, 0.2), 0.5)
+    t = seconds(0.17)
+    add(out, 0.05, band(len(t), 1500, 5200) * ease(t, 0.02, 0.13) * (0.6 + 0.4 * np.sin(TAU * 33 * t)), 0.07, 0.2)
+    return soften(out, 4200)
+
+
 # --- Buttons: short and soft, as they are heard all the time ---
 def soft_end(sound):
     """Rounds off the start, which is what tires the ear."""
@@ -547,6 +637,12 @@ if __name__ == '__main__':
     for name, make in (('water', water), ('spray', spray), ('fill', fill), ('scoop', scoop), ('granules', granules), ('mix', mix)):
         rng = np.random.default_rng(len(name) * 13)
         save(name, make(), '64k', mono=True)
+    for make in (carton, impact, gravel, cardoor, dossier):
+        rng = np.random.default_rng(17)
+        save(make.__name__, make(), '64k', mono=make in (carton, dossier))
+    for make in (vent, crickets):
+        rng = np.random.default_rng(17)
+        save(make.__name__, make(), '64k', loop=True, mono=make is vent)
     for make in (click, tab, close, confirm, lab):
         rng = np.random.default_rng(3)
         save(make.__name__, make(), '48k', mono=True, peak=0.6)  # Joining the channels makes them louder

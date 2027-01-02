@@ -7013,7 +7013,7 @@ function fetchAudio(url) {
 
 function loadClips() {
     if (!audioLoaded) return;
-    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(BARN_CUES), ...Object.keys(LOOPS)]) {
+    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(BARN_CUES), ...Object.keys(SCENE_SOUNDS), ...Object.keys(LOOPS)]) {
         fetchAudio(`${CLIP_ROOT}${name}.mp3`)
             .then(audio => { clips[name] = audio; })
             .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
@@ -7263,6 +7263,85 @@ function stopBarnCue() {
     gain.setTargetAtTime(0, currentTime, 0.06);
     source.stop(currentTime + 0.4);
 }
+
+// === SCENE SOUNDS ===
+// What is heard of the pictures in the story's scenes, under the score. A card names its own: see SCENES.
+// They are sounds, so Settings' Sounds switch and volume are theirs. Nothing is ever scheduled ahead: each
+// starts on the frame it is due, and only while its scene is open, so leaving a scene cancels the rest.
+// secs: it goes round for as long as the cards ask for it, see LOOPS. ends: seconds it takes to die away
+// when they stop. gain: quiet, 5 to 12 dB under the score at the usual volumes. hush: the music steps back for that many seconds.
+const SCENE_SOUNDS = {
+    carton: { gain: 0.3 },
+    vent: { gain: 0.36, secs: 6, ends: 0.25 },
+    crickets: { gain: 0.3, secs: 8, ends: 0.05 }, // They stop together, as crickets do
+    impact: { gain: 0.43, hush: 1.3 },
+    gravel: { gain: 0.24 },
+    cardoor: { gain: 0.48 },
+    dossier: { gain: 0.5 }
+};
+const SCENE_SOUND_LATE = 400; // Milliseconds after which one that was due is let go, as on coming back to the page
+let sceneVoices = []; // { name, scene, bed, source, gain, sent } while heard
+
+const sceneSoundLevel = name => audioSettings.sfxEnabled ? SCENE_SOUNDS[name].gain * audioSettings.sfxVolume : 0;
+
+function playSceneSound(name, bed = false) {
+    const ctx = !document.hidden && liveAudio();
+    const level = sceneSoundLevel(name);
+    if (!ctx || !clips[name] || level <= 0) return;
+    const { secs, hush } = SCENE_SOUNDS[name];
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = bed ? 0 : level;
+    if (bed) gain.gain.setTargetAtTime(level, ctx.currentTime, 0.25);
+    source.buffer = clips[name];
+    if (bed) Object.assign(source, { loop: true, loopStart: LOOP_LEAD / 2, loopEnd: LOOP_LEAD / 2 + secs });
+    source.connect(gain);
+    gain.connect(audioOut(ctx));
+    const voice = { name, scene, bed, source, gain: gain.gain, sent: level };
+    source.onended = () => {
+        gain.disconnect();
+        sceneVoices = sceneVoices.filter(other => other !== voice);
+    };
+    source.start(0, bed ? source.loopStart : 0);
+    sceneVoices.push(voice);
+    if (hush) duckMusic(ctx.currentTime + hush);
+}
+
+function stopSceneSound(voice, ends = 0.05) {
+    const { currentTime } = getAudioContext();
+    sceneVoices = sceneVoices.filter(other => other !== voice);
+    voice.gain.cancelScheduledValues(0);
+    voice.gain.setTargetAtTime(0, currentTime, ends);
+    voice.source.stop(currentTime + ends * 6);
+    if (SCENE_SOUNDS[voice.name].hush) musicDuckUntil = 0;
+}
+
+// Called every frame
+function updateSceneSounds() {
+    const open = gameState === 'scene' && !document.hidden ? scene : null;
+    const { bed, beats = [] } = open ? open.cards[open.at] : {};
+    const since = open ? millis() - open.shownAt : 0;
+    for (let voice of sceneVoices) {
+        const level = sceneSoundLevel(voice.name);
+        if (voice.scene !== open || level <= 0) stopSceneSound(voice);
+        else if (voice.bed && voice.name !== bed) stopSceneSound(voice, SCENE_SOUNDS[voice.name].ends);
+        else if (voice.sent !== level) {
+            voice.gain.setTargetAtTime(level, getAudioContext().currentTime, 0.05);
+            voice.sent = level;
+        }
+    }
+    if (!open) return;
+    if (bed && since >= 0 && !sceneVoices.some(voice => voice.bed)) playSceneSound(bed, true);
+    while (open.beat < beats.length && since >= beats[open.beat][1]) {
+        const [name, at] = beats[open.beat++];
+        if (since - at < SCENE_SOUND_LATE) playSceneSound(name);
+    }
+}
+
+// Frames stop in a background tab. Coming back, a bed begins again and a beat that has gone by does not.
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) for (let voice of sceneVoices) stopSceneSound(voice);
+});
 
 // === DAWN SOUNDS ===
 // Now and then a sunrise over the player's field has a sound of its own, or none. They are part of
@@ -9150,7 +9229,7 @@ const SCENES = {
         card('prologue', 3, 'earl', 'That’s more than the last one. You’re hired. First shift’s now. Be civil to the tractor.')
     ],
     carton: [
-        card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.', 'flustered'),
+        { ...card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.', 'flustered'), beats: [['carton', 250]], hold: 700 },
         card('carton', 1, null, 'A plain white takeout carton. Three green waves in a ring. Inside it was mostly stems, and damp.'),
         card('carton', 0, 'earl', 'That’s a takeout box. So it’s them at the Chinese place on Main. I knew it. I never did trust that outfit.', 'angry')
     ],
@@ -9181,11 +9260,11 @@ const SCENES = {
         card(null, 0, 'earl', 'That’s three people and three boxes, and not one of ’em guessing. Which is more than I can say for me.', 'bored')
     ],
     rival: [
-        card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'),
-        card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', 'calculating'),
-        card('warehouse', 0, 'lamps', 'One of the lamps went out.', 'alarmed'),
-        card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.', 'bored'),
-        card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'),
+        { ...card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'), bed: 'vent', hold: 600 },
+        { ...card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', 'calculating'), bed: 'vent' },
+        { ...card('warehouse', 0, 'lamps', 'One of the lamps went out.', 'alarmed'), bed: 'vent' },
+        { ...card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.', 'bored'), bed: 'vent', beats: [['carton', 500]] },
+        { ...card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'), bed: 'vent' },
         card('carton', 3, 'earl', 'So I was right. I said from the start it’d be one of them.', 'angry')
     ],
     rivalPush: [
@@ -9199,21 +9278,21 @@ const SCENES = {
         ...WHAT_WINS
     ],
     won: [
-        card('warehouse', 0, 'qiao', 'Cut the price again.', 'angry'),
-        card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'),
-        card('warehouse', 0, 'qiao', '...Then water something.', 'bored'),
+        { ...card('warehouse', 0, 'qiao', 'Cut the price again.', 'angry'), bed: 'vent' },
+        { ...card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'), bed: 'vent' },
+        { ...card('warehouse', 0, 'qiao', '...Then water something.', 'bored'), bed: 'vent' },
         card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.', 'excited'),
         card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
         card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
     ],
     // Earl is out there on account of Sunny's question. The stone comes down by a seed he put in himself.
     meteorNight: [
-        card('meteor', 0, null, 'Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture.'),
-        card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'),
-        card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'),
-        { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true },
+        { ...card('meteor', 0, null, 'Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture.'), bed: 'crickets' },
+        { ...card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'), bed: 'crickets' },
+        { ...card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'), bed: 'crickets' },
+        { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true, hold: 800 },
         card('meteor', 1, 'earl', 'That ain’t a plane.', 'excited'),
-        card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'),
+        { ...card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'), beats: [['impact', 250]], hold: 1100 },
         card('meteor', 2, 'earl', 'That’s right where I put my seed.', 'angry'),
         card('meteor', 2, 'hand', 'It’s still glowing. One of us ought to go and look.', 'startled')
     ],
@@ -9226,12 +9305,12 @@ const SCENES = {
     ],
     // Third Wave is a made-up network. It is a name on paperwork and never a people: nobody in here says otherwise.
     gray: [
-        card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'),
+        { ...card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'), beats: [['gravel', 100], ['cardoor', 1350]], hold: 1200 },
         card('reveal', 0, 'hand', 'Is that the buyer?', 'startled'),
         card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.', 'excited'),
         card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
         card(null, 0, 'gray', 'I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later.'),
-        card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'),
+        { ...card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'), beats: [['dossier', 120]], hold: 500 },
         card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.', 'angry'),
         card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.', 'angry'),
         card('reveal', 3, 'hand', 'So every half-price box...', 'startled'),
@@ -9589,7 +9668,8 @@ const sceneArt = {}; // By name: { img, columns, rows }, once loaded
 const storyIcons = {};
 let storyMenuArt = null;
 // { talk, replay, cue, cards, at, asking, back: the screen it was opened over, focus: what the keyboard was on there,
-// openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from }
+// openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from,
+// beat: how many of the card's beats have been, rushed: Next was pressed before its words were up }
 let scene = null;
 let sceneExit = null; // { scene, at } while the bars open again over the game
 let lastScene = null; // { run, at: gameTime } of the last one that was not a replay
@@ -9605,6 +9685,9 @@ function openingScene() {
     return STORY_TALKS.find(({ id }) => ['prologue', 'hired'].includes(id) && !talked(id));
 }
 
+// Milliseconds since the card's words were due. Below zero its picture still has the room to itself.
+const wordsSince = ({ cards, at, shownAt, rushed }) => millis() - shownAt - (rushed ? 0 : cards[at].hold || 0);
+
 // Nobody is in the middle of something: a scene may take the field over
 const handsStill = () => performance.now() - lastInputAt > SCENE_QUIET_MS && !earlyPress && fadeLeft <= 0;
 
@@ -9612,7 +9695,7 @@ function openScene(talk, replay = false) {
     const dark = !!sceneExit || (!replay && talk === openingScene()); // One scene after another, or a game's first picture
     delete musicSpot[talk.cue]; // Its score begins again
     scene = { talk, replay, cue: talk.cue, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, focus: focusState === gameState ? focusId : null,
-        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null };
+        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null, beat: 0, rushed: false };
     sceneExit = null;
     gameState = 'scene';
     focusId = 'scene-next';
@@ -9622,7 +9705,7 @@ function openScene(talk, replay = false) {
 }
 
 function turnCard(cards = scene.cards, at = scene.at + 1) {
-    Object.assign(scene, { before: scene.cards[scene.at], cards, at, shownAt: millis() });
+    Object.assign(scene, { before: scene.cards[scene.at], cards, at, shownAt: millis(), beat: 0, rushed: false });
     focusId = scene.asking && at === cards.length - 1 ? 'scene-push' : 'scene-next';
     focusState = gameState;
 }
@@ -9729,7 +9812,8 @@ function drawSceneBars(shut, { pic } = sceneLayout()) {
 }
 
 // The picture, who speaks and what is said. seen: 0 to 1, how far it has come up, or gone
-function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
+function drawSceneCard(shown, seen = 1) {
+    const { cards, at, before, shownAt, asking } = shown;
     const m = metrics();
     const now = cards[at];
     const { pic, words, count } = sceneLayout(asking && at === cards.length - 1);
@@ -9743,11 +9827,12 @@ function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
     } else drawingContext.globalAlpha = seen;
     drawScenePicture(now, pic, since, 0);
 
+    const held = now.hold ? reducedMotion.matches ? Number(wordsSince(shown) >= 0) : constrain(wordsSince(shown) / SCENE_TURN_MS, 0, 1) : 1;
     let box = words;
     if (now.by) {
         const face = min(54 * m.k, words.h * (m.portrait ? 0.3 : 0.68)), nameH = m.portrait ? face : min(23 * m.k, words.h * 0.26);
         const x = words.x + face + 9 * m.k, w = words.w - face - 9 * m.k;
-        drawingContext.globalAlpha = before && before.by === now.by ? seen : seen * fresh; // Only the expression changes
+        drawingContext.globalAlpha = held * (before && before.by === now.by ? seen : seen * fresh); // Only the expression changes
         drawPerson(now.by, { x: words.x, y: words.y, w: face, h: face }, true, now.mood, 'card');
         textFont(TITLE_FONT);
         textStyle(NORMAL);
@@ -9756,7 +9841,7 @@ function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
         fitText(CAST[now.by].title, x, words.y + nameH / 2, w, 19 * m.k, 11);
         box = m.portrait ? { ...words, y: words.y + nameH + 6 * m.k, h: words.h - nameH - 6 * m.k } : { x, y: words.y + nameH, w, h: words.h - nameH };
     }
-    drawingContext.globalAlpha = seen * fresh;
+    drawingContext.globalAlpha = seen * fresh * held;
     textFont(UI_FONT);
     textStyle(NORMAL);
     fill(...(now.by ? UI.ink : UI.soft));
@@ -9816,6 +9901,10 @@ function drawSceneScreen() {
         buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(go.x + i * (w + m.gap), go.y + slide, w, go.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
     } else {
         buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last ? 'Done' : 'Next', () => {
+            if (wordsSince(scene) < 0) { // Too soon to have read it: this brings up the words
+                scene.rushed = true;
+                return;
+            }
             if (last) return quit();
             playButtonSFX('tab');
             turnCard();
@@ -11394,6 +11483,7 @@ function drawFrame() {
     updateDawn();
     updateContracts();
     updateCues();
+    updateSceneSounds();
     updateAmbience();
     updateMusic();
 

@@ -6,22 +6,28 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = '6b4bbfefb6';
+const VERSION = 'e52d1ac94d';
 const PACK = {
     'assets/audio/achievement.mp3': ['9c0633b81642b409f08c9c04a77a8bc40f87a4b876b9deac71e661dee285b4df', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
+    'assets/audio/cardoor.mp3': ['2d34b24e86ddd8a9de51fead871bcefc6a9a6b56da23630e50f1ab2559d180de', 8194],
+    'assets/audio/carton.mp3': ['47cb42c951db4a67433e4b02ad819d6c1ca9f7869f78e9fc5f4579b260cee001', 7358],
     'assets/audio/chirp.mp3': ['75624c569a5fb9c4d1fe559ba281586f0db027861066ef0ded19be04842a1404', 3988],
     'assets/audio/click.mp3': ['75c12cd288f6ec25e2f0581109fbfd74e92984d4327aadf0fcff19fd863b1e2b', 854],
     'assets/audio/close.mp3': ['6e0c29707f88fc5db4c6d566e0bbd0969ccb41c1bfff524fc5d0b36729be07c7', 1481],
     'assets/audio/confirm.mp3': ['881f689405f90f7dae3e7fee26b4ead7220c5155b596a2cded5dee570c7bf8e7', 2264],
     'assets/audio/contract.mp3': ['30b09c5bda7361088f5dfb7ca8819943d99272e041a414a365a29943508986af', 5477],
+    'assets/audio/crickets.mp3': ['285e49f6c93d39110e00bf40447bd5c9c81b2df786f70d2387103c384b683501', 68589],
+    'assets/audio/dossier.mp3': ['8ced52366948d3fbc5eb27d97593eb579a605fc959796590c600ced19be7b2e1', 4641],
     'assets/audio/dove.mp3': ['a57673dd14e9291a4cd1071ed869a435dfb6da18bc56620e962b1ed8c5328adc', 34943],
     'assets/audio/fan.mp3': ['3db502bb0bf91fae9bf89badfe2be8d0db756aa2a8723cf53cc71994ef570b4c', 51479],
     'assets/audio/field.mp3': ['6f43440e95b933e9cd24499170d5ebef124809a1b9f61f02c985516e74f89a62', 164510],
     'assets/audio/fill.mp3': ['2e06ffe3540b38a743f85914c7fd4d7cc29fb430258717125c858967b74b7597', 14463],
     'assets/audio/granules.mp3': ['8d532a6c920aae167f59e3b35b4ec0a94d9fd409912f2c57becf544fc4b162bd', 5268],
     'assets/audio/grass.mp3': ['291bf0b73de0cb3707fc13c7d1c48f4e7b4d365e5e12cb257168a75002e2bff4', 34107],
+    'assets/audio/gravel.mp3': ['a31a9a4ac6c98dd8e4856483f9f33af61360aed3cac2128e006d1567ed1d68e8', 12582],
     'assets/audio/ice.mp3': ['c1070c7f7c89fc49f23dfd0684362c1e12aa52caa9e648d5f4870f090db84b15', 14254],
+    'assets/audio/impact.mp3': ['22de4d036945bd5f913c2547794b4c85796d480f907a76b69b548d2c1ae5eb2f', 19688],
     'assets/audio/lab.mp3': ['36a01c6be728c0d47bdc7a728591b6e76f5d5f438e6ef342de58819978525ee1', 2421],
     'assets/audio/mix.mp3': ['eff8934fb4f50e9ae34621865892c0faebecce342329e3da2944e19540375902', 6104],
     'assets/audio/notice.mp3': ['9cb6e1ad57c5c2a0ea34a490a9d8262b92d11385a803423e8a81cfb323afa41e', 3988],
@@ -37,6 +43,7 @@ const PACK = {
     'assets/audio/songbirds.mp3': ['f1dae87597fa013240d0378191d6f9ae77461a99427c18be35b4865b70a77a12', 25330],
     'assets/audio/spray.mp3': ['97dad2d6fd2e736058090425686e1ff18420b8edacced9b78960bf67fad359fa', 6313],
     'assets/audio/tab.mp3': ['704440e65e20976f319cb264393d81b070be535c7da0a4d0a5a1c69c7112bdb2', 854],
+    'assets/audio/vent.mp3': ['ff166ec5107f41d0b80afff611fd26c0f829b097b211412e2c0dea9384a6606a', 52497],
     'assets/audio/water.mp3': ['16663c1e24b2b8bc673a59b8212157b7fbe6ff6c67229625d000cfd833ca1d72', 9030],
     'assets/canna-art/achievements/canna-achievements-atlas.webp': ['204c7cfbd014249f7641e225051bac7b7f75ea69a8880c15c814eb484ba10563', 356772],
     'assets/canna-art/manifest.json': ['4c730307bd3cd939a8b59320202715f879b66b767dc5e1cfb3b02f470ddd2329', 9543],
@@ -170,7 +177,7 @@ const PACK = {
     'assets/music/story/scene-third-wave.mp3': ['d8c0f601008b42f4f0543eed8c3095691c565816e408cc6218969ef266462c8c', 1475027],
     'assets/music/story/scene-trent-arithmetic.mp3': ['2a4adeb48227729c7d76e1979ed213867c24c198be4b83515ec2203cecc20b8c', 1366397],
     'index.html': ['b3b10b809a637d1cfd2a3838220114b61c6edf13b3a31dd872e6c9362c39d93c', 3969],
-    'index.js': ['c9a201de36df8db6b5e9f74ccb52578bf3ddbd5477ee5dedb4c9eba2c5fb8157', 770801],
+    'index.js': ['6f4fdb366d5d4ab8aaed72dd60e49b1bef49a148baf50cd58fe320b23a835822', 775812],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['b6e42b2d95284b3404a1058d2d6203290fb5e62a0cfced6cd716793a490bbd3a', 856],
     'styles.css': ['4696d9edd0aa93ecd5184ca3287460434098d7cf9f16c1232afe0c9360191c8e', 5881]

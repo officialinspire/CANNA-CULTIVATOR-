@@ -16,6 +16,13 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 | `rustle.mp3` | Indoors: the mouse comes out |
 | `chirp.mp3` | Indoors: the cat notices it |
 | `purr.mp3` | Indoors: the cat settles down for a nap |
+| `carton.mp3` | Story: Marty pushes the half-price box across his counter, and the boxes are turned round in the warehouse |
+| `vent.mp3` (loop) | Story: inside the Third Wave warehouse, a big wall fan |
+| `crickets.mp3` (loop) | Story: the cow pasture at night, until the cow looks up |
+| `impact.mp3` | Story: the meteor comes down past the fence |
+| `gravel.mp3` | Story: Mrs. Gray's wagon rolls to a stop in the lane |
+| `cardoor.mp3` | Story: its door is shut |
+| `dossier.mp3` | Story: her folder lands on the table |
 | `ice.mp3` | A frost begins |
 | `water.mp3` | A plant is watered by hand: a soft pour, then a few drops on soil |
 | `scoop.mp3` | A plant is fed N by hand: one soft scoop |
@@ -64,10 +71,16 @@ A sunrise has at most one of the four, and often none. The odds and rests are in
 
 The cat and the mouse are heard one sound at a time, at least five seconds apart, and never just after a button or care sound. If one of those plays, the barn sound steps back. They follow the ambience volume, turning Sounds off silences them, and they stop when the game is paused, covered or in the background. Levels are in `BARN_CUES`.
 
+## Scene sounds
+
+A card in `SCENES` can carry three things. `beats` lists sounds and the milliseconds after the card turns at which each is heard. `bed` names a loop that goes on for as long as the cards in a row ask for it. `hold` keeps the picture alone for that many milliseconds before the words; pressing Next meanwhile brings them up at once.
+
+They follow the Sounds switch and volume, and sit under the score. Turning the card drops what had not been heard yet, and Skip, Close, the last card or leaving the page also stops what is sounding. Levels are in `SCENE_SOUNDS`.
+
 ## Changing a sound
 
 1. Edit its function in `make-clips.py` and run `python3 make-clips.py`, or add names to write only those. It needs numpy and ffmpeg. Or replace the MP3 with your own, and record its source and license here.
-2. Set its balance in `CUES`, `DAWN_CUES`, `BARN_CUES` or `LOOPS` in `index.js`.
+2. Set its balance in `CUES`, `DAWN_CUES`, `BARN_CUES`, `SCENE_SOUNDS` or `LOOPS` in `index.js`.
 
 Loops repeat 0.25 seconds of themselves at each end, because MP3 adds silence there. The game loops inside that margin. A replacement loop needs the same margin and its length in `LOOPS`.
 
