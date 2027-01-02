@@ -232,6 +232,10 @@ Hides every bar, label and message, and fills the window with the field or the b
   - Everyone who buys is an adult of 21 or more. In Story each of the six says hello once, one at most per visit. A kid who tries his luck at the gate is sent home
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer
 
+  - Pick a buyer and **Reserve** keeps as much of a batch as that order or job still lacks. Nobody else can be sold those grams, and **Release** lets them go at any time. It is optional, and changes no price, deadline or favor
+  - A delivery uses the reserved grams first, and you can deliver in parts. When an order is filled, closes or runs out, whatever is still reserved for it is released into your stock. A job taken again starts with nothing reserved
+  - A batch that does not fit says why: its quality, where it grew, its strain, its base price, or that it does not match what was delivered first
+
   - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Nina.
 
 #### The Plugs
@@ -280,6 +284,8 @@ Apart from June's large orders, a market order is for 40g to 120g. *One batch* m
 - A cross gives 2 to 5 seeds and adds the strain to your collection. All 37 strains can be bred from the three starters
 
 ### Field Journal (title or pause menu):
+- **Next Move** (from the pause menu): the one thing most worth doing now, with a button that takes you there. It follows the story, the buyers, your jobs and your stock. Once the invitation has come, it says what is still missing to win the town back
+  - Beside it is every job you have: how much is delivered, what is left, how much in stock fits, what is reserved, the days left, and what is wrong with the closest batch when there is not enough. Press one to open the Market for that buyer
 - **Collection**: all 37 strains, and a secret one once you have found it, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
 - **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
