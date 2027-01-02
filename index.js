@@ -6953,26 +6953,31 @@ const CLIP_ROOT = 'assets/audio/';
 // tone: a plain beep if the clip is missing, for cues that answer a press.
 // ui: answers a press that has no sound of its own. See playButtonSFX.
 // care: looking after plants, pressed over and over. One is heard at a time, and quick repeats are softer.
+// waits: news that lets the sound of what it came from finish. lands: seconds that takes, for a cue with a longer one.
 const CUES = {
     click: { gain: 0.36, tone: 400, ui: true }, // Ordinary buttons
     tab: { gain: 0.27, tone: 900, ui: true }, // Tabs and pages
     close: { gain: 0.31, tone: 260, ui: true }, // Back, Cancel, Resume, and messages put away
-    confirm: { gain: 0.4, tone: 392, ui: true }, // Something that matters went through
+    confirm: { gain: 0.6, tone: 392, ui: true }, // Something that matters went through
     lab: { gain: 0.32, tone: 523, ui: true }, // Choices in the Genetics Lab
     notice: { gain: 0.3, tone: 600 },
     reject: { gain: 0.6, tone: 180 },
     water: { gain: 0.35, care: true },
-    feed: { gain: 0.48, care: true },
+    scoop: { gain: 0.36, care: true }, // Feeding N
+    granules: { gain: 0.42, care: true }, // P
+    mix: { gain: 0.34, care: true }, // K
     spray: { gain: 0.36, care: true },
     fill: { gain: 0.34, care: true },
     snip: { gain: 0.8 },
-    sale: { gain: 0.45 },
-    achievement: { gain: 0.55, duck: true, hush: true },
+    sale: { gain: 0.45, lands: 0.8 }, // Money in: a sale, or the last of a buyer's job
+    contract: { gain: 0.26, waits: true, lands: 0.6 }, // Work that was not there before. See updateContracts
+    achievement: { gain: 0.5, duck: true, hush: true, waits: true, lands: 1.1 },
     ice: { gain: 0.65, duck: true, hush: true }
 };
 const CUE_GAP = 0.06; // Seconds before the same cue can start again
 const CARE_GAP = 0.7; // A care cue within this of the last one is softer
 const CARE_SOFTER = 0.7;
+const CUE_LANDS = 0.3; // For a cue that does not say
 
 // secs: length of the loop inside its clip, which repeats LOOP_LEAD seconds more at either end
 const LOOPS = {
@@ -6985,6 +6990,8 @@ const LOOP_LEAD = 0.25;
 
 const clips = {}; // name -> decoded audio
 const cueLast = {}; // name -> { at, stop } of its latest start
+let cueClear = 0; // When news may be heard
+let cuesWaiting = []; // News that is waiting for that, each at most once
 const loopVoices = {}; // name -> { source, gain } while audible
 let duckUntil = 0;
 let sceneLevel = 0; // 0..1, how much of the outdoors is heard
@@ -7026,8 +7033,8 @@ function audioOut(ctx) {
     return (p5.soundOut && p5.soundOut.input) || ctx.destination;
 }
 
-// One press makes one sound, chosen once its action is over: a cue of the action's own (water, feed,
-// spray, fill, snip, sale, achievement, reject) is played at once and is the only one. Otherwise confirm comes
+// One press makes one sound, chosen once its action is over: a cue of the action's own (water, a feed,
+// spray, fill, snip, sale, achievement, contract, reject) is played at once and is the only one. Otherwise confirm comes
 // before a message's notice, and that before the other button sounds, where the last asked for counts.
 let pressCue = null; // { ui, notice, own } while a control's action runs
 
@@ -7057,10 +7064,14 @@ function playCue(name) {
     const now = ctx.currentTime;
     const since = other => cueLast[other] ? now - cueLast[other].at : Infinity;
     if (since(name) < CUE_GAP) return;
+    if (cue.waits && now < cueClear) {
+        if (!cuesWaiting.includes(name)) cuesWaiting.push(name);
+        return;
+    }
     const recent = Object.keys(CUES).filter(other => since(other) < CUE_GAP);
     const played = recent.some(other => !CUES[other].ui);
     if (played && (cue.ui || name === 'notice')) return; // The event has already been heard
-    for (let other of recent) if (CUES[other].ui) cueLast[other].stop(); // It gives way to what came of it
+    for (let other of recent) if (CUES[other].ui || other === 'notice') cueLast[other].stop(); // It gives way to what came of it
     if (cueLast[name]) cueLast[name].stop(); // Quick repeats restart the sound instead of piling up
     let softer = 1;
     if (cue.care) {
@@ -7071,7 +7082,6 @@ function playCue(name) {
         }
     }
 
-    const at = name === 'achievement' && played ? now + 0.3 : now; // After the action that earned it
     const gain = ctx.createGain();
     gain.gain.value = cue.gain * softer * audioSettings.sfxVolume;
     gain.connect(audioOut(ctx));
@@ -7086,14 +7096,15 @@ function playCue(name) {
         source.frequency.value = cue.tone;
         gain.gain.value *= 0.5;
         length = 0.1;
-        gain.gain.setTargetAtTime(0, at + 0.05, 0.015);
+        gain.gain.setTargetAtTime(0, now + 0.05, 0.015);
     } else return;
     source.connect(gain);
     source.onended = () => gain.disconnect();
-    source.start(at);
-    if (!clips[name]) source.stop(at + 0.15);
-    if (cue.duck) duckUntil = at + length;
-    if (cue.hush) duckMusic(at + length);
+    source.start();
+    if (!clips[name]) source.stop(now + 0.15);
+    if (cue.duck) duckUntil = now + length;
+    if (cue.hush) duckMusic(now + length);
+    if (!cue.ui && name !== 'notice') cueClear = now + (cue.lands || CUE_LANDS);
     cueLast[name] = {
         at: now,
         stop: () => {
@@ -7102,6 +7113,14 @@ function playCue(name) {
             try { source.stop(ctx.currentTime + 0.05); } catch (e) { /* Already over */ }
         }
     };
+}
+
+// Called every frame: the next piece of news, once what came before it has been heard
+function updateCues() {
+    if (!cuesWaiting.length) return;
+    const ctx = liveAudio();
+    if (!ctx || !audioSettings.sfxEnabled) cuesWaiting = [];
+    else if (ctx.currentTime >= cueClear) playCue(cuesWaiting.shift());
 }
 
 // The sound of a press by what it means: click, tab, close, confirm or lab
@@ -7121,11 +7140,14 @@ function ambienceMix() {
 
 // Called every frame. Ambience belongs to the place the player is in: full there, lower on screens
 // that cover it while time runs, and silent when paused or in the menus. A menu whose music could not
-// be had gets the quiet field instead.
+// be had gets the quiet field instead. A scene without its score keeps the ambience it opened over.
 function updateAmbience() {
     const preview = gameState === 'settings' && millis() < ambiencePreview;
-    const playing = !document.hidden && PLAY_STATES.includes(gameState) && !gamePaused ? (gameState === 'growing' ? 1 : 0.5) : 0;
-    const calm = !document.hidden && !PLAY_STATES.includes(gameState) && !gamePaused && musicMissing();
+    const inScene = gameState === 'scene' && !!scene;
+    const place = inScene ? scene.back : gameState;
+    const open = !document.hidden && (inScene ? !scoreHeard() : !gamePaused);
+    const playing = open && PLAY_STATES.includes(place) ? (gameState === 'growing' ? 1 : 0.5) : 0;
+    const calm = open && !PLAY_STATES.includes(place) && (inScene || musicMissing());
     const step = min(deltaTime, 100) / 700;
     const towards = (level, want) => want > level ? min(want, level + step) : max(want, level - step);
     sceneLevel = towards(sceneLevel, preview ? 1 : calm ? 0.6 : growLocation === 'outdoor' ? playing : 0);
@@ -7177,6 +7199,7 @@ function stopLoop(name, ctx) {
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     sceneLevel = barnLevel = 0;
+    cuesWaiting = [];
     stopBarnCue();
     for (let name in loopVoices) stopLoop(name, getAudioContext());
 });
@@ -7437,13 +7460,27 @@ function storeAudioSettings() {
 //
 // loop: seconds [from, to]. Every file ends in a fade or silence, so these are bar lines where the
 // music on both sides matches. Anything before the first is an intro, heard once.
+// blend: seconds over which the end of a loop crosses into its start, where the two are alike but not the same.
 // If a file cannot be had there is no music in its place, only the ambience. See musicMissing().
 const MUSIC = {
     title: { file: 'assets/music/main-menu.mp3', loop: [6.6, 71.4642], gain: 1 }, // Golden Sunrise. gain: evens out loudness
     menus: { file: 'assets/music/in-game-menus.mp3', loop: [39.96, 231.96], gain: 1 }, // Genome Sequence
     day: { file: 'assets/music/daytime.mp3', loop: [8.2, 206.8208], gain: 1 }, // Sunlit Drift, at night too
     rain: { file: 'assets/music/rain.mp3', loop: [14.72, 142.72], gain: 1 }, // Rainy Dub
-    frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1 } // Frosty Dub. Snow too: it falls only in a frost
+    frost: { file: 'assets/music/frost.mp3', loop: [34.06, 140.7267], gain: 1 }, // Frosty Dub. Snow too: it falls only in a frost
+    // The scores of the story's scenes, by the scene's cue. One plays from its start when the scene opens, on
+    // through all its cards and answers, and round again if the player takes their time.
+    'score-prologue': { file: 'assets/music/story/scene-prologue.mp3', loop: [2.08, 26.0739], blend: 0.4, gain: 1 }, // Gentle Earth
+    'score-first-shift': { file: 'assets/music/story/scene-first-shift.mp3', loop: [1.24, 28.6753], blend: 0.5, gain: 1 }, // Morning Table
+    'score-clue-carton': { file: 'assets/music/story/scene-half-price.mp3', loop: [5.37, 30.9708], gain: 1 }, // Smokeshop Counter
+    'score-clue-nina': { file: 'assets/music/story/scene-nina-fridays.mp3', loop: [2.9, 32.4179], gain: 1 }, // Cold Storage
+    'score-clue-trent': { file: 'assets/music/story/scene-trent-arithmetic.mp3', loop: [1.47, 21.1041], blend: 0.5, gain: 1 }, // Cost Deficit
+    'score-warehouse': { file: 'assets/music/story/scene-third-wave.mp3', loop: [3.31, 32.11], blend: 0.5, gain: 1 }, // Rival Ledger
+    'score-comeback': { file: 'assets/music/story/scene-back-at-gate.mp3', loop: [6.01, 27.3407], gain: 1 }, // Return To Earl’s
+    'score-meteor-night': { file: 'assets/music/story/scene-meteor-night.mp3', loop: [13.08, 37.0707], blend: 0.8, gain: 1 }, // Night Walk
+    'score-meteor-sprout': { file: 'assets/music/story/scene-meteor-night.mp3', loop: [13.08, 37.0707], blend: 0.8, gain: 1 }, // Night Walk, the same night
+    'score-mrs-gray': { file: 'assets/music/story/scene-gray-dossier.mp3', loop: [1.23, 31.2266], blend: 0.8, gain: 1 }, // Twilight Dossier
+    'score-epilogue': { file: 'assets/music/story/scene-epilogue.mp3', loop: [7.88, 33.1425], gain: 1 } // Homecoming Relief
 };
 const MUSIC_SETTLE_MS = 120; // A change must last this long, so passing through a screen changes nothing
 const MUSIC_HOLD_MS = 45000; // Weather passes in seconds, so a field track is heard at least this long before another
@@ -7455,7 +7492,7 @@ const MUSIC_HANDOFF = 0.5; // From one screen's track to another's, or to the am
 const MUSIC_DRIFT = 3; // As the weather turns
 const MUSIC_DIM = 0.35; // For a pause, or the end of one
 const MUSIC_PAUSED = 0.45; // Level of the field's music while paused
-const MUSIC_KEEP_SECS = 500; // Decoded music held in memory, about 23 MB a minute: enough for the store's and the field's together
+const MUSIC_KEEP_SECS = 525; // Decoded music held in memory, about 23 MB a minute: enough for the store's, the field's and a scene's together
 const MUSIC_RETRY_MS = 60000; // Before asking again for a file that failed
 
 const musicFiles = {}; // name -> { audio, used, loading, failedAt }
@@ -7465,6 +7502,7 @@ const musicVoices = {};
 const musicSpot = {}; // name -> seconds, where it left off
 let musicWant = null; // What the game calls for now
 let musicWantAt = 0;
+let musicPlace = null; // What the place calls for, whatever scene is open over it
 let musicNow = null; // What is playing
 let fieldTrack = null; // { name, place, heard, turned: milliseconds } the field's choice, kept while the player is in the store or a menu
 let musicBus = null; // Volume and ducking, for all tracks together
@@ -7490,7 +7528,12 @@ function heldFieldMusic() {
 }
 
 function musicForScreen() {
-    const screen = gameState === 'scene' && scene ? scene.back : gameState; // A scene has the music of the place it opened over
+    if (gameState === 'scene' && MUSIC[sceneCue()]) return sceneCue();
+    if (sceneExit && openingScene()) return musicWant; // Another scene follows, and its score takes over from this one's
+    return musicPlace = musicForPlace(gameState === 'scene' && scene ? scene.back : gameState);
+}
+
+function musicForPlace(screen) {
     if (screen === 'openingCredits') return null; // The intro has its own sound
     // Time holds while paused, and so does the track
     if (['growing', 'seedSelect', 'paused', 'photo', 'trim'].includes(screen)) return heldFieldMusic();
@@ -7502,7 +7545,18 @@ function musicForScreen() {
         if (fieldTrack) fieldTrack.heard = min(fieldTrack.heard, MUSIC_HOLD_MS - MUSIC_BACK_MS);
         return 'menus';
     }
-    return musicWant; // Settings and the like keep what they were opened over
+    return musicPlace; // Settings and the like keep what they were opened over
+}
+
+// Whether a scene has its score, as far as anyone can tell. One that is still on its way counts.
+function scoreHeard() {
+    return audioSettings.musicEnabled && audioSettings.musicVolume > 0 && !musicMissing();
+}
+
+// A score that is sure to be wanted soon, so that it is there when its scene opens
+function scoreAhead() {
+    if (gameState === 'scene' && scene && !scene.replay && scene.cue === 'score-prologue') return 'score-first-shift';
+    return ['strainSelect', 'locationSelect'].includes(gameState) && storyPick === 'story' ? 'score-prologue' : null;
 }
 
 // Whether name can play. Asks for its file if not.
@@ -7522,7 +7576,7 @@ function loadMusic(name) {
     if (file.audio || file.loading || (file.failedAt && performance.now() - file.failedAt < MUSIC_RETRY_MS)) return;
     file.loading = true;
     fetchAudio(MUSIC[name].file).then(audio => {
-        blendLoop(audio, MUSIC[name].loop);
+        blendLoop(audio, MUSIC[name]);
         Object.assign(file, { audio, used: performance.now(), failedAt: 0 });
     }).catch(error => {
         file.failedAt = performance.now();
@@ -7531,16 +7585,18 @@ function loadMusic(name) {
 }
 
 // Ease the last moment before the loop's end into what comes just before its start, so that the
-// jump back joins up exactly
-function blendLoop(audio, [from, to]) {
+// jump back joins up exactly. Two sides that are not the same music keep their loudness by crossing
+// as tracks do.
+function blendLoop(audio, { loop: [from, to], blend }) {
     if (audio.duration < to) return;
     const a = floor(from * audio.sampleRate), b = floor(to * audio.sampleRate);
-    const length = floor(0.08 * audio.sampleRate);
+    const length = floor((blend || 0.08) * audio.sampleRate);
     for (let c = 0; c < audio.numberOfChannels; c++) {
         const data = audio.getChannelData(c);
         for (let i = 0; i < length; i++) {
             const t = i / length;
-            data[b - length + i] = data[b - length + i] * (1 - t) + data[a - length + i] * t;
+            const [out, into] = blend ? [Math.cos(t * HALF_PI), Math.sin(t * HALF_PI)] : [1 - t, t];
+            data[b - length + i] = data[b - length + i] * out + data[a - length + i] * into;
         }
     }
 }
@@ -7687,6 +7743,7 @@ function updateMusic() {
         fieldTrack.turned = fieldMusic() === fieldTrack.name ? 0 : fieldTrack.turned + dt;
     }
 
+    if (scoreAhead()) readyMusic(scoreAhead());
     const ready = readyMusic(want); // Asked for at once. The track before it plays on until it is there.
     if (ready) musicFiles[want].used = performance.now();
     if (musicNow && performance.now() - musicWantAt < MUSIC_SETTLE_MS) return;
@@ -9553,6 +9610,7 @@ const handsStill = () => performance.now() - lastInputAt > SCENE_QUIET_MS && !ea
 
 function openScene(talk, replay = false) {
     const dark = !!sceneExit || (!replay && talk === openingScene()); // One scene after another, or a game's first picture
+    delete musicSpot[talk.cue]; // Its score begins again
     scene = { talk, replay, cue: talk.cue, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, focus: focusState === gameState ? focusId : null,
         openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null };
     sceneExit = null;
@@ -11334,6 +11392,8 @@ function drawFrame() {
     updateStory();
     updateTrim();
     updateDawn();
+    updateContracts();
+    updateCues();
     updateAmbience();
     updateMusic();
 
@@ -12733,11 +12793,11 @@ function setupGrowingButtons(g) {
         item.suggested = !problem && !!need && need.action === id;
         return item;
     };
-    const feed = (label, name) => care(name, label, name, 5, inv.nutrients[name],
+    const feed = (label, name, cue) => care(name, label, name, 5, inv.nutrients[name],
         () => plant.nutrients[name], plant && plant.nutrients[name] >= 99.5 && ['Full', `${name} is already full`], () => {
             plant.feed(name, 30);
             inv.nutrients[name] -= 5;
-            actionDone('feed');
+            actionDone(cue);
         });
     const tools = [
         care('water', '[water] Water', 'water', 10, inv.water, () => plant.water,
@@ -12746,9 +12806,9 @@ function setupGrowingButtons(g) {
                 inv.water -= 10;
                 actionDone('water');
             }),
-        feed('[nitrogen] Feed N', 'nitrogen'),
-        feed('[phosphorus] Feed P', 'phosphorus'),
-        feed('[potassium] Feed K', 'potassium'),
+        feed('[nitrogen] Feed N', 'nitrogen', 'scoop'),
+        feed('[phosphorus] Feed P', 'phosphorus', 'granules'),
+        feed('[potassium] Feed K', 'potassium', 'mix'),
         care('pesticide', '[pests] Spray', 'pest spray', 1, inv.pesticide, () => plant.pests,
             plant && plant.pests <= 0 && ['No pests', 'no pests to treat'], () => {
                 plant.treatPests();
@@ -14065,6 +14125,24 @@ function jobTrouble({ id, again }) {
     const { met, job, done, missed } = plugOf(id);
     return met === null ? 'You have not met yet' : done !== null && !again ? 'That job is done' : job ? 'You have that job already'
         : max(missed ?? -1, done ?? -1) >= today() ? 'Ask again tomorrow' : null;
+}
+
+// Called every frame. Work the player has not been told of before is heard once, however it came:
+// an order in the Market, a buyer met for the first time, or one who can be asked again. What is
+// there when a game starts or is loaded is not news.
+let knownWork = null; // { run, seen }
+function updateContracts() {
+    if (runId === null) return;
+    const fresh = !knownWork || knownWork.run !== runId;
+    if (fresh) knownWork = { run: runId, seen: new Set() };
+    else if (modal || gamePaused || sceneExit || !PLAY_STATES.includes(gameState)) return; // It keeps until then
+    const { seen } = knownWork, known = seen.size;
+    for (let order of player.market) if (orderOpen(order)) seen.add('order ' + order.id);
+    for (let plug of EVERY_PLUG) {
+        const { done, missed } = plugOf(plug.id);
+        if (!jobTrouble(plug)) seen.add(`job ${plug.id} ${max(done ?? -1, missed ?? -1)}`);
+    }
+    if (!fresh && seen.size > known) playCue('contract');
 }
 
 function takeJob(plug) {
