@@ -1632,7 +1632,7 @@ function drawSkyIndicator(r) {
     const phase = PHASES[skyState().phase];
     const season = SEASONS[seasonIndex()];
     drawHudTile(r, `Day ${floor(gameTime / DAY_TICKS)} • ${season.name}`, `[${phase.icon}] ${phase.name}`, UI.ink,
-        phaseCueTime > 0 || seasonCardTime > 0 ? UI.amber : null);
+        phaseCueTime > 0 || seasonCardTime > 0 ? UI.brass : null);
 }
 
 function rgbCss(c, alpha = 1) {
@@ -6257,30 +6257,284 @@ class Plant {
 }
 
 // === INTERFACE STYLE ===
-// Charcoal and forest surfaces, ivory text, mint for selection and focus, amber for the main action.
+// A farm's own materials: dark walnut behind everything and under every conversation, spruce-green
+// paint for menus and cards, muted brass for focus, selection and the main action, and kraft paper
+// for orders and Journal details. The colours here are what text is checked against. The grain over
+// them is faint, and the game looks finished without it.
 const TITLE_FONT = 'Caprasimo, Georgia, serif'; // One weight, for titles and the title screen's main buttons
 const UI_FONT = 'Figtree, system-ui, sans-serif'; // Two weights: 600 as normal, 800 as bold
 const UI = {
-    bg: [17, 22, 20],
-    surface: [27, 38, 32],
-    raised: [38, 58, 47],
-    edge: [82, 112, 94],
-    ink: [250, 243, 224],
-    soft: [198, 206, 186],
-    mint: [138, 240, 190],
-    amber: [246, 180, 64],
-    warn: [255, 178, 140]
+    bg: [21, 15, 11],
+    walnut: [49, 30, 20],
+    surface: [29, 54, 37],
+    raised: [36, 67, 45],
+    edge: [124, 112, 78],
+    ink: [250, 241, 220],
+    soft: [214, 207, 183],
+    brass: [236, 196, 112], // Focus, what is selected, and where to look
+    sage: [170, 222, 150], // Good, done and owned
+    warn: [255, 178, 140],
+    grain: 'spruce' // The material of cards
 };
+const NIGHT = { ...UI };
+const PAPER = { // The same names, as they read on kraft paper
+    bg: [176, 134, 82],
+    surface: [224, 189, 136],
+    raised: [236, 207, 160],
+    edge: [140, 100, 56],
+    ink: [44, 27, 13],
+    soft: [74, 47, 22],
+    brass: [98, 46, 4],
+    sage: [24, 64, 24],
+    warn: [126, 24, 12],
+    grain: 'kraft'
+};
+
+// Draw something on kraft paper: whatever it is made of takes its colours from UI, and so reads as ink
+function onPaper(draw) {
+    Object.assign(UI, PAPER);
+    try {
+        draw();
+    } finally {
+        Object.assign(UI, NIGHT);
+    }
+}
+
 const BUTTON_LOOKS = {
-    primary: { fill: UI.amber, edge: [255, 217, 140], ink: [38, 25, 5] },
-    secondary: { fill: [39, 82, 57], edge: [104, 158, 124], ink: UI.ink },
-    quiet: { fill: [40, 49, 45], edge: [104, 122, 110], ink: UI.ink },
-    selected: { fill: UI.mint, edge: [214, 255, 234], ink: [8, 38, 24] },
-    danger: { fill: [146, 54, 40], edge: UI.warn, ink: UI.ink }, // Confirms a loss
-    dimmed: { fill: [27, 44, 35], edge: [60, 84, 70], ink: [186, 194, 176] }, // Pressable, but not useful yet
-    done: { fill: [22, 46, 36], edge: UI.mint, ink: UI.mint }, // Nothing left to do
-    disabled: { fill: [30, 34, 32], edge: [84, 94, 87], ink: [158, 166, 156] }
+    primary: { fill: [208, 163, 80], edge: [246, 218, 156], ink: [36, 23, 8] },
+    secondary: { fill: [38, 78, 51], edge: [126, 142, 96], ink: UI.ink },
+    quiet: { fill: [60, 41, 28], edge: [140, 113, 78], ink: UI.ink, grain: 'board' },
+    selected: { fill: [49, 95, 62], edge: UI.brass, ink: UI.ink, weight: 3 },
+    danger: { fill: [142, 50, 36], edge: UI.warn, ink: UI.ink }, // Confirms a loss
+    dimmed: { fill: [45, 34, 26], edge: [92, 77, 57], ink: [196, 186, 162], grain: 'board' }, // Pressable, but not useful yet
+    done: { fill: [26, 52, 35], edge: UI.sage, ink: UI.sage }, // Nothing left to do
+    disabled: { fill: [37, 31, 26], edge: [98, 87, 72], ink: [170, 160, 142], grain: 'board' }
 };
+// Every card says the same thing in the same way. Colours are UI names, so they hold on paper too.
+const CARD_STATES = {
+    plain: { fill: 'surface', edge: 'edge', weight: 1.5 },
+    picked: { fill: 'raised', edge: 'brass', weight: 3 },
+    live: { fill: 'surface', edge: 'brass', weight: 2 }, // Something to do here
+    done: { fill: 'raised', edge: 'sage', weight: 2 },
+    earned: { fill: 'raised', edge: 'brass', weight: 2 }, // A trophy
+    locked: { fill: 'bg', edge: 'edge', weight: 2, dashed: true }, // Not yet: a broken edge
+    empty: { fill: 'bg', edge: 'brass', weight: 2, dashed: true } // A place to fill
+};
+
+// === MATERIALS ===
+// One picture holds four surfaces: carved walnut, worn spruce paint, kraft paper, and dark board with
+// brass corners. It is used two ways. Cards, buttons and bars are flat colour with a faint grain over
+// it. Panels are boards, with the picture's own carved, worn or brass edges. Both are made once for
+// the size they are shown at and kept. Without the picture there are only the flat colours.
+const GRAIN = { inset: 70, side: 372, spread: { kraft: 0.028 }, usual: 0.055, most: 0.15 }; // Inside the edges of a surface, in its own pixels
+const BOARD_LIMIT = 6e6; // Pixels kept in all
+let materials = null; // name -> { x, y }, once the picture is here
+let materialArt = null;
+let materialCell = 512;
+let carving = null; // The leaf carved into the walnut, lifted off it
+const boardCache = new Map(); // Least recently used first
+const grainCache = {}; // name -> { scale, pattern, tile, colors: the same over each colour it is used on }
+
+function loadUiArt(ui) {
+    const img = new Image();
+    img.onload = () => {
+        try {
+            materialCell = ui.cell;
+            materialArt = img;
+            materials = Object.fromEntries(Object.entries(ui.materials).map(([name, [column, row]]) => [name, { x: column * ui.cell, y: row * ui.cell }]));
+            carving = carvedLeaf();
+            for (let name of Object.keys(materials)) grainOf(name); // Ready before a menu is first opened
+        } catch (e) {
+            materials = carving = null;
+            console.log('Material art cannot be read, using flat colours:', e);
+        }
+    };
+    img.src = STRAIN_ART_ROOT + ui.atlas;
+}
+
+const surfaceDensity = () => min(2, pixelDensity()); // Finer than this is not seen, and costs four times as much
+const surfaceScale = () => 0.1 * max(3, round(metrics().k * 4)); // Of the picture's pixels, in steps: resizing a window seldom needs new ones
+
+function blankCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = max(1, round(w));
+    c.height = max(1, round(h));
+    return c;
+}
+
+// How a surface is lighter or darker than its own average, as faint white or brown. It is mirrored
+// both ways, so that it repeats without a seam.
+function grainOf(name) {
+    if (!materials || !materials[name]) return null;
+    const scale = surfaceScale() * surfaceDensity();
+    const kept = grainCache[name];
+    if (kept && kept.scale === scale) return kept.pattern;
+    const n = max(8, round(GRAIN.side * scale)), { x, y } = materials[name];
+    const tile = blankCanvas(n, n), ctx = tile.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(materialArt, x + GRAIN.inset, y + GRAIN.inset, GRAIN.side, GRAIN.side, 0, 0, n, n);
+    const shot = ctx.getImageData(0, 0, n, n), { data } = shot;
+    const light = new Float32Array(n * n);
+    let sum = 0, squares = 0;
+    for (let i = 0; i < light.length; i++) {
+        light[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
+        sum += light[i];
+        squares += light[i] * light[i];
+    }
+    const mean = sum / light.length, spread = Math.sqrt(squares / light.length - mean * mean) || 1;
+    for (let i = 0; i < light.length; i++) {
+        const off = (light[i] - mean) / spread * (GRAIN.spread[name] || GRAIN.usual);
+        data.set(off > 0 ? [255, 250, 235] : [34, 18, 6], i * 4);
+        data[i * 4 + 3] = 255 * min(GRAIN.most, Math.abs(off) * (off > 0 ? 0.6 : 1.4)); // White shows more than brown
+    }
+    ctx.putImageData(shot, 0, 0);
+    const whole = blankCanvas(n * 2, n * 2), out = whole.getContext('2d');
+    for (let [fx, fy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        out.setTransform(fx, 0, 0, fy, fx < 0 ? n * 2 : 0, fy < 0 ? n * 2 : 0);
+        out.drawImage(tile, 0, 0);
+    }
+    const pattern = out.createPattern(whole, 'repeat');
+    grainCache[name] = { scale, pattern, tile: whole };
+    return pattern;
+}
+
+// Pictures land on whole pixels, where they are copied as they are instead of being resampled
+const onPixel = v => round(v * pixelDensity()) / pixelDensity();
+
+function fillWith(pattern, x, y, w, h, corner) {
+    const ctx = drawingContext, was = ctx.fillStyle, shrink = 1 / surfaceDensity();
+    pattern.setTransform(new DOMMatrix([shrink, 0, 0, shrink, onPixel(x), onPixel(y)])); // It moves with what it is on
+    ctx.fillStyle = pattern;
+    ctx.beginPath();
+    if (corner) ctx.roundRect(x, y, w, h, min(corner, w / 2, h / 2));
+    else ctx.rect(x, y, w, h);
+    ctx.fill();
+    ctx.fillStyle = was; // p5 remembers what it last set
+}
+
+// Grain over whatever flat colour was just drawn there
+function drawGrain(x, y, w, h, corner, name) {
+    const pattern = grainOf(name);
+    if (pattern && w > 0 && h > 0) fillWith(pattern, x, y, w, h, corner);
+}
+
+// Something large in one of the colours of UI. The colour and its grain are made into one, so that
+// it takes no longer to draw than the colour alone
+function drawSurface(x, y, w, h, corner, color, name) {
+    const pattern = grainOf(name);
+    if (!pattern) {
+        fill(...color);
+        rect(x, y, w, h, corner);
+        return;
+    }
+    const made = grainCache[name].colors ||= {};
+    if (!made[color]) {
+        const { tile } = grainCache[name];
+        const c = blankCanvas(tile.width, tile.height), ctx = c.getContext('2d', { alpha: false });
+        ctx.fillStyle = rgbCss(color);
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(tile, 0, 0);
+        made[color] = ctx.createPattern(c, 'repeat');
+    }
+    fillWith(made[color], x, y, w, h, corner);
+}
+
+// Cover a place with part of the picture: as many copies as fit near to its own scale, every other
+// one turned round, and an odd number each way, so that each edge meets what is next to it
+function mirrorFill(ctx, from, to, scale) {
+    if (to.w <= 0 || to.h <= 0) return;
+    const odd = n => max(1, 2 * round((n - 1) / 2) + 1);
+    const cols = odd(to.w / (from.w * scale)), rows = odd(to.h / (from.h * scale));
+    const at = (start, length, count, i) => round(start + length * i / count);
+    for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+            const x = at(to.x, to.w, cols, i), y = at(to.y, to.h, rows, j);
+            const w = at(to.x, to.w, cols, i + 1) - x, h = at(to.y, to.h, rows, j + 1) - y;
+            ctx.save();
+            ctx.translate(x + (i % 2) * w, y + (j % 2) * h);
+            ctx.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1);
+            ctx.drawImage(materialArt, from.x, from.y, from.w, from.h, 0, 0, w, h);
+            ctx.restore();
+        }
+    }
+}
+
+// A panel's own board, corners and all, or null without the picture
+function boardArt(name, w, h) {
+    if (!materials || !materials[name]) return null;
+    const density = surfaceDensity();
+    const key = [name, round(w), round(h), density, surfaceScale()].join();
+    const kept = boardCache.get(key);
+    if (kept) {
+        boardCache.delete(key);
+        boardCache.set(key, kept);
+        return kept;
+    }
+    const c = blankCanvas(w * density, h * density), ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.roundRect(0, 0, c.width, c.height, 10 * density);
+    ctx.clip();
+    const { x, y } = materials[name], corner = 88, mid = materialCell - corner * 2, far = materialCell - corner;
+    const scale = min(surfaceScale(), h / 210, w / 210) * density, side = round(corner * scale); // In whole pixels, so nothing shows between the pieces
+    const columns = [[0, corner, 0, side], [corner, mid, side, c.width - side * 2], [far, corner, c.width - side, side]];
+    const lines = [[0, corner, 0, side], [corner, mid, side, c.height - side * 2], [far, corner, c.height - side, side]];
+    for (let [sx, sw, dx, dw] of columns) {
+        for (let [sy, sh, dy, dh] of lines) mirrorFill(ctx, { x: x + sx, y: y + sy, w: sw, h: sh }, { x: dx, y: dy, w: dw, h: dh }, scale);
+    }
+    if (name === 'kraft') { // To the same lightness as the paper cards
+        ctx.fillStyle = 'rgba(255, 244, 220, 0.2)';
+        ctx.fillRect(0, 0, c.width, c.height);
+    }
+    boardCache.set(key, c);
+    let held = [...boardCache.values()].reduce((sum, b) => sum + b.width * b.height, 0);
+    for (let [old, b] of boardCache) {
+        if (held <= BOARD_LIMIT || old === key) break;
+        held -= b.width * b.height;
+        boardCache.delete(old);
+    }
+    return c;
+}
+
+// The upright leaf and the fern beside it, from the lower left corner of the walnut: what stands out
+// from the wood round it, in brass
+const CARVED = { x: 5, y: 450, w: 80, h: 54 }; // In the picture's own pixels
+function carvedLeaf() {
+    const { x, y } = materials.walnut;
+    const c = blankCanvas(CARVED.w, CARVED.h), ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(materialArt, x + CARVED.x, y + CARVED.y, c.width, c.height, 0, 0, c.width, c.height);
+    const shot = ctx.getImageData(0, 0, c.width, c.height), { data } = shot;
+    for (let i = 0; i < data.length; i += 4) {
+        const alpha = constrain((data[i + 1] - 44) / 34, 0, 1); // Green is what the wood has least of
+        data.set([...UI.brass, 255 * alpha], i);
+    }
+    ctx.putImageData(shot, 0, 0);
+    return c;
+}
+
+// A plank right across the window, for headers and the bars round the farm
+function drawPlank(y, h, name = 'board') {
+    push();
+    noStroke();
+    drawSurface(0, y, width, h, 0, UI.walnut, name);
+    pop();
+}
+
+// A pair of carved leaves h tall, their stems apart either side of (cx, cy) and their ferns outwards
+function drawCarving(cx, cy, h, apart) {
+    if (!carving) return;
+    const ctx = drawingContext, w = h * CARVED.w / CARVED.h;
+    ctx.save();
+    ctx.globalAlpha *= 0.75;
+    ctx.imageSmoothingQuality = 'high';
+    for (let way of [-1, 1]) {
+        ctx.save();
+        ctx.translate(cx + way * apart, cy);
+        ctx.scale(way, 1);
+        ctx.drawImage(carving, 0, -h / 2, w, h);
+        ctx.restore();
+    }
+    ctx.restore();
+}
 
 // === ICONS ===
 // One symbol for each action, state and stat, used wherever it comes up, drawn like the plates of a
@@ -6456,12 +6710,12 @@ class Button {
         this.ghost = false;
         this.strain = ''; // The strain it acts on, whose badge sits on its corner
         this.locked = false; // Something has to be done first: marked with a padlock
-        this.done = false; // Nothing left to do here: outlined in mint
+        this.done = false; // Nothing left to do here: outlined in sage
         this.layout = ''; // 'side', 'row' or 'stack', shared by a group, or found for this button alone
         this.titled = false; // Set in the title font
         this.note = ''; // Second line: a cost, a count, or why it cannot be used
         this.textSize = 0; // Label size shared by a group, or 0 to fit this button alone
-        this.suggested = false; // Ringed in amber: what the selected plant needs
+        this.suggested = false; // Ringed in brass: what the selected plant needs
         this.dimmed = false; // Looks unavailable, but pressing it explains why
         this.hovered = false;
         this.enabled = true;
@@ -6478,14 +6732,14 @@ class Button {
         if (this.ghost) { // Hit area over something already drawn; only hover, press and a hint show
             if (this.suggested) {
                 noFill();
-                stroke(...UI.amber);
+                stroke(...UI.brass);
                 strokeWeight(4);
                 rect(this.x + 1, this.y + 1, this.w - 2, this.h - 2, 9);
             }
             if (this.hovered || down) {
-                if (down) fill(...UI.mint, 40);
+                if (down) fill(...UI.brass, 40);
                 else noFill();
-                stroke(...UI.mint, down ? 255 : 150);
+                stroke(...UI.brass, down ? 255 : 150);
                 strokeWeight(2);
                 rect(this.x + 1, this.y + 1, this.w - 2, this.h - 2, 9);
             }
@@ -6507,13 +6761,14 @@ class Button {
         }
         fill(...shift(look.fill));
         stroke(...(lit && !this.selected ? UI.ink : look.edge));
-        strokeWeight(lit ? 2 : 1.5);
+        strokeWeight(look.weight || (lit ? 2 : 1.5));
         if (!this.enabled && !this.done) drawingContext.setLineDash([5, 4]); // Off: a broken edge, whatever its colour
         rect(this.x + 1, y + 1, this.w - 2, h - 2, 8);
         drawingContext.setLineDash([]);
+        drawGrain(this.x + 2, y + 2, this.w - 4, h - 4, 7, look.grain || 'spruce');
         if (this.suggested) {
             noFill();
-            stroke(...UI.amber);
+            stroke(...UI.brass);
             strokeWeight(3);
             rect(this.x + 1.5, y + 1.5, this.w - 3, h - 3, 8);
         }
@@ -6593,7 +6848,7 @@ class Button {
         const size = this.textSize || this.wordSize(h);
         const noteStyle = this.look === 'primary' && !this.dimmed ? BOLD : NORMAL;
         const layout = this.icon ? this.layout || this.findLayout(h) : 'plain';
-        const tint = !this.enabled || this.dimmed || this.selected || this.look === 'primary' ? null : UI.amber;
+        const tint = !this.enabled || this.dimmed || this.selected || this.look === 'primary' ? null : UI.brass;
         if (layout === 'side') {
             const icon = this.iconSize('side', h), gap = 6 * m.k;
             const most = width - 12 - icon - gap;
@@ -6646,7 +6901,7 @@ class Button {
 // A small disc on the top right corner of a button or card: 'check' for selected, 'lock' or 'alert'
 function drawStateMark(right, top, state) {
     const size = 15 * metrics().k;
-    const tint = state === 'lock' ? UI.soft : state === 'alert' ? UI.amber : UI.mint;
+    const tint = state === 'lock' ? UI.soft : UI.brass;
     const x = right - size * 0.4, y = top + size * 0.36;
     push();
     fill(...UI.bg);
@@ -8538,6 +8793,20 @@ function drawHeader(title, info, box = null) {
     noStroke();
     textStyle(NORMAL);
     textFont(TITLE_FONT);
+    const wide = min(titleW, (textSize(29 * m.k), textWidth(title)));
+    if (!box) {
+        drawPlank(0, area.y + headerH + m.gap * 0.35, 'walnut');
+        fill(...UI.brass, 150);
+        rect(0, area.y + headerH + m.gap * 0.35 - 1.5, width, 1.5);
+        const leaf = 20 * m.k, span = leaf * CARVED.w / CARVED.h; // Only where there is room beside the words
+        if (info && !stacked) {
+            textFont(UI_FONT);
+            textSize(15 * m.k);
+            const left = area.x + wide, right = area.x + area.w - min(area.w * 0.53, wordsWidth(info));
+            textFont(TITLE_FONT);
+            if (right - left > span * 2.8) drawCarving((left + right) / 2, area.y + titleH / 2, leaf, 0);
+        } else if (area.w - wide > span * 2.6) drawCarving(width / 2, area.y + titleH / 2, leaf, wide / 2 + 8 * m.k);
+    }
     fill(...UI.ink);
     textAlign(info && !stacked ? LEFT : CENTER, CENTER);
     fitText(title, info && !stacked ? area.x : area.x + area.w / 2, area.y + titleH / 2, titleW, 29 * m.k, 12);
@@ -8628,8 +8897,9 @@ function drawFooter(grid, page, key, back, main) {
         button(1, (x, w) => { // Page count, between the buttons that change it
             push();
             noStroke();
-            fill(...UI.bg, 190);
+            fill(...UI.walnut);
             rect(x, f.y, w, f.h - 2, 8);
+            drawGrain(x, f.y, w, f.h - 2, 8, 'board');
             textFont(UI_FONT);
             textAlign(CENTER, CENTER);
             textStyle(NORMAL);
@@ -8652,14 +8922,43 @@ function drawFooter(grid, page, key, back, main) {
     }
 }
 
-function drawCard(r, bg = UI.surface, edge = UI.edge, weight = 1.5) {
+// state: a CARD_STATES name
+function drawCard(r, state = 'plain') {
+    const look = CARD_STATES[state];
     noStroke();
-    fill(0, 0, 0, 90);
-    rect(r.x, r.y + 3, r.w, r.h, 10);
-    fill(...bg);
-    stroke(...edge);
+    if (!look.dashed) {
+        fill(0, 0, 0, 90);
+        rect(r.x, r.y + 3, r.w, r.h, 10);
+    }
+    if (look.dashed) {
+        fill(...UI[look.fill], 228);
+        rect(r.x, r.y, r.w, r.h, 10);
+    } else drawSurface(r.x, r.y, r.w, r.h, 10, UI[look.fill], UI.grain);
+    noFill();
+    stroke(...UI[look.edge]);
+    strokeWeight(look.weight);
+    if (look.dashed) drawingContext.setLineDash([7, 5]);
+    rect(r.x + look.weight / 2, r.y + look.weight / 2, r.w - look.weight, r.h - look.weight, 9);
+    drawingContext.setLineDash([]);
+    noStroke();
+}
+
+// A panel cut from one material, with its own edges. edge: a UI name, to draw the eye to it
+function drawBoard(r, name, edge = 'edge') {
+    noStroke();
+    fill(0, 0, 0, 110);
+    rect(r.x, r.y + 4, r.w, r.h, 10);
+    const art = boardArt(name, r.w, r.h);
+    if (art) drawingContext.drawImage(art, onPixel(r.x), onPixel(r.y), art.width / surfaceDensity(), art.height / surfaceDensity());
+    else {
+        fill(...(name === 'kraft' ? PAPER.surface : name === 'spruce' ? UI.surface : UI.walnut));
+        rect(r.x, r.y, r.w, r.h, 10);
+    }
+    const marked = edge !== 'edge', weight = marked ? 2 : 1.5;
+    noFill();
+    stroke(...UI[edge]);
     strokeWeight(weight);
-    rect(r.x, r.y, r.w, r.h, 10);
+    rect(r.x + weight / 2, r.y + weight / 2, r.w - weight, r.h - weight, 9);
     noStroke();
 }
 
@@ -9366,10 +9665,9 @@ function drawSceneBars(shut, { pic } = sceneLayout()) {
     noStroke();
     fill(...UI.bg, 255 * shut);
     rect(0, 0, width, height);
-    fill(...UI.bg);
-    rect(0, 0, width, pic.y * shut);
     const low = (height - pic.y - pic.h) * shut;
-    rect(0, height - low, width, low);
+    if (pic.y * shut > 0) drawPlank(0, pic.y * shut, 'walnut');
+    if (low > 0) drawPlank(height - low, low, 'walnut');
 }
 
 // The picture, who speaks and what is said. seen: 0 to 1, how far it has come up, or gone
@@ -9396,7 +9694,7 @@ function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
         textFont(TITLE_FONT);
         textStyle(NORMAL);
         textAlign(LEFT, CENTER);
-        fill(...UI.amber);
+        fill(...UI.brass);
         fitText(CAST[now.by].title, x, words.y + nameH / 2, w, 19 * m.k, 11);
         box = m.portrait ? { ...words, y: words.y + nameH + 6 * m.k, h: words.h - nameH - 6 * m.k } : { x, y: words.y + nameH, w, h: words.h - nameH };
     }
@@ -9442,7 +9740,10 @@ function drawSceneScreen() {
         drawBehindScene();
         buttons = [];
         drawSceneBars(shut);
-    } else drawSceneCard(scene, constrain((since - SCENE_BARS_MS) / SCENE_RISE_MS, 0, 1));
+    } else {
+        drawSceneBars(1);
+        drawSceneCard(scene, constrain((since - SCENE_BARS_MS) / SCENE_RISE_MS, 0, 1));
+    }
 
     const { skip, go } = sceneLayout(choose);
     const slide = (1 - shut) * (height - go.y + 4); // The controls come in with the bars
@@ -9605,7 +9906,7 @@ function drawStoryStrip(r, inHeader = false) {
     const fresh = reducedMotion.matches ? 1 : min(1, (millis() - storyShownAt.at) / 300);
 
     push();
-    drawCard(r, [...UI.surface, 250], fresh < 1 ? UI.mint : UI.amber, 2);
+    drawBoard(r, 'walnut', fresh < 1 ? 'ink' : 'brass');
     drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
 
     const controls = [
@@ -9630,7 +9931,7 @@ function drawStoryStrip(r, inHeader = false) {
     textFont(UI_FONT);
     textStyle(BOLD);
     textAlign(LEFT, CENTER);
-    fill(...UI.amber);
+    fill(...UI.brass);
     fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, (slim ? 11 : 12.5) * m.k);
     textStyle(NORMAL);
     fill(...UI.ink);
@@ -9670,7 +9971,7 @@ function drawStoryDialog() {
     const m = metrics();
     const { story } = modal;
     const btnH = m.btn + 4;
-    const area = drawPanel(560 * m.k, (m.portrait ? 430 : 270) * m.k);
+    const area = drawPanel(560 * m.k, (m.portrait ? 430 : 270) * m.k, 'walnut');
     const last = story.line === story.lines.length - 1;
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
@@ -9681,7 +9982,7 @@ function drawStoryDialog() {
     const nameH = 26 * m.k;
     textFont(TITLE_FONT);
     textAlign(LEFT, CENTER);
-    fill(...UI.amber);
+    fill(...UI.brass);
     fitText(CAST[by].title, words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
     textFont(UI_FONT);
     textStyle(NORMAL);
@@ -9842,7 +10143,7 @@ function drawPerson(who, box, face, mood = 'normal', place = null) {
     const size = min(box.w, box.h) * 0.8;
     push();
     fill(...UI.raised);
-    stroke(...UI.amber);
+    stroke(...UI.brass);
     strokeWeight(2);
     ellipse(box.x + box.w / 2, box.y + box.h / 2, size, size);
     noStroke();
@@ -10009,7 +10310,7 @@ function drawChapters(area) {
         const ready = chapter.scenes.filter(talked), over = chapterOver(chapter);
         const open = ready.length > 0 || index === now || (!!chapter.side && chapter.side());
         const inset = 7 * m.k;
-        drawCard(r, [...UI.surface, 245], index === now ? UI.amber : UI.edge, index === now ? 2 : 1.5);
+        drawCard(r, index === now ? 'live' : 'plain');
         const top = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 - (ready.length ? m.btn + 5 : 0) };
         const pic = { x: top.x, y: top.y, w: min(top.w * 0.4, top.h * 16 / 9), h: top.h };
         pic.h = pic.w * 9 / 16;
@@ -10018,7 +10319,7 @@ function drawChapters(area) {
         else {
             fill(...UI.bg, 200);
             rect(pic.x, pic.y, pic.w, pic.h, 6);
-            drawMenuIcon(open ? 'next' : 'lock', pic.x + pic.w / 2, pic.y + pic.h / 2, min(26 * m.k, pic.h * 0.6), open ? UI.amber : UI.soft);
+            drawMenuIcon(open ? 'next' : 'lock', pic.x + pic.w / 2, pic.y + pic.h / 2, min(26 * m.k, pic.h * 0.6), open ? UI.brass : UI.soft);
         }
         const x = pic.x + pic.w + 8 * m.k, w = top.x + top.w - x;
         const nameH = min(22 * m.k, top.h * 0.42);
@@ -10048,10 +10349,10 @@ function drawClues(area) {
         const { id, name, icon, text: about } = CLUES[index];
         const day = player.story.clues[id], found = day !== undefined;
         const inset = 8 * m.k, size = min(r.h - inset * 2, r.w * 0.26, 76 * m.k);
-        drawCard(r, [...UI.surface, 245]);
+        drawCard(r, found ? 'plain' : 'locked');
         const box = { x: r.x + inset, y: r.y + (r.h - size) / 2, w: size, h: size };
         if (found && storyIcons[icon]) drawArtImage(storyIcons[icon], box);
-        else drawMenuIcon(found ? 'check' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.5, found ? UI.mint : UI.soft);
+        else drawMenuIcon(found ? 'check' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.5, found ? UI.sage : UI.soft);
         const x = box.x + size + 8 * m.k, w = r.x + r.w - inset - x, nameH = 20 * m.k;
         textFont(UI_FONT);
         textStyle(BOLD);
@@ -10071,7 +10372,7 @@ function drawMilestones(body) {
     const on = story.mode === 'story';
     const wide = min(body.w, 680 * m.k);
     body = { x: body.x + (body.w - wide) / 2, y: body.y, w: wide, h: body.h };
-    drawCard(body, [...UI.surface, 245]);
+    drawCard(body);
     body = { x: body.x + m.pad, y: body.y + 4, w: body.w - m.pad * 2, h: body.h - 8 };
     const cols = body.h < STORY_MILESTONES.length * 21 * m.k && !m.portrait ? 2 : 1; // Short windows
     const art = m.portrait ? { ...body, h: body.h * 0.28 } : { ...body, w: body.w * (cols > 1 ? 0.18 : 0.36) };
@@ -10086,7 +10387,7 @@ function drawMilestones(body) {
         const x = list.x + floor(i / perCol) * (colW + m.gap);
         const y = list.y + (list.h - rowH * perCol) / 2 + rowH * (i % perCol + 0.5);
         const size = min(18 * m.k, rowH * 0.7);
-        drawMenuIcon(got ? 'check' : icon, x + size / 2, y, size, got ? UI.mint : UI.soft);
+        drawMenuIcon(got ? 'check' : icon, x + size / 2, y, size, got ? UI.sage : UI.soft);
         textStyle(got ? BOLD : NORMAL);
         fill(...(got ? UI.ink : UI.soft));
         fitText(`${name}${got && day !== null && cols === 1 ? ` • Day ${day}` : ''}`, x + size + 8 * m.k, y, colW - size - 8 * m.k, min(15 * m.k, rowH * 0.62));
@@ -10169,6 +10470,7 @@ function loadStrainArt() {
         .then(response => response.json())
         .then(manifest => {
             loadMenuArt(manifest.menu);
+            if (manifest.ui) loadUiArt(manifest.ui);
             for (let entry of manifest.strains) strainArtMap[entry.id] = entry;
             loadAchievementArt(manifest.achievements);
             if (manifest.story) loadStoryArt(manifest.story);
@@ -10375,16 +10677,7 @@ function drawStrainCard(r, o) {
 
     if (o.locked) {
         // Locked: dashed edge, padlock, the word, and the hint in place of art and stats
-        noStroke();
-        fill(...UI.bg, 225);
-        rect(r.x, r.y, r.w, r.h, 10);
-        drawingContext.setLineDash([7, 5]);
-        noFill();
-        stroke(...UI.edge);
-        strokeWeight(2);
-        rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
-        drawingContext.setLineDash([]);
-        noStroke();
+        drawCard(r, 'locked');
         fill(...UI.ink);
         textAlign(CENTER, CENTER);
         textStyle(BOLD);
@@ -10415,10 +10708,10 @@ function drawStrainCard(r, o) {
         return;
     }
 
-    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
+    drawCard(r, picked ? 'picked' : 'plain');
     fill(...data.color); // The strain's own colour, as a rule under its name
     rect(body.x, r.y + nameH - 2, body.w, 2, 1);
-    fill(...(picked ? UI.mint : UI.ink));
+    fill(...(picked ? UI.brass : UI.ink));
     drawCardName((picked ? '[check] ' : '') + o.name, { x: body.x, y: r.y + 1, w: body.w, h: nameH - 4 });
 
     // Art on the left: the portrait, or the badge when the card is too short for one
@@ -10443,6 +10736,7 @@ function drawStrainCard(r, o) {
         fill(...UI.bg, 225);
         rect(px - pill.w / 2, py - pill.h / 2, pill.w, pill.h, pill.h / 2);
         fill(...UI.ink);
+        textAlign(CENTER, CENTER);
         textSize(10 * m.k);
         text(`${part + 1}/${parts}`, px, py);
     }
@@ -10686,7 +10980,7 @@ function drawAchievementIcon(a, x, y, size, locked = false) {
         strokeWeight(max(1.5, size * 0.055));
         ellipse(x, y, size * 0.94, size * 0.94);
         noStroke();
-        drawMenuIcon(a.icon, x, y, size * 0.54, UI.amber);
+        drawMenuIcon(a.icon, x, y, size * 0.54, UI.brass);
     }
     pop();
 }
@@ -10759,20 +11053,11 @@ function drawAchievementsScreen() {
     pop();
 }
 
-// Earned: solid gold edge, check mark and "EARNED". Otherwise a dashed edge, and how far along it is.
+// Earned: solid brass edge, check mark and "EARNED". Otherwise a dashed edge, and how far along it is.
 function drawAchievementCard(r, a, earned, day, progress) {
     const m = metrics();
     push();
-    noStroke();
-    fill(...(earned ? UI.raised : UI.bg), 235);
-    rect(r.x, r.y, r.w, r.h, 10);
-    if (!earned) drawingContext.setLineDash([7, 5]);
-    noFill();
-    stroke(...(earned ? UI.amber : UI.edge));
-    strokeWeight(2);
-    rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
-    drawingContext.setLineDash([]);
-    noStroke();
+    drawCard(r, earned ? 'earned' : 'locked');
 
     const icon = min(r.h - 14, r.w * 0.27, 84 * m.k);
     drawAchievementIcon(a, r.x + 8 + icon / 2, r.y + r.h / 2, icon, !earned);
@@ -10790,10 +11075,10 @@ function drawAchievementCard(r, a, earned, day, progress) {
 
     const full = earned ? a.target : progress;
     const bar = { x, y: row(0.69), w, h: 5 * m.k };
-    fill(8, 12, 10);
+    fill(...UI.bg);
     rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
     if (full > 0) {
-        fill(...(earned ? UI.amber : UI.mint));
+        fill(...(earned ? UI.brass : UI.sage));
         rect(bar.x, bar.y, max(bar.h, bar.w * full / a.target), bar.h, bar.h / 2);
     }
     fill(...UI.ink);
@@ -10903,8 +11188,7 @@ function displayNotifications() {
         const left = notif.life - notif.seen;
         notif.alpha = 255 * min(1, left / TOAST.fade);
 
-        const edge = notif.type === 'success' ? UI.mint :
-                     notif.type === 'error' ? [255, 125, 110] : UI.amber;
+        const edge = notif.type === 'success' ? UI.sage : notif.type === 'error' ? UI.warn : UI.brass;
         let box = {
             x: toastZone.x,
             y: toastZone.y + shown * (toastZone.h + 5),
@@ -10913,11 +11197,14 @@ function displayNotifications() {
         };
 
         push();
-        fill(...UI.raised, notif.alpha);
+        fill(...UI.walnut, notif.alpha);
         stroke(...edge, notif.alpha);
         strokeWeight(2);
         rect(box.x, box.y, box.w, box.h, 8);
         noStroke();
+        drawingContext.globalAlpha = notif.alpha / 255;
+        drawGrain(box.x + 1, box.y + 1, box.w - 2, box.h - 2, 7, 'walnut');
+        drawingContext.globalAlpha = 1;
         fill(...UI.ink, notif.alpha);
         textAlign(RIGHT, CENTER);
         textSize(14 * m.k);
@@ -11163,7 +11450,7 @@ function isRepeat(by) {
 // === MODAL ===
 // For a decision with a cost. Anything routine is a toast. While one is open the clock holds, the
 // screen behind is drawn but its controls are not in buttons, and so nothing there can be reached.
-let modal = null; // { title, text, rows, confirm: or none when there is only something to read, danger, run, cue, focusAfter, opener, age }
+let modal = null; // { title, text, rows, paper: an order or a letter, confirm: or none when there is only something to read, danger, run, cue, focusAfter, opener, age }
 
 // rows: [label, value] pairs. run: what Confirm does. focusAfter: where the keyboard goes after
 // confirming, if the control that opened the modal will no longer be usable.
@@ -11214,26 +11501,29 @@ function drawModal() {
     textStyle(NORMAL);
     textSize(size);
     const textH = ceil(textWidth(modal.text) * 1.12 / inner) * size * 1.25 + 4;
-    const area = drawPanel(maxW, titleH + textH + rowH * modal.rows.length + btnH + m.gap * 3 + inset * 2);
-    textFont(TITLE_FONT);
-    fill(...UI.ink);
-    textAlign(CENTER, CENTER);
-    const badge = modal.strain ? titleH : 0;
-    fitText(modal.title, area.x + (area.w + badge) / 2, area.y + titleH / 2, area.w - badge * 1.2, 27 * m.k, 12);
-    if (badge) drawStrainBadge(modal.strain, area.x + badge / 2, area.y + titleH / 2, badge);
-
+    const paper = !!modal.paper; // An order is written on kraft paper, anything else on dark board
+    const area = drawPanel(maxW, titleH + textH + rowH * modal.rows.length + btnH + m.gap * 3 + inset * 2, paper ? 'kraft' : 'board');
     const btnY = area.y + area.h - btnH;
-    const top = area.y + titleH + m.gap;
-    const free = btnY - m.gap - top;
-    const rows = min(rowH, free * 0.6 / max(1, modal.rows.length));
-    textFont(UI_FONT);
-    fill(...UI.ink);
-    fitParagraph(modal.text, { x: area.x, y: top, w: area.w, h: free - rows * modal.rows.length }, size, 10);
-    modal.rows.forEach(([name, value], i) => {
-        const y = btnY - m.gap - rows * (modal.rows.length - i - 0.5);
-        fill(...UI.edge);
-        rect(area.x, y - rows / 2, area.w, 1);
-        drawStat(name, value, area.x, y, area.w, min(size, rows * 0.7));
+    (paper ? onPaper : draw => draw())(() => {
+        textFont(TITLE_FONT);
+        fill(...UI.ink);
+        textAlign(CENTER, CENTER);
+        const badge = modal.strain ? titleH : 0;
+        fitText(modal.title, area.x + (area.w + badge) / 2, area.y + titleH / 2, area.w - badge * 1.2, 27 * m.k, 12);
+        if (badge) drawStrainBadge(modal.strain, area.x + badge / 2, area.y + titleH / 2, badge);
+
+        const top = area.y + titleH + m.gap;
+        const free = btnY - m.gap - top;
+        const rows = min(rowH, free * 0.6 / max(1, modal.rows.length));
+        textFont(UI_FONT);
+        fill(...UI.ink);
+        fitParagraph(modal.text, { x: area.x, y: top, w: area.w, h: free - rows * modal.rows.length }, size, 10);
+        modal.rows.forEach(([name, value], i) => {
+            const y = btnY - m.gap - rows * (modal.rows.length - i - 0.5);
+            fill(...UI.edge);
+            rect(area.x, y - rows / 2, area.w, 1);
+            drawStat(name, value, area.x, y, area.w, min(size, rows * 0.7));
+        });
     });
 
     const w = (area.w - m.gap) / 2;
@@ -11467,7 +11757,7 @@ function drawWordmark(box, sits) {
     }
     const rule = (w - wordsW) / 2 - size * 0.7;
     if (rule > size * 0.5) {
-        ctx.fillStyle = rgbCss(UI.amber);
+        ctx.fillStyle = rgbCss(UI.brass);
         for (let left of [x, x + w - rule]) ctx.fillRect(left, y - 1, rule, max(1.5, size * 0.09));
     }
     ctx.restore();
@@ -11852,6 +12142,7 @@ function drawHudTile(r, name, value, tint, edge = null) {
     } else noStroke();
     rect(r.x, r.y, r.w, r.h, 8);
     noStroke();
+    drawGrain(r.x, r.y, r.w, r.h, 8, 'spruce');
     textFont(UI_FONT);
     textAlign(CENTER, CENTER);
     textStyle(NORMAL);
@@ -11866,7 +12157,7 @@ function drawHudTile(r, name, value, tint, edge = null) {
 function drawPlantHealth(plant, r, inline) {
     const m = metrics();
     const value = `${floor(plant.health)}%`;
-    const tint = plant.health > 70 ? UI.mint : plant.health > 40 ? UI.amber : UI.warn;
+    const tint = plant.health > 70 ? UI.sage : plant.health > 40 ? UI.brass : UI.warn;
     const bar = inline ? { x: r.x + 48 * m.k, y: r.y + r.h / 2 - 4 * m.k, w: r.w - 88 * m.k, h: 8 * m.k }
         : { x: r.x, y: r.y + r.h - 10 * m.k, w: r.w, h: 9 * m.k };
     const textY = inline ? r.y + r.h / 2 : r.y + (r.h - 10 * m.k) / 2;
@@ -11880,7 +12171,7 @@ function drawPlantHealth(plant, r, inline) {
     textStyle(BOLD);
     fill(...tint);
     fitText(value, r.x + r.w, textY, r.w * 0.4, (inline ? 13 : 16) * m.k);
-    fill(8, 12, 10);
+    fill(...UI.bg);
     rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2);
     fill(...tint);
     if (plant.health >= 1) rect(bar.x, bar.y, max(bar.h, bar.w * plant.health / 100), bar.h, bar.h / 2);
@@ -11897,7 +12188,7 @@ function drawPlantNeed(plant, r) {
     const detail = !change ? need.detail : change.id !== 'pesticide' ? `${floor(change.before)}% → ${floor(change.after)}%`
         : `${pestPercent(change.before)} → ${pestPercent(change.after)}, ${(pestBand(change.after) || { name: 'cleared' }).name.toLowerCase()}`;
     const urgent = !change && need.level === 'urgent';
-    const tint = change || need.level === 'fine' ? UI.mint : urgent ? UI.warn : UI.amber;
+    const tint = change || need.level === 'fine' ? UI.sage : urgent ? UI.warn : UI.brass;
     const ink = urgent ? [44, 16, 6] : tint; // Urgent is the only one set dark on light
     const slim = r.h < 36 * m.k;
     push();
@@ -12026,7 +12317,7 @@ function drawPlantStats(stats, r, cols, boxed = false) {
         const x = r.x + (i % cols) * (w + between);
         const y = r.y + floor(i / cols) * (h + gapY);
         const mid = y + (boxed && stat.bar !== undefined ? h - barH - 1 : h) / 2;
-        const tint = { changed: UI.mint, critical: UI.warn, low: UI.amber }[stat.level];
+        const tint = { changed: UI.sage, critical: UI.warn, low: UI.brass }[stat.level];
         if (boxed || tint) {
             const out = boxed ? 0 : 3; // Rows without boxes get one while something is up
             fill(...(stat.level === 'changed' ? [24, 74, 54] : UI.bg));
@@ -12041,7 +12332,7 @@ function drawPlantStats(stats, r, cols, boxed = false) {
             const until = share => track.w * constrain(share, 0, 100) / 100;
             fill(...UI.edge);
             rect(track.x, track.y, track.w, barH);
-            fill(...(tint || UI.mint));
+            fill(...(tint || UI.sage));
             rect(track.x, track.y, until(stat.bar), barH);
             if (stat.from < stat.bar) {
                 fill(...UI.ink);
@@ -12050,7 +12341,7 @@ function drawPlantStats(stats, r, cols, boxed = false) {
             fill(...UI.bg);
             rect(track.x + until(stat.least) - 1, track.y, 2, barH);
         }
-        drawMenuIcon(stat.icon, x + inset + icon / 2, mid, icon, tint || UI.amber);
+        drawMenuIcon(stat.icon, x + inset + icon / 2, mid, icon, tint || UI.brass);
         let left = x + inset + icon + gap;
         const right = x + w - inset;
         textAlign(LEFT, CENTER);
@@ -12199,8 +12490,7 @@ function drawTopUI(g) {
     const m = metrics();
     push();
     noStroke();
-    fill(...UI.bg);
-    rect(0, 0, width, g.hudH);
+    drawPlank(0, g.hudH);
     stroke(...UI.edge);
     strokeWeight(2);
     line(0, g.hudH - 1, width, g.hudH - 1);
@@ -12213,8 +12503,8 @@ function drawTopUI(g) {
     }
     const recent = millis() < moneyChange.until;
     const sign = moneyChange.amount < 0 ? '−' : '+';
-    drawHudTile(g.tiles[0], recent ? `${sign}$${abs(moneyChange.amount)}` : 'Cash', `[cash] $${player.money}`, UI.amber,
-        recent ? UI.mint : null);
+    drawHudTile(g.tiles[0], recent ? `${sign}$${abs(moneyChange.amount)}` : 'Cash', `[cash] $${player.money}`, UI.brass,
+        recent ? UI.sage : null);
 
     drawSkyIndicator(g.tiles[1]);
 
@@ -12231,7 +12521,7 @@ function drawTopUI(g) {
             const name = level === 'empty' ? 'Refill reservoir' : level === 'low' ? 'Reservoir low'
                 : out.length ? `No feed ${out.map(feed => FEED_LETTERS[feed]).join(', ')}` : `Grow light ${lights.power}%`;
             drawHudTile(g.tiles[2], name, `[reservoir] ${level === 'empty' ? 'Empty' : `${floor(tank)}/${RESERVOIR.holds}`}`, UI.ink,
-                level === 'empty' ? UI.warn : level === 'low' || out.length ? UI.amber : null);
+                level === 'empty' ? UI.warn : level === 'low' || out.length ? UI.brass : null);
         }
     }
 
@@ -12258,8 +12548,8 @@ const TRAY_TAB = { water: 'status', nitrogen: 'status', phosphorus: 'status', po
 // { words: the same thing, longest first, tint, solid }
 function trayState(plant) {
     const { action, level, title } = plantNeed(plant);
-    if (level === 'ready') return { words: ['Ready to harvest', 'Ready'], tint: UI.mint, solid: true };
-    const tint = level === 'urgent' ? UI.warn : UI.amber, solid = level === 'urgent';
+    if (level === 'ready') return { words: ['Ready to harvest', 'Ready'], tint: UI.sage, solid: true };
+    const tint = level === 'urgent' ? UI.warn : UI.brass, solid = level === 'urgent';
     if (action === 'pesticide' || (level === 'fine' && plant.pests > 0)) {
         const share = pestPercent(plant.pests);
         return { words: [`Pests ${share}`, `[pests] ${share}`, '[pests]'], tint: action ? tint : UI.soft, solid };
@@ -12285,7 +12575,7 @@ function drawTrayStrip() {
         const narrow = w < 130 * unit;
         noStroke();
         fill(...(chosen ? UI.raised : UI.surface), 240);
-        stroke(...(chosen ? UI.mint : solid ? tint : UI.edge));
+        stroke(...(chosen ? UI.brass : solid ? tint : UI.edge));
         strokeWeight(chosen ? 2.5 : 1.5);
         rect(x + 1, y + 1, w - 2, h - 2, 8);
         noStroke();
@@ -12368,7 +12658,7 @@ function drawPhotoView() {
     textSize(15 * m.k);
     const hint = '[photo] Tap or press Escape to go back';
     const w = min(width - m.pad * 2, wordsWidth(hint) + 32 * m.k), h = 40 * m.k;
-    drawCard({ x: (width - w) / 2, y: height - h - m.pad * 2, w, h }, [...UI.bg, 225]);
+    drawCard({ x: (width - w) / 2, y: height - h - m.pad * 2, w, h });
     fill(...UI.ink);
     textAlign(CENTER, CENTER);
     fitText(hint, width / 2, height - h / 2 - m.pad * 2, w - 16 * m.k, 15 * m.k);
@@ -12380,13 +12670,12 @@ function drawControlPanel(g) {
     const m = metrics();
     push();
     noStroke();
-    fill(...UI.bg);
-    rect(0, g.controlsY, width, g.controlsH);
+    drawPlank(g.controlsY, g.controlsH);
     stroke(...UI.edge);
     strokeWeight(2);
     line(0, g.controlsY, width, g.controlsY);
     noStroke();
-    fill(...UI.raised); // Behind the care buttons, setting them apart from the management ones
+    fill(...UI.bg, 150); // Behind the care buttons, setting them apart from the management ones
     const { care } = controlGroups(g);
     rect(care.x - 4, care.y - 4, care.w + 8, care.h + 8, 11);
     pop();
@@ -12562,7 +12851,7 @@ function drawPlantDetails(plant, r) {
     const stats = plantTab === 'stats';
 
     push();
-    drawCard(r, [...UI.surface, 250], UI.mint, 2);
+    drawCard(r, 'live');
     textFont(UI_FONT);
 
     // Strain and stage
@@ -12981,7 +13270,7 @@ function drawTrimMarks(g, m) {
             continue;
         }
         const r = one ? g.ring : g.ring * 0.62;
-        for (let [tint, weight] of [[UI.bg, 5.5], [UI.amber, 3]]) { // Dark under light, over any strain
+        for (let [tint, weight] of [[UI.bg, 5.5], [UI.brass, 3]]) { // Dark under light, over any strain
             stroke(...tint);
             strokeWeight(weight * m.k);
             line(-r * 0.62, 0, r * 0.62, 0);
@@ -12990,7 +13279,7 @@ function drawTrimMarks(g, m) {
             ctx.setLineDash([]);
         }
         if (one) {
-            stroke(...UI.mint);
+            stroke(...UI.sage);
             strokeWeight(5 * m.k);
             for (let part of target.traced) arc(0, 0, r * 2, r * 2, part / TRACE_PARTS * TWO_PI, (part + 1) / TRACE_PARTS * TWO_PI);
         }
@@ -13435,7 +13724,7 @@ function drawSupplies(area) {
         const infoH = btnY - r.y - 4;
         const iconW = min(infoH * 0.66, r.w * 0.24, 44 * m.k);
         drawCard(r);
-        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + 3 + infoH / 2, iconW, UI.amber);
+        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + 3 + infoH / 2, iconW, UI.brass);
         textAlign(LEFT, CENTER);
         fill(...UI.ink);
         const x = r.x + inset + iconW + 9 * m.k, w = r.x + r.w - inset - x;
@@ -13482,15 +13771,15 @@ function drawUpgrades(area) {
         const w = r.w - inset * 2;
         const nameH = 30 * m.k, statH = 19 * m.k;
         const btnY = r.y + r.h - m.btn - 7;
-        drawCard(r, owned ? UI.raised : UI.surface, owned ? UI.mint : UI.edge);
+        drawCard(r, owned ? 'done' : 'plain');
         textAlign(LEFT, CENTER);
         textStyle(BOLD);
         fill(...UI.ink);
         const iconW = 22 * m.k;
-        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + nameH / 2 + 3, iconW, UI.amber);
+        drawMenuIcon(item.icon, r.x + inset + iconW / 2, r.y + nameH / 2 + 3, iconW, UI.brass);
         fitText(item.name, r.x + inset + iconW + 7 * m.k, r.y + nameH / 2 + 2, w * 0.68 - iconW - 7 * m.k, 17 * m.k);
         textAlign(RIGHT, CENTER);
-        fill(...UI.amber);
+        fill(...UI.brass);
         fitText(money(item.cost), r.x + r.w - inset, r.y + nameH / 2 + 2, w * 0.3, 17 * m.k);
         textStyle(NORMAL);
         fill(...UI.ink);
@@ -13592,49 +13881,51 @@ function drawBuyer(order, r) {
     const inset = 8 * m.k;
     let x = r.x + inset, w = r.w - inset * 2;
     push();
-    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 3 : 1.5);
-    const tight = m.short && !m.portrait; // What fits shares a line with what is wanted
-    const terse = tight && r.h < 42 * m.k; // The shortest windows: no room for how much and how long
-    const rows = !order ? 1 : terse ? 2 : tight ? 3 : 4;
-    const rowH = (r.h - 6) / rows;
-    const y = i => r.y + 3 + rowH * (i + 0.5);
-    const size = min(13 * m.k, rowH * 0.8);
-    // Who it is: beside every line, or only the first when the card is narrow
-    const named = order && order.kind === 'strain';
-    const wide = r.w >= 220 * m.k;
-    const face = !order ? 0 : wide ? min(r.h - 8, 54 * m.k) : min(26 * m.k, rowH);
-    if (order) drawPerson(whoOf(order), { x, y: wide ? r.y + (r.h - face) / 2 : max(r.y + 2, y(0) - face / 2), w: face, h: face }, true);
-    const lead = face && face + 6;
-    if (wide) {
-        x += lead;
-        w -= lead;
-    }
-    const nameX = wide ? 0 : lead;
-    const nameW = w - nameX - (picked ? 6 * m.k : 0), nameSize = min(15 * m.k, rowH * 0.85);
-    textSize(nameSize);
-    const title = order && CAST[whoOf(order)].title;
-    drawStat(!order ? (wide ? '[buyer] Base buyer, 21+' : 'Base, 21+') : textWidth(title) * 1.1 < nameW - 52 * m.k ? title : buyerName(order),
-        order ? `${bonus(order)}/g` : wide ? 'No limit' : 'Any', x + nameX, y(0), nameW, nameSize);
-    if (order) {
-        textStyle(NORMAL);
-        textSize(9);
-        const wish = kindOf(order).wants(order);
-        const badge = named ? min(rowH, 22 * m.k) : 0;
-        if (named) drawStrainBadge(order.strain, x + badge / 2, y(1), badge);
-        const wx = x + (badge && badge + 4), ww = w - (badge && badge + 4);
-        const wants = named && textWidth(wish) > ww ? order.strain : wish; // The name matters more than 'only'
-        textAlign(LEFT, CENTER);
-        fill(...UI.ink);
-        if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', wx, y(1), ww, size);
-        else fitText(wants, wx, y(1), ww, size);
-        if (!terse) drawStat(full ? '[done] Order full' : `[order] ${progressOf(order)}`, daysLeft(order), x, y(2), w, size);
-    }
-    if (order && !tight) {
-        textStyle(BOLD);
-        textAlign(LEFT, CENTER);
-        fill(...(fits && !full ? UI.mint : UI.soft));
-        fitText(full ? 'Nothing more wanted' : fits ? `[check] ${fits} of your batches fit${fits === 1 ? 's' : ''}` : '[cross] None of your harvest fits', x, y(3), w, size);
-    }
+    onPaper(() => {
+        drawCard(r, picked ? 'picked' : 'plain');
+        const tight = m.short && !m.portrait; // What fits shares a line with what is wanted
+        const terse = tight && r.h < 42 * m.k; // The shortest windows: no room for how much and how long
+        const rows = !order ? 1 : terse ? 2 : tight ? 3 : 4;
+        const rowH = (r.h - 6) / rows;
+        const y = i => r.y + 3 + rowH * (i + 0.5);
+        const size = min(13 * m.k, rowH * 0.8);
+        // Who it is: beside every line, or only the first when the card is narrow
+        const named = order && order.kind === 'strain';
+        const wide = r.w >= 220 * m.k;
+        const face = !order ? 0 : wide ? min(r.h - 8, 54 * m.k) : min(26 * m.k, rowH);
+        if (order) drawPerson(whoOf(order), { x, y: wide ? r.y + (r.h - face) / 2 : max(r.y + 2, y(0) - face / 2), w: face, h: face }, true);
+        const lead = face && face + 6;
+        if (wide) {
+            x += lead;
+            w -= lead;
+        }
+        const nameX = wide ? 0 : lead;
+        const nameW = w - nameX - (picked ? 6 * m.k : 0), nameSize = min(15 * m.k, rowH * 0.85);
+        textSize(nameSize);
+        const title = order && CAST[whoOf(order)].title;
+        drawStat(!order ? (wide ? '[buyer] Base buyer, 21+' : 'Base, 21+') : textWidth(title) * 1.1 < nameW - 52 * m.k ? title : buyerName(order),
+            order ? `${bonus(order)}/g` : wide ? 'No limit' : 'Any', x + nameX, y(0), nameW, nameSize);
+        if (order) {
+            textStyle(NORMAL);
+            textSize(9);
+            const wish = kindOf(order).wants(order);
+            const badge = named ? min(rowH, 22 * m.k) : 0;
+            if (named) drawStrainBadge(order.strain, x + badge / 2, y(1), badge);
+            const wx = x + (badge && badge + 4), ww = w - (badge && badge + 4);
+            const wants = named && textWidth(wish) > ww ? order.strain : wish; // The name matters more than 'only'
+            textAlign(LEFT, CENTER);
+            fill(...UI.ink);
+            if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', wx, y(1), ww, size);
+            else fitText(wants, wx, y(1), ww, size);
+            if (!terse) drawStat(full ? '[done] Order full' : `[order] ${progressOf(order)}`, daysLeft(order), x, y(2), w, size);
+        }
+        if (order && !tight) {
+            textStyle(BOLD);
+            textAlign(LEFT, CENTER);
+            fill(...(fits && !full ? UI.sage : UI.soft));
+            fitText(full ? 'Nothing more wanted' : fits ? `[check] ${fits} of your batches fit${fits === 1 ? 's' : ''}` : '[cross] None of your harvest fits', x, y(3), w, size);
+        }
+    });
     pop();
     if (picked) drawStateMark(r.x + r.w, r.y, 'check');
     const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
@@ -13720,7 +14011,7 @@ function drawSaleDraft(area) {
     const bigH = pick.h - (m.btn + m.gap) * 2;
     textAlign(CENTER, CENTER);
     textStyle(BOLD);
-    fill(...UI.amber);
+    fill(...UI.brass);
     if (bigH >= 16 * m.k) fitText(`${draft.grams}g`, pick.x + pick.w / 2, pick.y + bigH / 2, pick.w, min(38 * m.k, bigH * 0.8));
     const set = grams => () => {
         playButtonSFX();
@@ -13938,7 +14229,7 @@ function askJob(plug) {
     if (trouble) return addNotification(trouble, 'error');
     const job = makeJob(plug.id, jobOf(plug), today()), { then, days } = jobOf(plug);
     openModal({
-        title: job.name, text: `${CAST[plug.id].name} wants ${job.size}g${then ? ' to start with' : ''}, in as many deliveries as you like.`,
+        paper: true, title: job.name, text: `${CAST[plug.id].name} wants ${job.size}g${then ? ' to start with' : ''}, in as many deliveries as you like.`,
         rows: [['Wants', kindOf(job).wants(job)], ['Pays', `${money(abs(job.premium))}/g ${job.premium < 0 ? 'under' : 'over'} base price`],
             ...(then ? [['Then', `${then.size}g at ${bonus(then)}/g`]] : []), ['Time', `${days} days, to day ${job.due}`], plug === GRAY ? ['If it runs out', 'Ask again the next day'] : ['Favor', `+${FAVOR.job} done, −${FAVOR.miss} if it runs out`]],
         cancel: '[back] Not now', confirm: '[check] Take the job', run: () => takeJob(plug), focusAfter: 'plug-' + plug.id
@@ -13949,7 +14240,7 @@ function askJob(plug) {
 const grayWaits = () => player.story.mode !== 'story' ? 'She only comes by in Story' : talked('rival-won') ? 'She comes by soon' : !talked('rival') ? 'First: who sells half price?' : 'First: win the town back';
 function readInvitation() {
     openModal({
-        title: 'An invitation', text: '“I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it.',
+        paper: true, title: 'An invitation', text: '“I hear six difficult people agree about you. That has never happened before. I buy quietly, and I don’t haggle. Keep an evening free. Wipe your feet.” There is no name on it.',
         rows: [['Came', `Day ${player.plugs.invite}`], ['From', 'Unsigned'], ['The evening', grayWaits()]], cancel: '[back] Put it away'
     });
 }
@@ -13994,11 +14285,11 @@ function drawShare(r) {
     drawCard({ x, y: r.y, w, h: r.h });
     const icon = r.h - 10, left = x + 7 + icon + 7, room = x + w - 9 - left;
     if (storyIcons.gauge) drawArtImage(storyIcons.gauge, { x: x + 7, y: r.y + 5, w: icon, h: icon });
-    else drawMenuIcon('sell', x + 7 + icon / 2, r.y + r.h / 2, icon * 0.7, UI.amber);
+    else drawMenuIcon('sell', x + 7 + icon / 2, r.y + r.h / 2, icon * 0.7, UI.brass);
     textFont(UI_FONT);
     textStyle(BOLD);
     textAlign(LEFT, CENTER);
-    fill(...UI.mint);
+    fill(...UI.sage);
     fitText(`Earl’s shop ${percent}%`, left, r.y + r.h * 0.32, room * 0.48, 14 * m.k);
     textAlign(RIGHT, CENTER);
     fill(...UI.soft);
@@ -14007,7 +14298,7 @@ function drawShare(r) {
     noStroke();
     fill(...UI.bg);
     rect(left, y, room, h, h / 2);
-    fill(...UI.mint);
+    fill(...UI.sage);
     if (percent > 0) rect(left, y, max(h, room * percent / 100), h, h / 2);
     fill(...UI.ink);
     rect(left + room / 2 - 1, y - 2, 2, h + 4); // Halfway
@@ -14021,7 +14312,7 @@ function drawPlug(plug, r) {
     const met = state.met !== null, loyal = state.loyal !== null || (plug === GRAY && state.done !== null);
     const { line, button, off, live } = plugNow(plug);
     const inset = 8 * m.k;
-    drawCard(r, loyal ? UI.raised : UI.surface, loyal ? UI.mint : live ? UI.amber : UI.edge, loyal || live ? 2 : 1.5);
+    drawCard(r, loyal ? 'done' : live ? 'live' : met ? 'plain' : 'locked');
     const btnY = r.y + r.h - m.btn - 6;
     const headH = min(46 * m.k, (btnY - r.y) * 0.5), face = headH;
     drawingContext.save();
@@ -14036,7 +14327,7 @@ function drawPlug(plug, r) {
     fitText(CAST[plug.id].card || CAST[plug.id].name, x, r.y + 5 + rowH * 0.5, w, min(15 * m.k, rowH * 0.85));
     textStyle(NORMAL);
     if (plug === GRAY) {
-        fill(...(loyal ? UI.mint : UI.soft));
+        fill(...(loyal ? UI.sage : UI.soft));
         fitText(loyal ? 'Buys for good. No favors' : 'The last order. No favors', x, r.y + 5 + rowH * 1.5, w, min(12.5 * m.k, rowH * 0.75));
     } else drawFavor(plug, state, { x, y: r.y + 5 + rowH * 1.5, w, h: rowH });
     fill(...UI.ink);
@@ -14053,15 +14344,15 @@ function drawFavor(plug, state, { x, y, w, h }) {
     const m = metrics(), met = state.met !== null, loyal = state.loyal !== null;
     const dot = min(9 * m.k, h * 0.5);
     for (let i = 0; i < FAVOR.loyal; i++) {
-        stroke(...(loyal ? UI.mint : UI.amber));
+        stroke(...(loyal ? UI.sage : UI.brass));
         strokeWeight(1.5);
-        if (i < state.favor || loyal) fill(...(loyal ? UI.mint : UI.amber));
+        if (i < state.favor || loyal) fill(...(loyal ? UI.sage : UI.brass));
         else noFill();
         ellipse(x + dot / 2 + 1 + i * (dot + 4), y, dot, dot);
     }
     noStroke();
     textStyle(NORMAL);
-    fill(...(loyal ? UI.mint : UI.soft));
+    fill(...(loyal ? UI.sage : UI.soft));
     const wordsX = x + FAVOR.loyal * (dot + 4) + 4;
     const favor = `Favor ${state.favor}/${FAVOR.loyal}`, wordSize = min(12.5 * m.k, h * 0.75);
     textSize(wordSize);
@@ -14072,11 +14363,11 @@ function drawFavor(plug, state, { x, y, w, h }) {
 function drawInvitation(r) {
     const m = metrics(), { invite } = player.plugs, here = invite !== null;
     const loyal = PLUGS.filter(({ id }) => plugOf(id).loyal !== null).length;
-    drawCard(r, here ? UI.raised : UI.surface, here ? UI.amber : UI.edge, here ? 2 : 1.5);
+    drawCard(r, here ? 'live' : 'locked');
     const btnY = r.y + r.h - m.btn - 6, size = min(46 * m.k, (btnY - r.y) * 0.5), inset = 8 * m.k;
     const box = { x: r.x + inset, y: r.y + 5, w: size, h: size };
     if (here && storyIcons.folder) drawArtImage(storyIcons.folder, box);
-    else drawMenuIcon(here ? 'info' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.6, here ? UI.amber : UI.soft);
+    else drawMenuIcon(here ? 'info' : 'lock', box.x + size / 2, box.y + size / 2, size * 0.6, here ? UI.brass : UI.soft);
     const x = box.x + size + 7 * m.k, w = r.x + r.w - inset - x;
     textFont(UI_FONT);
     textAlign(LEFT, CENTER);
@@ -14093,12 +14384,12 @@ function drawInvitation(r) {
 
 // === PAUSE MENU ===
 // Centred modal panel; returns its padded content area.
-function drawPanel(maxW, maxH) {
+function drawPanel(maxW, maxH, material = 'spruce') {
     const m = metrics();
     const w = min(maxW, width - m.pad * 2);
     const h = min(maxH, height - m.pad * 2);
     const r = { x: (width - w) / 2, y: (height - h) / 2, w, h };
-    drawCard(r, [...UI.surface, 242]);
+    drawBoard(r, material);
     const inset = m.pad * 1.25;
     return { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
 }
@@ -14203,9 +14494,9 @@ function drawSettingsMenu() {
         const barX = ctrlX + m.btn + m.gap;
         const barW = ctrlW - (m.btn + m.gap) * 2;
         label(row, `${name} ${round(audioSettings[key] * 100)}%`);
-        fill(8, 12, 10);
+        fill(...UI.bg);
         rect(barX, y - 6, barW, 12, 6);
-        fill(...UI.mint);
+        fill(...UI.sage);
         if (audioSettings[key] > 0) rect(barX, y - 6, max(12, barW * audioSettings[key]), 12, 6);
         const step = delta => () => {
             playButtonSFX();
@@ -14574,34 +14865,37 @@ function drawTracked(area, owner, readOnly) {
     // The goal, beside its next step or above it in portrait
     const side = m.portrait ? { x: area.x, y: area.y, w: area.w, h: min(area.h * 0.27, 170 * m.k) }
         : { x: area.x, y: area.y, w: min(area.w * 0.29, 290 * m.k), h: min(area.h, 420 * m.k) };
-    drawCard(side, UI.raised, UI.mint, 2);
-    const box = { x: side.x + inset, y: side.y + 6, w: side.w - inset * 2, h: side.h - 12 };
-    const progress = step ? `Step ${at + 1} of ${steps.length}` : '[done] Discovered';
-    const unpinW = m.portrait ? 96 * m.k : box.w;
-    if (!readOnly) {
-        buttons.push(new Button(box.x + box.w - unpinW, box.y + (m.portrait ? (box.h - m.btn) / 2 : box.h - m.btn), unpinW, m.btn, '[cross] Unpin', () => {
-            playButtonSFX();
-            setPin(null);
-        }, 'quiet', 'unpin'));
-        if (m.portrait) box.w -= unpinW + inset;
-        else box.h -= m.btn + 5;
-    }
-    const nameH = 30 * m.k, lineH = 18 * m.k;
-    const art = m.portrait ? { x: box.x, y: box.y, w: min(box.h * 0.7, box.w * 0.35), h: box.h } : { x: box.x, y: box.y + nameH, w: box.w, h: box.h - nameH - lineH };
-    if (art.h >= 60 * m.k) drawStrainPortrait(goal, art);
-    else drawStrainBadge(goal, art.x + art.w / 2, art.y + art.h / 2, min(art.w, art.h));
-    const words = m.portrait ? { x: art.x + art.w + inset, w: box.w - art.w - inset, y: box.y + (box.h - nameH - lineH) / 2 } : { x: box.x, w: box.w, y: box.y };
-    fill(...UI.ink);
-    drawCardName('[goal] ' + goal, { x: words.x, y: words.y, w: words.w, h: nameH });
-    textAlign(CENTER, CENTER);
-    textStyle(BOLD);
-    fill(...(step ? UI.amber : UI.mint));
-    fitText(progress, words.x + words.w / 2, (m.portrait ? words.y + nameH : box.y + box.h - lineH) + lineH / 2, words.w, 14 * m.k);
+    onPaper(() => {
+        drawCard(side, 'done');
+        const box = { x: side.x + inset, y: side.y + 6, w: side.w - inset * 2, h: side.h - 12 };
+        const progress = step ? `Step ${at + 1} of ${steps.length}` : '[done] Discovered';
+        const unpinW = m.portrait ? 96 * m.k : box.w;
+        if (!readOnly) {
+            buttons.push(new Button(box.x + box.w - unpinW, box.y + (m.portrait ? (box.h - m.btn) / 2 : box.h - m.btn), unpinW, m.btn, '[cross] Unpin', () => {
+                playButtonSFX();
+                setPin(null);
+            }, 'quiet', 'unpin'));
+            if (m.portrait) box.w -= unpinW + inset;
+            else box.h -= m.btn + 5;
+        }
+        const nameH = 30 * m.k, lineH = 18 * m.k;
+        const art = m.portrait ? { x: box.x, y: box.y, w: min(box.h * 0.7, box.w * 0.35), h: box.h } : { x: box.x, y: box.y + nameH, w: box.w, h: box.h - nameH - lineH };
+        if (art.h >= 60 * m.k) drawStrainPortrait(goal, art);
+        else drawStrainBadge(goal, art.x + art.w / 2, art.y + art.h / 2, min(art.w, art.h));
+        const words = m.portrait ? { x: art.x + art.w + inset, w: box.w - art.w - inset, y: box.y + (box.h - nameH - lineH) / 2 } : { x: box.x, w: box.w, y: box.y };
+        fill(...UI.ink);
+        drawCardName('[goal] ' + goal, { x: words.x, y: words.y, w: words.w, h: nameH });
+        textAlign(CENTER, CENTER);
+        textStyle(BOLD);
+        fill(...(step ? UI.brass : UI.sage));
+        fitText(progress, words.x + words.w / 2, (m.portrait ? words.y + nameH : box.y + box.h - lineH) + lineH / 2, words.w, 14 * m.k);
 
-    const r = m.portrait ? { x: area.x, y: side.y + side.h + m.gap, w: area.w, h: area.h - side.h - m.gap }
-        : { x: side.x + side.w + m.gap, y: area.y, w: area.w - side.w - m.gap, h: side.h };
-    drawCard(r);
-    drawGoalStep({ x: r.x + inset, y: r.y + 5, w: r.w - inset * 2, h: r.h - 10 }, steps, at, move);
+        const r = m.portrait ? { x: area.x, y: side.y + side.h + m.gap, w: area.w, h: area.h - side.h - m.gap }
+            : { x: side.x + side.w + m.gap, y: area.y, w: area.w - side.w - m.gap, h: side.h };
+        drawCard(r);
+        drawGoalStep({ x: r.x + inset, y: r.y + 5, w: r.w - inset * 2, h: r.h - 10 }, steps, at, move);
+    });
+
     const go = { lab: '[breed] Open the Lab', store: '[seeds] Open Seed Store' };
     drawJournalFooter(null, 0, 'tracked', !step && !readOnly ? { id: 'choose', label: '[goal] Choose another', action: () => {
         playButtonSFX();
@@ -14629,7 +14923,7 @@ function drawGoalStep(box, steps, at, move) {
             if (i === at) {
                 push();
                 noFill();
-                stroke(...UI.amber);
+                stroke(...UI.brass);
                 strokeWeight(3);
                 ellipse(cx, cy, size + 2, size + 2);
                 pop();
@@ -14637,7 +14931,7 @@ function drawGoalStep(box, steps, at, move) {
             textAlign(CENTER, CENTER);
             textStyle(BOLD);
             textSize(11 * m.k);
-            fill(...(s.done ? UI.mint : i === at ? UI.amber : UI.soft));
+            fill(...(s.done ? UI.sage : i === at ? UI.brass : UI.soft));
             drawWords(s.done ? '[done]' : s.kind === 'frost' ? '[frost]' : `${i + 1}`, cx, cy + size / 2 + 9 * m.k);
         });
         y += size + 22 * m.k;
@@ -14651,7 +14945,7 @@ function drawGoalStep(box, steps, at, move) {
     const titleH = 22 * m.k, textH = min(38 * m.k, box.h * 0.22), thenH = 17 * m.k;
     textAlign(LEFT, CENTER);
     textStyle(BOLD);
-    fill(...UI.amber);
+    fill(...UI.brass);
     const badge = strip ? 0 : titleH;
     if (badge) drawStrainBadge(step.strain, box.x + badge / 2, y + titleH / 2, badge);
     fitText(step.kind === 'frost' ? `Next: grow a ${stepName(step)}` : `Next: breed ${step.strain}`, box.x + badge * 1.25, y + titleH / 2, box.w - badge * 1.25, 17 * m.k);
@@ -14695,7 +14989,7 @@ function drawGoalStep(box, steps, at, move) {
             textAlign(LEFT, CENTER);
             textStyle(BOLD);
             textSize(size);
-            fill(...(n.lack ? UI.warn : UI.mint));
+            fill(...(n.lack ? UI.warn : UI.sage));
             drawWords(n.lack ? '[cross]' : '[check]', x, ny);
             if (tall[c][i]) {
                 const art = n.strain ? min(lineH * 1.9, 40 * m.k) : 0;
@@ -14785,56 +15079,58 @@ function drawIndoorGoal(area, owner, readOnly) {
         : [{ ...area, w: area.w * 0.5, h: min(area.h, 340 * m.k) }, { ...area, x: area.x + area.w * 0.5 + m.gap, w: area.w * 0.5 - m.gap, h: min(area.h, 340 * m.k) }];
 
     // What to do, and the four steps
-    drawCard(left, UI.raised, over ? UI.mint : UI.amber, 2);
-    const box = { x: left.x + inset, y: left.y + 5, w: left.w - inset * 2, h: left.h - 10 };
-    const titleH = min(24 * m.k, box.h * 0.17), textH = min(62 * m.k, box.h * 0.36);
-    textAlign(LEFT, CENTER);
-    textStyle(BOLD);
-    fill(...(over ? UI.mint : UI.amber));
-    fitText(over ? `[done] Premium indoor batch • Day ${owner.journal.indoor}` : '[quality] Grow a premium indoor batch', box.x, box.y + titleH / 2, box.w, 17 * m.k);
-    textStyle(NORMAL);
-    fill(...UI.ink);
-    fitParagraph(move ? move.text : over ? 'Goal reached in this game.' : 'Continue this game to see how your plants are doing.', { x: box.x, y: box.y + titleH, w: box.w, h: textH }, 14.5 * m.k, 9, LEFT);
-    const stepH = min((box.h - titleH - textH) / steps.length, 32 * m.k);
-    const at = steps.findIndex(step => !step.done);
-    steps.forEach((step, i) => {
-        textAlign(LEFT, CENTER);
-        textStyle(i === at ? BOLD : NORMAL);
-        fill(...(step.done ? UI.mint : i === at ? UI.amber : UI.soft));
-        fitText(`${step.done ? '[check]' : i === at ? '[next]' : '[more]'} ${step.text}`, box.x, box.y + titleH + textH + stepH * (i + 0.5), box.w, min(15 * m.k, stepH * 0.8));
-    });
-
-    // The plant that is closest, what its quality is made of, and what the barn has to keep it up
-    drawCard(right);
-    const r = { x: right.x + inset, y: right.y + 5, w: right.w - inset * 2, h: right.h - 10 };
-    const rows = [];
-    // Water, feed and pests share what may be missing; one of them can take up to half of it
-    const spare = (100 - want) * 2;
-    const part = (icon, name, value, short) => rows.push([`[${icon}] ${name}`, value, short <= spare]);
-    if (plant && !goal.stocked) {
-        const n = plant.nutrients;
-        rows.push([`[plant] ${plant.strain}`, `${floor(plant.health)}% of ${want}%`, floor(plant.health) >= want]);
-        part('water', 'Water', `${floor(plant.water)}%`, 100 - plant.water);
-        for (let feed of FEEDS) part(feed, CARE_NAMES[feed], `${floor(n[feed])}%`, 100 - n[feed]);
-        part('pests', 'Pests', pestPercent(plant.pests), plant.pests);
-    } else if (batch) rows.push([`[harvest] ${batch.strain}, indoors`, `${floor(batch.quality)}% of ${want}%`, batch.quality >= want]);
-    else rows.push(['[plant] Female plant indoors', 'none yet', false]);
-    const kit = UPGRADES.filter(u => u.water);
-    const next = kit.find(u => !u.owned(inv));
-    const fits = r.h / (rows.length + kit.length + 1) >= 15 * m.k; // Else only the next one to buy
-    for (let item of kit.filter(u => fits || u === next)) {
-        rows.push([`[${item.icon}] ${item.name}`, !item.owned(inv) ? money(item.cost) : item.id === 'reservoir' ? `${floor(inv.tank)} of ${RESERVOIR.holds}` : 'owned', item.owned(inv) ? true : null]);
-    }
-    rows.push(['[indoor] Nina’s order', order ? `${order.quality}%+, +${money(order.premium)}/g, ${readOnly ? `${floor(order.left)}g` : daysLeft(order)}` : 'no order now', order ? true : null]);
-    const rowH = min(r.h / rows.length, 32 * m.k), mark = 18 * m.k, size = min(15 * m.k, rowH * 0.82);
-    rows.forEach(([label, value, ok], i) => {
-        const y = r.y + rowH * (i + 0.5);
+    onPaper(() => {
+        drawCard(left, over ? 'done' : 'live');
+        const box = { x: left.x + inset, y: left.y + 5, w: left.w - inset * 2, h: left.h - 10 };
+        const titleH = min(24 * m.k, box.h * 0.17), textH = min(62 * m.k, box.h * 0.36);
         textAlign(LEFT, CENTER);
         textStyle(BOLD);
-        textSize(size);
-        fill(...(ok ? UI.mint : ok === null ? UI.soft : UI.warn)); // Upgrades and orders help, but nothing is wrong without them
-        drawWords(ok ? '[check]' : ok === null ? '[more]' : '[cross]', r.x, y);
-        drawStat(label, value, r.x + mark, y, r.w - mark, size);
+        fill(...(over ? UI.sage : UI.brass));
+        fitText(over ? `[done] Premium indoor batch • Day ${owner.journal.indoor}` : '[quality] Grow a premium indoor batch', box.x, box.y + titleH / 2, box.w, 17 * m.k);
+        textStyle(NORMAL);
+        fill(...UI.ink);
+        fitParagraph(move ? move.text : over ? 'Goal reached in this game.' : 'Continue this game to see how your plants are doing.', { x: box.x, y: box.y + titleH, w: box.w, h: textH }, 14.5 * m.k, 9, LEFT);
+        const stepH = min((box.h - titleH - textH) / steps.length, 32 * m.k);
+        const at = steps.findIndex(step => !step.done);
+        steps.forEach((step, i) => {
+            textAlign(LEFT, CENTER);
+            textStyle(i === at ? BOLD : NORMAL);
+            fill(...(step.done ? UI.sage : i === at ? UI.brass : UI.soft));
+            fitText(`${step.done ? '[check]' : i === at ? '[next]' : '[more]'} ${step.text}`, box.x, box.y + titleH + textH + stepH * (i + 0.5), box.w, min(15 * m.k, stepH * 0.8));
+        });
+
+        // The plant that is closest, what its quality is made of, and what the barn has to keep it up
+        drawCard(right);
+        const r = { x: right.x + inset, y: right.y + 5, w: right.w - inset * 2, h: right.h - 10 };
+        const rows = [];
+        // Water, feed and pests share what may be missing; one of them can take up to half of it
+        const spare = (100 - want) * 2;
+        const part = (icon, name, value, short) => rows.push([`[${icon}] ${name}`, value, short <= spare]);
+        if (plant && !goal.stocked) {
+            const n = plant.nutrients;
+            rows.push([`[plant] ${plant.strain}`, `${floor(plant.health)}% of ${want}%`, floor(plant.health) >= want]);
+            part('water', 'Water', `${floor(plant.water)}%`, 100 - plant.water);
+            for (let feed of FEEDS) part(feed, CARE_NAMES[feed], `${floor(n[feed])}%`, 100 - n[feed]);
+            part('pests', 'Pests', pestPercent(plant.pests), plant.pests);
+        } else if (batch) rows.push([`[harvest] ${batch.strain}, indoors`, `${floor(batch.quality)}% of ${want}%`, batch.quality >= want]);
+        else rows.push(['[plant] Female plant indoors', 'none yet', false]);
+        const kit = UPGRADES.filter(u => u.water);
+        const next = kit.find(u => !u.owned(inv));
+        const fits = r.h / (rows.length + kit.length + 1) >= 15 * m.k; // Else only the next one to buy
+        for (let item of kit.filter(u => fits || u === next)) {
+            rows.push([`[${item.icon}] ${item.name}`, !item.owned(inv) ? money(item.cost) : item.id === 'reservoir' ? `${floor(inv.tank)} of ${RESERVOIR.holds}` : 'owned', item.owned(inv) ? true : null]);
+        }
+        rows.push(['[indoor] Nina’s order', order ? `${order.quality}%+, +${money(order.premium)}/g, ${readOnly ? `${floor(order.left)}g` : daysLeft(order)}` : 'no order now', order ? true : null]);
+        const rowH = min(r.h / rows.length, 32 * m.k), mark = 18 * m.k, size = min(15 * m.k, rowH * 0.82);
+        rows.forEach(([label, value, ok], i) => {
+            const y = r.y + rowH * (i + 0.5);
+            textAlign(LEFT, CENTER);
+            textStyle(BOLD);
+            textSize(size);
+            fill(...(ok ? UI.sage : ok === null ? UI.soft : UI.warn)); // Upgrades and orders help, but nothing is wrong without them
+            drawWords(ok ? '[check]' : ok === null ? '[more]' : '[cross]', r.x, y);
+            drawStat(label, value, r.x + mark, y, r.w - mark, size);
+        });
     });
 
     const go = { upgrades: '[upgrade] See upgrades', market: '[sell] Open the Market', lab: '[breed] Open the Lab' };
@@ -14851,31 +15147,33 @@ function drawActivity(area, owner) {
         fitParagraph('Nothing here yet. Crosses, first FROST+ harvests, the indoor goal, filled market orders and anything that goes wrong in the field are written down as they happen. Strains found earlier are in the Collection.',
             { ...area, x: area.x + m.pad, w: area.w - m.pad * 2 }, 17 * m.k);
     }
-    for (let { index, cell: r } of items) {
-        const e = log[index];
-        const [title, detail] = MISHAPS[e.kind] ? mishapStory(e) : {
-            cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
-            frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
-            indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
-            landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Objective: go and look. It still glows beyond the fence' : 'A meteor, beyond the fence'],
-            meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One sprouted seed, from beyond the fence'],
-            order: () => [`[order] Filled a ${e.size}g order`, `${CAST[e.who || (e.buyer === 'indoor' ? 'marty' : ORDER_KINDS.find(k => k.kind === e.buyer).who)].title} • ${e.strain}`], // Marty had the indoor orders before Nina came
-            loyal: () => [`[achievements] ${CAST[e.who].name} is loyal`, `For good • ${e.strain}`]
-        }[e.kind]();
-        drawCard(r);
-        const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
-        if (e.kind === 'landing') drawMenuIcon('meteor', r.x + 7 + badge / 2, r.y + r.h / 2, badge * 0.66, UI.amber);
-        else drawStrainBadge(e.strain, r.x + 7 + badge / 2, r.y + r.h / 2, badge, e.kind === 'frost');
-        textAlign(LEFT, CENTER);
-        textStyle(BOLD);
-        fill(...UI.ink);
-        fitText(title, x, r.y + r.h * 0.32, r.x + r.w - 10 - dayW - x, 15 * m.k);
-        textStyle(NORMAL);
-        fill(...UI.soft);
-        fitText(detail, x, r.y + r.h * 0.7, r.x + r.w - 10 - x, 12.5 * m.k);
-        textAlign(RIGHT, CENTER);
-        fitText(`Day ${e.day}`, r.x + r.w - 9, r.y + r.h * 0.32, dayW, 13 * m.k);
-    }
+    onPaper(() => {
+        for (let { index, cell: r } of items) {
+            const e = log[index];
+            const [title, detail] = MISHAPS[e.kind] ? mishapStory(e) : {
+                cross: () => [`[breed] Bred ${e.strain}`, `${e.isNew ? 'New strain • ' : ''}${e.parents.join(' × ')}`],
+                frost: () => [`[frost] First FROST+ ${e.strain}`, 'Documented in the Collection'],
+                indoor: () => ['[quality] First premium indoor sale', `${e.strain} • ${e.quality}% quality`],
+                landing: () => ['[meteor] Something came down', owner.meteor.claimed === null ? 'Objective: go and look. It still glows beyond the fence' : 'A meteor, beyond the fence'],
+                meteor: () => [`[ready] Found ${e.strain}`, 'Secret strain • One sprouted seed, from beyond the fence'],
+                order: () => [`[order] Filled a ${e.size}g order`, `${CAST[e.who || (e.buyer === 'indoor' ? 'marty' : ORDER_KINDS.find(k => k.kind === e.buyer).who)].title} • ${e.strain}`], // Marty had the indoor orders before Nina came
+                loyal: () => [`[achievements] ${CAST[e.who].name} is loyal`, `For good • ${e.strain}`]
+            }[e.kind]();
+            drawCard(r);
+            const badge = r.h - 10, x = r.x + badge + 14, dayW = 52 * m.k;
+            if (e.kind === 'landing') drawMenuIcon('meteor', r.x + 7 + badge / 2, r.y + r.h / 2, badge * 0.66, UI.brass);
+            else drawStrainBadge(e.strain, r.x + 7 + badge / 2, r.y + r.h / 2, badge, e.kind === 'frost');
+            textAlign(LEFT, CENTER);
+            textStyle(BOLD);
+            fill(...UI.ink);
+            fitText(title, x, r.y + r.h * 0.32, r.x + r.w - 10 - dayW - x, 15 * m.k);
+            textStyle(NORMAL);
+            fill(...UI.soft);
+            fitText(detail, x, r.y + r.h * 0.7, r.x + r.w - 10 - x, 12.5 * m.k);
+            textAlign(RIGHT, CENTER);
+            fitText(`Day ${e.day}`, r.x + r.w - 9, r.y + r.h * 0.32, dayW, 13 * m.k);
+        }
+    });
     drawJournalFooter(grid, page, 'activity');
 }
 
@@ -15044,20 +15342,12 @@ function drawParentSlot(r, i) {
     if (plant) drawParentCard(r, plant, `Parent ${i + 1}`, true);
     else {
         push();
-        fill(...UI.bg, 225);
-        rect(r.x, r.y, r.w, r.h, 10);
-        drawingContext.setLineDash([7, 5]);
-        noFill();
-        stroke(...UI.amber);
-        strokeWeight(2);
-        rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 10);
-        drawingContext.setLineDash([]);
-        noStroke();
+        drawCard(r, 'empty');
         textAlign(CENTER, CENTER);
         textStyle(BOLD);
         fill(...UI.ink);
         fitText(`Parent ${i + 1}`, r.x + r.w / 2, r.y + r.h * 0.38, r.w - 16, 16 * m.k);
-        fill(...UI.amber);
+        fill(...UI.brass);
         fitText('[plant] Choose a plant', r.x + r.w / 2, r.y + r.h * 0.62, r.w - 16, 14 * m.k);
         pop();
     }
@@ -15076,8 +15366,8 @@ function drawParentCard(r, plant, note, picked) {
     const inset = 7 * m.k, nameH = 25 * m.k;
     const frosty = plant.isFrostPlus();
     push();
-    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 3 : 1.5);
-    fill(...(picked ? UI.mint : UI.ink));
+    drawCard(r, picked ? 'picked' : 'plain');
+    fill(...(picked ? UI.brass : UI.ink));
     drawCardName(plant.strain, { x: r.x + inset, y: r.y + 2, w: r.w - inset * 2, h: nameH });
     const body = { x: r.x + inset, y: r.y + nameH + 3, w: r.w - inset * 2, h: r.h - nameH - 9 };
     const tall = body.h >= 60 * m.k;
@@ -15108,10 +15398,10 @@ function drawRecipeCard(r, name, parents) {
     const met = checks.filter(check => !check.lack).length;
     const inset = 8 * m.k, nameH = 25 * m.k, footH = 19 * m.k;
     push();
-    drawCard(r, picked ? UI.raised : UI.surface, picked ? UI.mint : UI.edge, picked ? 4 : 1.5);
+    drawCard(r, picked ? 'picked' : 'plain');
     fill(...strainDatabase[name].color);
     rect(r.x + inset, r.y + nameH, r.w - inset * 2, 2, 1);
-    fill(...(picked ? UI.mint : UI.ink));
+    fill(...(picked ? UI.brass : UI.ink));
     drawCardName((picked ? '[check] ' : '') + name, { x: r.x + inset, y: r.y + 1, w: r.w - inset * 2, h: nameH - 2 });
 
     const body = { x: r.x + inset, y: r.y + nameH + 6, w: r.w - inset * 2, h: r.h - nameH - footH - 10 };
@@ -15127,7 +15417,7 @@ function drawRecipeCard(r, name, parents) {
     for (let { text: need, lack } of checks) {
         textStyle(BOLD);
         textAlign(LEFT, CENTER);
-        fill(...(lack ? UI.warn : UI.mint));
+        fill(...(lack ? UI.warn : UI.sage));
         textSize(14 * m.k);
         drawWords(lack ? '[cross]' : '[check]', x, y + rowH / 2);
         textStyle(NORMAL);
@@ -15139,7 +15429,7 @@ function drawRecipeCard(r, name, parents) {
     const ready = met === checks.length;
     textStyle(BOLD);
     textAlign(CENTER, CENTER);
-    fill(...(ready ? UI.mint : UI.amber));
+    fill(...(ready ? UI.sage : UI.brass));
     fitText(`${player.unlockedStrains.includes(name) ? 'In your collection' : 'New strain'} • ${ready ? '[ready] Ready' : `${met} of ${checks.length} met`}`,
         r.x + r.w / 2, r.y + r.h - footH / 2 - 2, r.w - inset * 2, 12.5 * m.k);
     pop();
@@ -15437,7 +15727,7 @@ function drawFocusRing() {
     stroke(...UI.bg);
     strokeWeight(6);
     rect(t.x - 1, t.y - 1, t.w + 2, t.h + 2, 10);
-    stroke(...UI.mint);
+    stroke(...UI.brass.map(v => min(255, v * 1.2)));
     strokeWeight(3);
     rect(t.x - 2, t.y - 2, t.w + 4, t.h + 4, 11);
     pop();

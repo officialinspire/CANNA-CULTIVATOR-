@@ -8,8 +8,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0b2416",
-  "background_color": "#111614",
+  "theme_color": "#311e14",
+  "background_color": "#150f0b",
   "categories": ["games", "simulation"],
   "icons": [
     { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

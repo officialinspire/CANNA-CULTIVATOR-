@@ -148,6 +148,7 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 - **Enhanced trichomes** on harvest-ready buds
 
 ### UI Enhancements:
+- **Farmhouse look**: spruce-green paint for menus and cards, carved walnut for anything said to you, dark board with brass corners for questions, and kraft paper for orders and Journal details. Brass marks the main action, what is selected (with a check mark) and keyboard focus; a dashed edge means locked or not yet
 - **Top bar**: cash, day and phase, weather (outdoor) or grow light and reservoir (indoor), messages, Pause. Messages go by themselves after a second or two, warnings and achievements after about three; tap one to put it away at once
 - **Tray strip**: a card under each pot with the strain's badge, its health and the one thing most worth knowing, such as Needs water, Pests 55% or Ready. Tap a card, or the plant itself, to select it. A card opens the plant panel on the stats its state is about
 - **Plant panel**: strain, stage, health, the most urgent need, and water, N, P and K levels with a bar each (the notch is the least the plant needs, and what was just added lights up), with a Stats button for the rest on small screens
@@ -208,7 +209,7 @@ The step you are on, the scenes and talks you have had, the clues, your answers 
 7. 🛢️ **Refill** (indoor, with a reservoir) - Move water from your stock into the reservoir
 
 ### Management buttons:
-1. ✂️ **Harvest** - Turns amber when the selected plant is ready
+1. ✂️ **Harvest** - Turns brass when the selected plant is ready
    - A ripe **female** plant opens a close-up to **trim**. Swipe across each marked stem with a finger, press and drag round the ring with a mouse, or press **Snip** (Enter on a keyboard), and the nugs fall into the tray. The last cut brings in the harvest
    - **Quick Harvest** does the same at once. Yield, quality, seeds and FROST+ are the same either way
    - **Cancel** goes back to the plant as it was. Time stands still while you trim, and a reload in the middle finds the plant untouched
@@ -266,7 +267,7 @@ Apart from June's large orders, a market order is for 40g to 120g. *One batch* m
 | **Drip feed** (needs the reservoir) | $6,000 | Keeps indoor plants at 85% water and 88% N, P and K, for better quality | 1 unit gives +3%, from the reservoir. 1 N, P or K from your stock gives +6%, as by hand |
 
 - The reservoir starts empty. **Refill** fills it from the water you own, and the water in it is no longer in your stock
-- It turns amber under 40 and tells you when it is empty. Then watering and the drip feed both stop until you refill it. The drip feed also names any feed you have run out of
+- It turns brass under 40 and tells you when it is empty. Then watering and the drip feed both stop until you refill it. The drip feed also names any feed you have run out of
 - Nothing is watered or fed while the game is paused, in a menu or outdoors, and you can always care for plants by hand
 - A crop of four uses about 220 water and 260 feed with the drip feed
 - Pests come indoors too, about 40% less often than outdoors. Neither upgrade treats them

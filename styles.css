@@ -113,7 +113,7 @@ body, button, div {
     gap: min(36px, 6.5vmin);
     border: 0;
     outline: none; /* Focus shows on .tap-instruction */
-    background: radial-gradient(circle at 50% 40%, #1d4a32 0%, #111614 72%);
+    background: radial-gradient(circle at 50% 40%, #29503a 0%, #150f0b 72%);
     cursor: pointer;
     touch-action: manipulation;
 }
@@ -153,24 +153,24 @@ body, button, div {
 .tap-instruction {
     font-size: min(24px, 6vmin);
     padding: 0.6em 1.6em;
-    color: #261905;
-    background: #f6b440;
-    border-color: #ffd98c;
+    color: #241708;
+    background: #d0a350;
+    border-color: #f6da9c;
     animation: tap-glow 2s ease-in-out infinite;
 }
 
 #tapToStart:focus-visible .tap-instruction,
 #skipIntro:focus-visible {
-    outline: 3px solid #8af0be;
+    outline: 3px solid #ffda73;
     outline-offset: 3px;
 }
 
 @keyframes tap-glow {
     0%, 100% {
-        box-shadow: 0 0 6px rgba(246, 180, 64, 0.3);
+        box-shadow: 0 0 6px rgba(236, 196, 112, 0.3);
     }
     50% {
-        box-shadow: 0 0 26px rgba(246, 180, 64, 0.75);
+        box-shadow: 0 0 26px rgba(236, 196, 112, 0.75);
     }
 }
 
@@ -200,7 +200,7 @@ body, button, div {
     left: 50%;
     transform: translate(-50%, -50%);
     font-size: 18px;
-    color: #8af0be;
+    color: #ecc470;
 }
 
 #skipIntro {
@@ -212,28 +212,28 @@ body, button, div {
     min-height: 48px;
     padding: 0 20px;
     font-size: 16px;
-    color: #faf3e0;
-    background: rgba(17, 22, 20, 0.85);
-    border-color: rgba(250, 243, 224, 0.75);
+    color: #faf1dc;
+    background: rgba(49, 30, 20, 0.88);
+    border-color: #8c714e;
     cursor: pointer;
     touch-action: manipulation;
 }
 
 #tapToStart:hover .tap-instruction {
-    background: #ffc863;
+    background: #ecc470;
 }
 
 #tapToStart:active .tap-instruction {
-    background: #c98f2c;
+    background: #96753a;
     transform: translateY(2px);
 }
 
 #skipIntro:hover {
-    background: #28312d;
+    background: #50372a;
 }
 
 #skipIntro:active {
-    background: #0b0f0d;
+    background: #23150e;
     transform: translateY(2px);
 }
 
@@ -258,8 +258,8 @@ body, button, div {
     justify-content: center;
     gap: 20px;
     padding: 24px;
-    background: rgba(12, 24, 18, 0.92);
-    color: #fdf6e3;
+    background: rgba(21, 15, 11, 0.94);
+    color: #faf1dc;
     font: 600 18px/1.4 Figtree, sans-serif;
     text-align: center;
 }
@@ -274,7 +274,7 @@ body, button, div {
     padding: 0 28px;
     border: 0;
     border-radius: 9px;
-    background: #f7b740;
-    color: #2a1a00;
+    background: #d0a350;
+    color: #241708;
     font: inherit;
 }
