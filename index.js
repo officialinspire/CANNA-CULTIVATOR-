@@ -9058,8 +9058,11 @@ function reachMilestone(id) {
 // The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
 // where: a screen it belongs to, other than the field. It can be left unheard: see leaveTalk(). aim: as for the tour. plain: no answer to it
 // counts as telling Earl he was wrong. reach: the milestone that hearing it is. then: what else comes of
-// it, once. now: does not wait for the rest. label: for the button that plays a scene again.
+// it, once. now: does not wait for the rest. label: for the button that plays a scene again. own: a scene
+// that answers something the player has just done, so it waits neither for the one before it nor for still hands.
+// cue: a scene's id for its score, which never changes. See sceneCue().
 const TALK_REST = 2;
+const SCENE_REST = DAY_TICKS; // Ticks of play between two scenes that come to the field by themselves
 const lately = (kind, who) => player.journal.log.some(event => event.kind === kind && event.who === who && today() - event.day <= 2);
 const gear = (id, money, place = null) => {
     const item = UPGRADES.find(other => other.id === id);
@@ -9080,18 +9083,18 @@ const daysSinceClue = id => player.story.clues[id] === undefined ? -1 : today() 
 const STORY_TALKS = [
     // The campaign's scenes. cards: see CUTSCENES. clue: what it turns up. The first two open a Story
     // game, see openingScene(); the others wait for their moment like any talk.
-    { id: 'prologue', when: () => false, cards: SCENES.prologue },
-    { id: 'hired', when: () => false, cards: SCENES.hired },
-    { id: 'carton', where: 'shop', when: atMarket, clue: 'carton', cards: SCENES.carton,
+    { id: 'prologue', cue: 'score-prologue', when: () => false, cards: SCENES.prologue },
+    { id: 'hired', cue: 'score-first-shift', when: () => false, cards: SCENES.hired },
+    { id: 'carton', cue: 'score-clue-carton', where: 'shop', when: atMarket, clue: 'carton', cards: SCENES.carton,
         ask: ['It’s a box, Earl', 'Let’s ask Marty'], push: SCENES.cartonPush, agree: SCENES.cartonAgree },
-    { id: 'nina', where: 'shop', when: () => atMarket() && stat('sales') > 1 && daysSinceClue('carton') > 0, clue: 'nina', cards: SCENES.nina },
-    { id: 'trent', where: 'shop', when: () => atMarket() && stat('sales') > 2 && daysSinceClue('nina') > 0, clue: 'trent', cards: SCENES.trent },
+    { id: 'nina', cue: 'score-clue-nina', where: 'shop', when: () => atMarket() && stat('sales') > 1 && daysSinceClue('carton') > 0, clue: 'nina', cards: SCENES.nina },
+    { id: 'trent', cue: 'score-clue-trent', where: 'shop', when: () => atMarket() && stat('sales') > 2 && daysSinceClue('nina') > 0, clue: 'trent', cards: SCENES.trent },
 
-    { id: 'meteor-night', label: 'The night', now: true, when: () => sunnyAsked() && player.meteor.landed === null && skyPhase() === 'night', cards: SCENES.meteorNight, then: () => landMeteor(true) },
-    { id: 'meteor-sprout', label: 'The sprout', now: true, when: () => player.meteor.claimed !== null, cards: SCENES.meteorSprout },
+    { id: 'meteor-night', cue: 'score-meteor-night', label: 'The night', now: true, when: () => sunnyAsked() && player.meteor.landed === null && skyPhase() === 'night', cards: SCENES.meteorNight, then: () => landMeteor(true) },
+    { id: 'meteor-sprout', cue: 'score-meteor-sprout', label: 'The sprout', now: true, own: true, when: () => player.meteor.claimed !== null, cards: SCENES.meteorSprout },
     { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', ['Six people who can’t agree on a light fixture agree on you. Somebody noticed.', 'excited']] },
-    { id: 'gray', label: 'Mrs. Gray', when: () => player.plugs.invite !== null && today() > player.plugs.invite && talked('invite') && talked('rival-won'), clue: 'dossier', cards: SCENES.gray, then: () => { player.plugs.gray.met = today(); } },
-    { id: 'epilogue', label: 'Epilogue', now: true, reach: 'finale', when: () => player.plugs.gray.done !== null, cards: SCENES.epilogue },
+    { id: 'gray', cue: 'score-mrs-gray', label: 'Mrs. Gray', when: () => player.plugs.invite !== null && today() > player.plugs.invite && talked('invite') && talked('rival-won'), clue: 'dossier', cards: SCENES.gray, then: () => { player.plugs.gray.met = today(); } },
+    { id: 'epilogue', cue: 'score-epilogue', label: 'Epilogue', now: true, own: true, reach: 'finale', when: () => player.plugs.gray.done !== null, cards: SCENES.epilogue },
 
     { id: 'goat', when: () => lately('animal'), lines: [['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.', 'angry']] },
     { id: 'deer', when: () => lately('animal', 'deer'), lines: [['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.', 'angry']] },
@@ -9131,7 +9134,7 @@ const STORY_TALKS = [
         agree: [['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.', 'bored']] },
 
     // Third Wave, a fictional crew. They undercut, and they never touch the farm or what anything pays.
-    { id: 'rival', when: () => ['carton', 'nina', 'trent'].every(talked), clue: 'warehouse', cards: SCENES.rival,
+    { id: 'rival', cue: 'score-warehouse', when: () => ['carton', 'nina', 'trent'].every(talked), clue: 'warehouse', cards: SCENES.rival,
         ask: ['It’s one man, Earl', 'You blamed Mrs. Lin'], push: SCENES.rivalPush, agree: SCENES.rivalAgree },
     { id: 'rival-quality', when: () => talked('rival') && reached('quality'),
         lines: [says('boxes', 'Somebody brought one back, boss. Said it tasted like a warehouse.', 'shifty'), says('qiao', 'It is a warehouse.', 'bored'), 'You can’t buy care by the pallet. Folks notice.'] },
@@ -9141,7 +9144,7 @@ const STORY_TALKS = [
         lines: [says('qiao', 'What is this one called? It isn’t on my list.', 'calculating'), 'That’s what folks like about it.'] },
     { id: 'rival-wild', when: () => talked('rival') && (talked('goat') || talked('deer')),
         lines: [['I had it worked out that Qiao was sending the animals. Then I watched one try to eat a wheelbarrow. Nobody’s in charge of that.', 'bored']] },
-    { id: 'rival-won', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), cards: SCENES.won },
+    { id: 'rival-won', cue: 'score-comeback', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), cards: SCENES.won },
     { id: 'kid', plain: true, when: () => stat('sales') > 4, ask: ['I’ll come and see', 'Send him home, Earl'],
         lines: ['There’s a kid at the gate in his granddad’s coat. Says he’s forty-one and here to buy.'],
         push: [says('kid', 'Good day, fellow adult. I have a mortgage.', 'excited'), ['Got any ID on you?', 'bored'], says('kid', 'It’s in my other moustache.', 'caught'),
@@ -9208,16 +9211,36 @@ function finishTalk(talk) {
 }
 
 const linesOf = entry => typeof entry.lines === 'function' ? entry.lines() : entry.lines;
-const nextTalk = (resting = false) => STORY_TALKS.find(talk => !talked(talk.id) && (talk.now || !resting) && (talk.where || 'growing') === gameState && talk.when());
+const nextTalk = (resting = false) => STORY_TALKS.find(talk => !talked(talk.id) && (talk.now || !resting) && (talk.where || 'growing') === gameState &&
+    (!talk.cards || talk.where || talk.own || sceneRested()) && talk.when());
+const sceneRested = () => !lastScene || lastScene.run !== runId || gameTime - lastScene.at >= SCENE_REST;
 
 // --- Cutscenes ---
 // The player for SCENES: one screen, which holds the game still behind it. Going through a scene and
 // skipping it end the same way, in finishTalk(). A replay changes nothing at all.
-const SCENE_FADE_MS = 450;
+// Bars close over the screen it opens on, and the picture comes up between them. At the end everything is
+// settled at once and the game is back; the bars opening again are only drawn over it.
+const SCENE_BARS_MS = 260; // For the bars to close, or to open
+const SCENE_RISE_MS = 240; // For the first picture to come up after that
+const SCENE_FALL_MS = 160; // For the last one to go
+const SCENE_TURN_MS = 240; // From one picture to another
+const SCENE_QUIET_MS = 700; // In the field a scene waits for hands to be still this long
+const PICTURE_MIN = 0.7; // At least this much of a picture's height is on show, however wide the window
+// Where a wide window cuts a picture: 0 keeps its top, 1 its bottom. By picture and cell
+const PICTURE_FOCUS = { 'prologue,1': 0.05, 'prologue,3': 0.1, 'carton,0': 0.55, 'carton,1': 0.3, 'reveal,0': 0.7, 'reveal,2': 0.4, 'reveal,3': 0.5,
+    'meteor,0': 0.3, 'meteor,1': 0.1, 'meteor,2': 0.4, 'meteor,3': 0.35 };
 const sceneArt = {}; // By name: { img, columns, rows }, once loaded
 const storyIcons = {};
 let storyMenuArt = null;
-let scene = null; // { talk, replay, cards, at, asking, back: the screen it was opened over, shownAt, before: the card it faded from }
+// { talk, replay, cue, cards, at, asking, back: the screen it was opened over, focus: what the keyboard was on there,
+// openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from }
+let scene = null;
+let sceneExit = null; // { scene, at } while the bars open again over the game
+let lastScene = null; // { run, at: gameTime } of the last one that was not a replay
+let lastInputAt = -Infinity;
+
+// The score a scene asks for, or null. A branch belongs to the scene it was chosen in, and a replay sounds the same.
+const sceneCue = () => scene ? scene.cue : null;
 
 // What a Story game begins with, until both have been seen
 function openingScene() {
@@ -9226,11 +9249,18 @@ function openingScene() {
     return STORY_TALKS.find(({ id }) => ['prologue', 'hired'].includes(id) && !talked(id));
 }
 
+// Nobody is in the middle of something: a scene may take the field over
+const handsStill = () => performance.now() - lastInputAt > SCENE_QUIET_MS && !earlyPress && fadeLeft <= 0;
+
 function openScene(talk, replay = false) {
-    scene = { talk, replay, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, shownAt: millis(), before: null };
+    const dark = !!sceneExit || (!replay && talk === openingScene()); // One scene after another, or a game's first picture
+    scene = { talk, replay, cue: talk.cue, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, focus: focusState === gameState ? focusId : null,
+        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null };
+    sceneExit = null;
     gameState = 'scene';
     focusId = 'scene-next';
     focusState = gameState;
+    notificationBounds = []; // A message that was on show cannot be pressed through the scene
     guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
 }
 
@@ -9252,31 +9282,38 @@ function answerScene(pushed) {
 }
 
 function closeScene() {
-    const { talk, replay, back } = scene;
+    const { talk, replay, back, focus } = scene;
+    sceneExit = reducedMotion.matches ? null : { scene, at: millis() };
     scene = null;
     gameState = back;
-    focusId = replay ? 'scene-' + talk.id : null;
+    focusId = replay ? 'scene-' + talk.id : focus;
     focusState = gameState;
-    if (!replay) finishTalk(talk);
+    if (!replay) {
+        lastScene = { run: runId, at: gameTime };
+        finishTalk(talk);
+    }
     guardRepeats({ all: true });
 }
 
-// A card's picture, filling box, which is 16 by 9
+// A card's picture, filling box. What does not fit is cut away, see PICTURE_FOCUS
 // since: milliseconds it has been on show, for one with a streak: the meteor crosses its sky, once
-function drawScenePicture({ art, by, mood, streak }, box, since = null) {
+function drawScenePicture({ art, by, mood, streak }, box, since = null, corner = min(10, box.w * 0.04)) {
     const from = art && sceneArt[art[0]];
     const ctx = drawingContext;
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(box.x, box.y, box.w, box.h, min(10, box.w * 0.04));
+    ctx.roundRect(box.x, box.y, box.w, box.h, corner);
     ctx.clip();
     if (from) {
         const w = from.img.naturalWidth / from.columns, h = from.img.naturalHeight / from.rows;
-        const edge = 3, tall = min(h, w * 9 / 16); // Clear of the lines between cells
+        const edge = 3; // Clear of the lines between cells
+        const s = max(box.w / (w - edge * 2), box.h / (h - edge * 2));
+        const wide = box.w / s, tall = box.h / s;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(from.img, art[1] % from.columns * w + edge, floor(art[1] / from.columns) * h + edge + (h - tall) * 0.15, w - edge * 2, tall - edge * 2, box.x, box.y, box.w, box.h);
+        ctx.drawImage(from.img, art[1] % from.columns * w + (w - wide) / 2, floor(art[1] / from.columns) * h + edge + (h - edge * 2 - tall) * (PICTURE_FOCUS[art.join()] ?? 0.15),
+            wide, tall, box.x, box.y, box.w, box.h);
         if (streak && since !== null && meteorArt) {
-            const along = reducedMotion.matches ? 0.5 : since / 2200;
+            const along = reducedMotion.matches ? 0.5 : max(0, since) / 2200;
             const long = box.w * 0.3, s = long / 512;
             if (along < 1) {
                 ctx.globalAlpha *= constrain((1 - along) * 5, 0, 1); // Gone behind the trees
@@ -9295,71 +9332,159 @@ function drawScenePicture({ art, by, mood, streak }, box, since = null) {
     ctx.restore();
 }
 
-function drawSceneScreen() {
-    push();
-    background(...UI.bg);
-    buttons = [];
+// Where a scene's parts go. Nothing in it depends on the card, so the picture and the name keep their places.
+// Upright, the words are under the picture. Otherwise it has the whole width, and the lower bar holds them.
+function sceneLayout(choosing = false) {
     const m = metrics();
     const f = footerArea();
-    const { cards, at, asking, replay, talk, before } = scene;
-    const now = cards[at], last = at === cards.length - 1;
-    const fresh = reducedMotion.matches ? 1 : min(1, (millis() - scene.shownAt) / SCENE_FADE_MS);
+    if (m.portrait) {
+        const room = f.y - m.gap - m.pad;
+        const w = min(width, room * 0.52 * 16 / 9), h = w * 9 / 16;
+        const textW = min(width - m.pad * 2, 620 * m.k), textH = min(room - h - m.gap * 2, 230 * m.k);
+        const pic = { x: (width - w) / 2, y: m.pad + (room - h - m.gap * 2 - textH) / 2, w, h };
+        const skipW = f.w * (choosing ? 0.2 : 0.3);
+        return { pic, words: { x: (width - textW) / 2, y: pic.y + h + m.gap * 2, w: textW, h: textH }, skip: { x: f.x, y: f.y, w: skipW, h: f.h },
+            go: choosing ? { x: f.x + skipW + m.gap, y: f.y, w: f.w - skipW - m.gap, h: f.h } : { x: f.x + f.w * 0.54, y: f.y, w: f.w * 0.46, h: f.h },
+            count: { x: f.x + f.w * 0.42, y: f.y + f.h / 2, w: f.w * 0.18 } };
+    }
+    const wordsH = constrain(height * 0.23, 76, 96 * m.k);
+    const under = height - wordsH - m.pad * 1.5;
+    const room = under - m.pad;
+    const w = min(width, room * 16 / 9 / PICTURE_MIN), h = min(room, w * 9 / 16);
+    const pic = { x: (width - w) / 2, y: m.pad + (room - h) / 2, w, h };
+    const row = min(width - m.pad * 3, 1000 * m.k), x = (width - row) / 2;
+    const goW = choosing ? min(row * 0.45, 400 * m.k) : 132 * m.k;
+    const go = { x: x + row - goW, y: height - m.pad - m.btn, w: goW, h: m.btn };
+    const skipW = 84 * m.k;
+    return { pic, words: { x, y: height - m.pad * 0.75 - wordsH, w: row - goW - m.pad * 2, h: wordsH }, go,
+        skip: { x: width - m.pad - skipW, y: pic.y + m.pad, w: skipW, h: m.btn },
+        count: { x: go.x + go.w / 2, y: (height - m.pad * 0.75 - wordsH + go.y) / 2, w: goW } };
+}
 
-    const room = { x: m.pad, y: m.pad, w: width - m.pad * 2, h: f.y - m.gap - m.pad };
-    const picW = m.portrait ? min(room.w, room.h * 0.52 * 16 / 9) : min(room.w * 0.58, room.h * 16 / 9, 980 * m.k);
-    const picH = picW * 9 / 16;
-    const textW = m.portrait ? min(room.w, 620 * m.k) : min(room.w - picW - m.pad * 2, 460 * m.k);
-    const textH = min(room.h - picH - m.gap * 2, 230 * m.k); // Under it, in portrait
-    const pic = m.portrait ? { x: room.x + (room.w - picW) / 2, y: room.y + (room.h - picH - m.gap * 2 - textH) / 2, w: picW, h: picH }
-        : { x: room.x + (room.w - picW - m.pad * 2 - textW) / 2, y: room.y + (room.h - picH) / 2, w: picW, h: picH };
-    const words = m.portrait ? { x: room.x + (room.w - textW) / 2, y: pic.y + picH + m.gap * 2, w: textW, h: textH }
-        : { x: pic.x + picW + m.pad * 2, y: pic.y, w: textW, h: room.y + room.h - pic.y };
+// The two bars, shut from 0 to 1, and as much dark over what is between them
+function drawSceneBars(shut, { pic } = sceneLayout()) {
+    noStroke();
+    fill(...UI.bg, 255 * shut);
+    rect(0, 0, width, height);
+    fill(...UI.bg);
+    rect(0, 0, width, pic.y * shut);
+    const low = (height - pic.y - pic.h) * shut;
+    rect(0, height - low, width, low);
+}
 
+// The picture, who speaks and what is said. seen: 0 to 1, how far it has come up, or gone
+function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
+    const m = metrics();
+    const now = cards[at];
+    const { pic, words, count } = sceneLayout(asking && at === cards.length - 1);
+    const since = millis() - shownAt;
+    const fresh = before && !reducedMotion.matches ? constrain(since / SCENE_TURN_MS, 0, 1) : 1;
     const place = c => c.art ? c.art.join() : c.by;
-    const moved = !before || place(before) !== place(now);
-    if (moved && fresh < 1 && before) drawScenePicture(before, pic);
-    drawingContext.globalAlpha = moved ? fresh : 1;
-    drawScenePicture(now, pic, millis() - scene.shownAt);
-    drawingContext.globalAlpha = fresh;
-    let top = words.y;
+    if (before && fresh < 1 && place(before) !== place(now)) {
+        drawingContext.globalAlpha = seen;
+        drawScenePicture(before, pic, null, 0);
+        drawingContext.globalAlpha = seen * fresh;
+    } else drawingContext.globalAlpha = seen;
+    drawScenePicture(now, pic, since, 0);
+
+    let box = words;
     if (now.by) {
-        const face = min(54 * m.k, words.h * 0.3);
-        if (before && before.by === now.by) drawingContext.globalAlpha = 1; // Only the expression changes
-        drawPerson(now.by, { x: words.x, y: top, w: face, h: face }, true, now.mood, 'card');
-        drawingContext.globalAlpha = fresh;
+        const face = min(54 * m.k, words.h * (m.portrait ? 0.3 : 0.68)), nameH = m.portrait ? face : min(23 * m.k, words.h * 0.26);
+        const x = words.x + face + 9 * m.k, w = words.w - face - 9 * m.k;
+        drawingContext.globalAlpha = before && before.by === now.by ? seen : seen * fresh; // Only the expression changes
+        drawPerson(now.by, { x: words.x, y: words.y, w: face, h: face }, true, now.mood, 'card');
         textFont(TITLE_FONT);
         textStyle(NORMAL);
         textAlign(LEFT, CENTER);
         fill(...UI.amber);
-        fitText(CAST[now.by].title, words.x + face + 9 * m.k, top + face / 2, words.w - face - 9 * m.k, 19 * m.k, 11);
-        top += face + 6 * m.k;
+        fitText(CAST[now.by].title, x, words.y + nameH / 2, w, 19 * m.k, 11);
+        box = m.portrait ? { ...words, y: words.y + nameH + 6 * m.k, h: words.h - nameH - 6 * m.k } : { x, y: words.y + nameH, w, h: words.h - nameH };
     }
+    drawingContext.globalAlpha = seen * fresh;
     textFont(UI_FONT);
     textStyle(NORMAL);
     fill(...(now.by ? UI.ink : UI.soft));
-    fitParagraph(now.text, { x: words.x, y: top, w: words.w, h: words.y + words.h - top }, 18 * m.k, 11, LEFT, TOP);
+    fitParagraph(now.text, box, (m.portrait ? 18 : 17) * m.k, 11, LEFT, TOP);
+    if (!asking || at < cards.length - 1) {
+        drawingContext.globalAlpha = seen;
+        textAlign(CENTER, CENTER);
+        fill(...UI.soft);
+        fitText(`${at + 1} / ${cards.length}`, count.x, count.y, count.w, 14 * m.k);
+    }
     drawingContext.globalAlpha = 1;
+}
 
-    const choose = asking && last;
+// The screen a scene opens over, as it stood. None of it moves or can be pressed
+const BEHIND_SCENE = { growing: () => drawGrowingScreen(), shop: () => drawShop(), story: () => drawStoryScreen() };
+function drawBehindScene() {
+    if (!BEHIND_SCENE[scene.back]) return;
+    const ticks = frameTicks;
+    gameState = scene.back;
+    frameTicks = 0;
+    try {
+        BEHIND_SCENE[scene.back]();
+        for (let btn of buttons) btn.display();
+    } finally {
+        gameState = 'scene';
+        frameTicks = ticks;
+    }
+}
+
+function drawSceneScreen() {
+    push();
+    background(...UI.bg);
+    buttons = [];
+    const { cards, at, asking, replay, talk, dark, openedAt } = scene;
+    const last = at === cards.length - 1, choose = asking && last;
+    const since = reducedMotion.matches ? Infinity : millis() - openedAt + (dark ? SCENE_BARS_MS : 0);
+    const shut = eased(since / SCENE_BARS_MS);
+    if (shut < 1) {
+        drawBehindScene();
+        buttons = [];
+        drawSceneBars(shut);
+    } else drawSceneCard(scene, constrain((since - SCENE_BARS_MS) / SCENE_RISE_MS, 0, 1));
+
+    const { skip, go } = sceneLayout(choose);
+    const slide = (1 - shut) * (height - go.y + 4); // The controls come in with the bars
     const quit = () => {
         playButtonSFX('close');
         closeScene();
     };
-    const skipW = f.w * (choose ? 0.2 : 0.3);
-    buttons.push(new Button(f.x, f.y, skipW, f.h, replay ? 'Close' : 'Skip', quit, 'quiet', 'escape'));
+    const m = metrics();
+    buttons.push(new Button(skip.x, skip.y + (m.portrait ? slide : -(1 - shut) * (skip.y + skip.h + 4)), skip.w, skip.h, replay ? 'Close' : 'Skip', quit, 'quiet', 'escape'));
     if (choose) {
-        const w = (f.w - skipW - m.gap * 2) / 2;
-        buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(f.x + skipW + m.gap + i * (w + m.gap), f.y, w, f.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
+        const w = (go.w - m.gap) / 2;
+        buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(go.x + i * (w + m.gap), go.y + slide, w, go.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
     } else {
-        textAlign(CENTER, CENTER);
-        fill(...UI.soft);
-        fitText(`${at + 1} / ${cards.length}`, f.x + f.w * 0.42, f.y + f.h / 2, f.w * 0.18, 14 * m.k);
-        buttons.push(new Button(f.x + f.w * 0.54, f.y, f.w * 0.46, f.h, last ? 'Done' : 'Next', () => {
+        buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last ? 'Done' : 'Next', () => {
             if (last) return quit();
             playButtonSFX('tab');
             turnCard();
         }, 'primary', 'scene-next'));
     }
+    if (shut < 1) { // Only for show until they are in place
+        for (let btn of buttons) btn.display();
+        buttons = [];
+    }
+    pop();
+}
+
+const eased = t => {
+    t = constrain(t, 0, 1);
+    return t * t * (3 - 2 * t);
+};
+
+// Over the game that is already back: the last picture goes, and the bars open
+function drawSceneExit() {
+    if (!sceneExit) return;
+    const since = millis() - sceneExit.at;
+    if (reducedMotion.matches || since >= SCENE_FALL_MS + SCENE_BARS_MS) {
+        sceneExit = null;
+        return;
+    }
+    push();
+    drawSceneBars(1 - eased((since - SCENE_FALL_MS) / SCENE_BARS_MS));
+    if (since < SCENE_FALL_MS) drawSceneCard({ ...sceneExit.scene, before: null }, 1 - since / SCENE_FALL_MS);
     pop();
 }
 
@@ -9371,6 +9496,7 @@ function updateStory() {
     meetBuyers();
     const first = openingScene();
     if (first) return openScene(first);
+    if (sceneExit) return; // Let the last one leave
     const step = tourStep();
     if (step) {
         // Marty waits for the first sale to be made, and no longer than that
@@ -9383,7 +9509,9 @@ function updateStory() {
     const talk = nextTalk(gameState === 'growing' && today() - story.last < TALK_REST);
     if (gameState === 'shop' && storeTab === 'sell') helloDue = false;
     if (!talk) return;
-    if (talk.cards) openScene(talk);
+    if (talk.cards) { // In the Market it comes as the player walks in, before anything is begun. An answer comes at once
+        if (talk.where || talk.own || handsStill()) openScene(talk);
+    }
     else if (talk.ask) openStoryDialog(talk, () => finishTalk(talk));
     else {
         storyTalk = talk;
@@ -10898,6 +11026,7 @@ function drawFrame() {
     background(20, 40, 30);
 
     countTicks();
+    if (sceneExit) frameTicks = 0; // Time waits for the curtain
     // Only update game time if not paused
     if (!gamePaused && !modal && gameState !== 'scene') {
         if (PLAY_STATES.includes(gameState)) progressSaved = false;
@@ -10958,7 +11087,7 @@ function drawFrame() {
         drawSeedSelectScreen();
     }
 
-    if (gameState !== 'scene') displayNotifications(); // They wait
+    if (gameState !== 'scene' && !sceneExit) displayNotifications(); // They wait
 
     // Display buttons
     markStoryTarget();
@@ -10970,6 +11099,7 @@ function drawFrame() {
     drawModal();
     drawFocusRing();
     if (gameState === 'titleScreen') drawTitleFade();
+    drawSceneExit();
     drawTransition();
     targetsReady();
 }
@@ -10984,7 +11114,7 @@ let fadeLeft = 0;
 function beginTransition(from) {
     // Pausing and resuming already shade or clear the field themselves
     const pausing = [from, gameState].every(state => ['growing', 'paused', 'photo'].includes(state));
-    fadeLeft = reducedMotion.matches || pausing ? 0 : FADE_MS;
+    fadeLeft = reducedMotion.matches || pausing || from === 'scene' || gameState === 'scene' ? 0 : FADE_MS; // A scene has its own way in and out
 }
 
 function drawTransition() {
@@ -15195,6 +15325,7 @@ function targetsReady() {
 
 function handlePress(x, y) {
     resumeAudio();
+    lastInputAt = performance.now();
     if (isRepeat({ x, y })) return;
     // A tap on a message puts it away at once, without waiting for a frame
     const hit = notificationBounds.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
@@ -15254,6 +15385,7 @@ function focusTargets() {
 function handleKey(e) {
     if (gameState === 'openingCredits' || e.ctrlKey || e.metaKey || e.altKey) return;
     resumeAudio();
+    lastInputAt = performance.now();
     if (isRepeat({ key: e.key })) {
         if (/^(Enter| |Escape|Tab|Page(Up|Down)|Arrow\w+)$/.test(e.key)) e.preventDefault();
         return;

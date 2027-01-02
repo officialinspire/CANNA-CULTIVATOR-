@@ -81,6 +81,24 @@ Earl blames people he has not met. He is wrong every time and somebody says so, 
 
 Chapter 7 stays locked. Nobody in these scenes knows who is paying for the lamps.
 
+### Score cues
+
+Each scene names the cue it wants, as `cue` in `STORY_TALKS`. `sceneCue()` gives it while the scene is up, a replay included. The cards that follow an answer keep the cue of the scene they belong to. No music is tied to them yet: a scene still has the music of the screen it opens over. Keep these ids as they are, whatever they end up playing.
+
+| Cue | Scene |
+|---|---|
+| `score-prologue` | Black Spruce Hollow |
+| `score-first-shift` | First Shift |
+| `score-clue-carton` | Half Price, both answers |
+| `score-clue-nina` | Nina’s Fridays |
+| `score-clue-trent` | Trent’s arithmetic |
+| `score-warehouse` | Third Wave, both answers |
+| `score-meteor-night` | The night |
+| `score-meteor-sprout` | The sprout |
+| `score-comeback` | Back at the Gate |
+| `score-mrs-gray` | Who Pays for the Lamps |
+| `score-epilogue` | Epilogue |
+
 ### 1. Black Spruce Hollow
 
 Opens a Story game.

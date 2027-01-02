@@ -167,6 +167,10 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 #### The campaign: Black Spruce Hollow
 Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash, seeds or anything else.
 
+Two bars close over the game, the picture comes up between them, and at the end they open on the same spot: the same plant selected, or the same Store tab. In a wide window the picture takes the whole width. It only changes, with a short crossfade, when the story moves somewhere else; another speaker or expression leaves it still. With reduced motion on, scenes and pictures change at once.
+
+In the field a scene waits until nothing is open, no animal is about and you have not pressed anything for a moment. Two that come by themselves are at least a day apart. One that answers something you have just done, like taking the sprout home, comes at once. In the Market a scene comes as you walk in, before you have begun a sale.
+
 | Chapter | When |
 |---|---|
 | 1. Black Spruce Hollow | At the start of a Story game: how Earl came home, and fifty years of field in summer and barn in winter |
@@ -174,7 +178,7 @@ Story is told in chapters, by full-screen scenes with a picture, whoever is spea
 | 3. Half Price | At your first visit to the Market, or after the first sale if that is part of the tour |
 | 4. Same Box Twice | Two buyers, on later visits to the Market, a day or more apart: the first once you have made 2 sales, the second once you have made 3 |
 | 5. Third Wave | In the field, a couple of days after the last of them |
-| 6. Out by the Cow Pasture | The first night after you take Sunny's job, and then once you have gone to look. It doesn't hold up the other chapters |
+| 6. Out by the Cow Pasture | The first night after you take Sunny's job, if no other scene has just played, and then once you have gone to look. It doesn't hold up the other chapters |
 | 7. Back at the Gate | Once the town is won back, see below |
 | 8. Who Pays for the Lamps | In the field, a day or more after all six Plugs are loyal and the town is won back. It ends when Mrs. Gray's order is filled |
 
