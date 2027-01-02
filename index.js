@@ -7945,7 +7945,7 @@ function applySave(save, raw, message) {
     plants = grown;
     selectedPlant = null;
     storyTalk = null;
-    storyLine = 0;
+    storyLine = storyPart = 0;
     clearLab();
     gameTime = save.gameTime;
     dayNightCycle = save.dayNightCycle;
@@ -8468,18 +8468,24 @@ function fitText(str, x, y, maxW, size, minSize = 9) {
     drawWords(str, x, y);
 }
 
+// The lines str takes at the current text size
+function wrapWords(str, w) {
+    const lines = [''];
+    for (let word of str.match(/(\[[a-z]+\] )?\S+/g) || []) { // An icon stays with its word
+        const last = lines[lines.length - 1];
+        const next = last ? last + ' ' + word : word;
+        if (last && wordsWidth(next) > w) lines.push(word);
+        else lines[lines.length - 1] = next;
+    }
+    return lines;
+}
+
 // Word-wrap centred text inside a box, shrinking until it fits.
 function fitParagraph(str, box, size, minSize = 8, align = CENTER, from = CENTER) { // from: TOP to start at the top of the box
     let lines = [];
     for (; ; size -= 0.5) {
         textSize(size);
-        lines = [''];
-        for (let word of str.match(/(\[[a-z]+\] )?\S+/g) || []) { // An icon stays with its word
-            let last = lines[lines.length - 1];
-            let next = last ? last + ' ' + word : word;
-            if (last && wordsWidth(next) > box.w) lines.push(word);
-            else lines[lines.length - 1] = next;
-        }
+        lines = wrapWords(str, box.w);
         if (lines.length * size * 1.25 <= box.h || size <= minSize) break;
     }
     textAlign(align, CENTER);
@@ -8490,13 +8496,42 @@ function fitParagraph(str, box, size, minSize = 8, align = CENTER, from = CENTER
     }
 }
 
+// How tall the title bar is, without the gap under it. talking: someone has the title's place.
+const TOAST_ROW = 30; // What the talk leaves for the line of information, and for messages
+function headerHeight(info, talking = false) {
+    const m = metrics();
+    if (m.short && !m.portrait) return 32 * m.k; // The same either way, so nothing moves
+    return talking ? ((m.portrait ? 96 : 72) + 4 + TOAST_ROW) * m.k : (info ? 52 : 32) * m.k;
+}
+
+// A talk in place of the title, with the information beside it in short windows and under it in others
+function drawTalkingHeader(info, area) {
+    const m = metrics();
+    const used = headerHeight(info, true);
+    const beside = m.short && !m.portrait;
+    const strip = beside ? { x: area.x, y: area.y - 6 * m.k, w: area.w * 0.65, h: 44 * m.k }
+        : { x: area.x + max(0, area.w - 680 * m.k) / 2, y: area.y, w: min(area.w, 680 * m.k), h: used - (TOAST_ROW + 4) * m.k };
+    const side = beside ? { x: strip.x + strip.w + m.gap, y: strip.y + 2, w: area.w - strip.w - m.gap, h: strip.h - 4 }
+        : { ...strip, y: area.y + used - TOAST_ROW * m.k, h: TOAST_ROW * m.k };
+    drawStoryStrip(strip, true);
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    fill(...UI.soft);
+    fitParagraph(info || '', side, 15 * m.k, 10);
+    pop();
+    toastZone = { ...side, max: 1 };
+    return { x: area.x, y: area.y + used + m.gap, w: area.w, h: area.h - used - m.gap };
+}
+
 // Title bar shared by the full-screen menus. Returns the free area beneath it.
 function drawHeader(title, info, box = null) {
     const m = metrics();
     const area = box || { x: m.pad, y: m.pad, w: width - m.pad * 2, h: height - m.pad * 2 };
+    if (!box && storyStrip()) return drawTalkingHeader(info, area);
     const stacked = info && (m.portrait || !m.short);
     const titleH = 32 * m.k;
-    const headerH = titleH + (stacked ? 20 * m.k : 0);
+    const headerH = headerHeight(info);
     const titleW = info && !stacked ? area.w * 0.45 : area.w;
 
     push();
@@ -8670,33 +8705,39 @@ function drawMiniPlant(x, y, s, leafColor) {
 // clues: { id: the day it was found, or null }, last }. The chapters follow from what has been seen.
 // Ids of steps, talks, scenes, clues and milestones are saved, so never rename them.
 //
-// In the field and the barn he talks on a strip that has its own place above the plants, so it covers
-// nothing. On other screens, and when he wants an answer, he has a dialog that is put away first.
+// Everyone talks on a strip with a place of its own: above the plants in the field and the barn, and in
+// place of the title in the Store, the lab and at trimming. It covers no control and holds nothing up.
+// Only a talk that wants an answer has a dialog, which is put away first.
 // The campaign's own scenes have a screen to themselves: see CUTSCENES.
 let storyPick = 'story'; // For the next new game
 let storyLine = 0; // How far into the lines on show. After a reload a talk starts over.
+let storyPart = 0; // And into a line that is too long for the strip, see stripParts()
 let storyTalk = null; // The one-time talk on the strip: an entry of STORY_TALKS
 let storyShownAt = { key: null, at: 0 };
 
-// Everyone who speaks. A line is Earl's unless it says who: see says().
+// Everyone who speaks. A line is Earl's unless it says who: see says(). fifth: what the fifth picture on
+// their sheet of expressions shows. The first four are the same for everybody: see MOODS.
 const CAST = {
-    earl: { name: 'Earl', title: 'Earl “Cornbread” Mercer', mark: 'EM' },
-    qiao: { name: 'Qiao Ren', title: 'Qiao Ren, Third Wave', mark: 'QR' },
-    lamps: { name: 'Third Wave crew', title: 'Third Wave, on lamps', mark: '3W' },
-    boxes: { name: 'Third Wave crew', title: 'Third Wave, on boxes', mark: '3W' },
-    sunny: { name: 'Sunny', title: 'Sunny the Hippie', card: 'Sunny the Hippie', mark: 'S' },
-    darnell: { name: 'Darnell', title: 'Darnell, Top Shelf Co.', mark: 'D' },
-    marty: { name: 'Marty', title: 'Marty, Lamplight Smokes', mark: 'M' },
-    nina: { name: 'Nina', title: 'Nina Pike, Depot Street', card: 'Nina Pike', mark: 'N' },
-    trent: { name: 'Trent', title: 'Trent, 22, “people ask”', mark: 'T' },
-    gray: { name: 'Mrs. Gray', title: 'Mrs. Gray', mark: 'G' },
-    hand: { name: 'You', title: 'You, the farmhand', mark: 'You' },
-    june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J' },
-    kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?' }
+    earl: { name: 'Earl', title: 'Earl “Cornbread” Mercer', mark: 'EM', fifth: 'stoned' },
+    qiao: { name: 'Qiao Ren', title: 'Qiao Ren, Third Wave', mark: 'QR', fifth: 'calculating' },
+    lamps: { name: 'Third Wave crew', title: 'Third Wave, on lamps', mark: '3W', fifth: 'alarmed' },
+    boxes: { name: 'Third Wave crew', title: 'Third Wave, on boxes', mark: '3W', fifth: 'shifty' },
+    sunny: { name: 'Sunny', title: 'Sunny the Hippie', card: 'Sunny the Hippie', mark: 'S', fifth: 'stoned' },
+    darnell: { name: 'Darnell', title: 'Darnell, Top Shelf Co.', mark: 'D', fifth: 'skeptical' },
+    marty: { name: 'Marty', title: 'Marty, Lamplight Smokes', mark: 'M', fifth: 'flustered' },
+    nina: { name: 'Nina', title: 'Nina Pike, Depot Street', card: 'Nina Pike', mark: 'N', fifth: 'reluctant' },
+    trent: { name: 'Trent', title: 'Trent, 22, “people ask”', mark: 'T', fifth: 'confused' },
+    gray: { name: 'Mrs. Gray', title: 'Mrs. Gray', mark: 'G', fifth: 'concerned' },
+    hand: { name: 'You', title: 'You, the farmhand', mark: 'You', fifth: 'startled' },
+    june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J', fifth: 'unimpressed' },
+    kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?', fifth: 'caught' }
 };
 const castArt = {}; // By who: { whole, face }, once loaded
-const says = (by, text) => ({ by, text });
-const spoken = line => typeof line === 'string' ? says('earl', line) : line;
+const MOODS = ['normal', 'excited', 'angry', 'bored']; // In the order of a sheet
+// mood: one of MOODS, or the speaker's fifth. Left out, or not theirs, it is normal.
+const says = (by, text, mood = 'normal') => ({ by, text, mood });
+// A line may be written as its text, as [text, mood], or as says()
+const spoken = (line, by = 'earl') => typeof line === 'string' ? says(by, line) : Array.isArray(line) ? says(by, ...line) : line;
 
 function newStory(mode = 'free') {
     return { mode, step: null, replay: false, seen: [], choices: {}, milestones: {}, clues: {}, last: 0 };
@@ -8720,21 +8761,21 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
 ];
 
 // --- The campaign: Black Spruce Hollow ---
-// CUTSCENES: full-screen scenes, a card at a time. A card is { art: [picture, cell], by, text }. by is
-// of CAST, or null for the narrator. Without art, whoever speaks is the picture. Keep a card under
+// CUTSCENES: full-screen scenes, a card at a time. A card is { art: [picture, cell], by, text, mood }. by is
+// of CAST, or null for the narrator. mood: as for says(). Without art, whoever speaks is the picture. Keep a card under
 // about 170 characters: it has to fit beside its picture in a short window.
 // Earl blames people he has not met. He is wrong each time, somebody says so, and what settles who it
 // was is the mark on the boxes and three people who saw the man. Keep it that way round.
-const card = (art, cell, by, text) => ({ art: art && [art, cell], by, text });
+const card = (art, cell, by, text, mood = 'normal') => ({ art: art && [art, cell], by, text, mood });
 const WHAT_WINS = [
-    card('carton', 3, 'earl', 'He’s cheap. That’s the whole of the deal, and I ain’t going to race him down to it.'),
+    card('carton', 3, 'earl', 'He’s cheap. That’s the whole of the deal, and I ain’t going to race him down to it.', 'angry'),
     card('prologue', 3, 'earl', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Milestones. Story, in the Pause menu.')
 ];
 const SCENES = {
     prologue: [
         card('prologue', 0, null, 'Spring, 1973. A prisoner exchange, a long flight, and a runway somebody had taken the trouble to sweep.'),
         card('prologue', 0, null, 'Earl Mercer was twenty-four. For four of those years he had lived in a room he could cross in five steps.'),
-        card('prologue', 0, 'earl', 'They clapped. I didn’t know what to do with my hands. It’d been a while since they were mine to do things with.'),
+        card('prologue', 0, 'earl', 'They clapped. I didn’t know what to do with my hands. It’d been a while since they were mine to do things with.', 'bored'),
         card('prologue', 0, 'earl', 'A man with a form asked me what I wanted. I said a door I could open.'),
         card('prologue', 1, null, 'He found one in northern Michigan, on forty acres nobody else would have. Black Spruce Hollow.'),
         card('prologue', 1, 'earl', 'Seeds in after the last frost, and out in the field with ’em till fall. Fifty-some years, and I never got tired of watching them come up.'),
@@ -8744,70 +8785,70 @@ const SCENES = {
     hired: [
         card('prologue', 2, null, 'Then the weather quit keeping its appointments. Frost in June. Rain from the side. One year had two Aprils and no May.'),
         card('prologue', 3, null, 'And one morning there was nothing on the order board but hooks.'),
-        card('prologue', 3, 'earl', 'I used to have to go out and buy more hooks.'),
+        card('prologue', 3, 'earl', 'I used to have to go out and buy more hooks.', 'bored'),
         card('prologue', 3, 'hand', 'Maybe they’re just late.'),
-        card('prologue', 3, 'earl', 'Folks who’ve bought from me for thirty years ain’t late. They’re buying from somebody else.'),
-        card('prologue', 3, 'earl', 'I can’t lose this place. I don’t know how to be anywhere else.'),
+        card('prologue', 3, 'earl', 'Folks who’ve bought from me for thirty years ain’t late. They’re buying from somebody else.', 'angry'),
+        card('prologue', 3, 'earl', 'I can’t lose this place. I don’t know how to be anywhere else.', 'bored'),
         card('prologue', 3, 'earl', '...You know how to water a plant?'),
-        card('prologue', 3, 'hand', 'I know where the water is.'),
+        card('prologue', 3, 'hand', 'I know where the water is.', 'bored'),
         card('prologue', 3, 'earl', 'That’s more than the last one. You’re hired. First shift’s now. Be civil to the tractor.')
     ],
     carton: [
-        card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.'),
+        card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.', 'flustered'),
         card('carton', 1, null, 'A plain white takeout carton. Three green waves in a ring. Inside it was mostly stems, and damp.'),
-        card('carton', 0, 'earl', 'That’s a takeout box. So it’s them at the Chinese place on Main. I knew it. I never did trust that outfit.')
+        card('carton', 0, 'earl', 'That’s a takeout box. So it’s them at the Chinese place on Main. I knew it. I never did trust that outfit.', 'angry')
     ],
     cartonPush: [
-        card('carton', 0, 'earl', '...It’s a box.'),
+        card('carton', 0, 'earl', '...It’s a box.', 'bored'),
         card('carton', 0, 'marty', 'Mrs. Lin’s boxes have a rooster on them, Earl. You’ve eaten out of four hundred. She asked after your knee.'),
-        card('carton', 0, 'earl', 'I know what they look like. I heard myself. That was a rotten thing to say about somebody who asks after my knee.'),
-        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.')
+        card('carton', 0, 'earl', 'I know what they look like. I heard myself. That was a rotten thing to say about somebody who asks after my knee.', 'bored'),
+        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.', 'bored')
     ],
     cartonAgree: [
-        card('carton', 0, 'marty', 'Mrs. Lin? Her boxes have a rooster on them, Earl. You’ve eaten out of four hundred. She asked after your knee.'),
-        card('carton', 0, 'earl', '...She did? Then that was a rotten thing for me to say. Strike it.'),
-        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.')
+        card('carton', 0, 'marty', 'Mrs. Lin? Her boxes have a rooster on them, Earl. You’ve eaten out of four hundred. She asked after your knee.', 'flustered'),
+        card('carton', 0, 'earl', '...She did? Then that was a rotten thing for me to say. Strike it.', 'bored'),
+        card('carton', 1, 'hand', 'So we find out who has seen this mark, and we ask them.', 'bored')
     ],
     nina: [
         card('carton', 2, null, 'Nina keeps the shop on Depot Street. Two of her shelves used to have Earl’s name on them.'),
         card('carton', 2, 'nina', 'Same mark, see? There’s a van, every Friday. He wants the whole shelf, cash up front, or he drives on.'),
         card('carton', 2, 'hand', 'Did he say who he was?'),
-        card('carton', 2, 'nina', 'He said “Friday.”'),
-        card('carton', 2, 'nina', 'I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty.'),
-        card('carton', 2, 'earl', 'No. I’d have taken it too.')
+        card('carton', 2, 'nina', 'He said “Friday.”', 'bored'),
+        card('carton', 2, 'nina', 'I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty.', 'reluctant'),
+        card('carton', 2, 'earl', 'No. I’d have taken it too.', 'bored')
     ],
     trent: [
-        card(null, 0, 'trent', 'Half price, right? So I ran it. Then I ran it again. At that number he loses money on every single box.'),
+        card(null, 0, 'trent', 'Half price, right? So I ran it. Then I ran it again. At that number he loses money on every single box.', 'confused'),
         card(null, 0, 'hand', 'Who does?'),
         card(null, 0, 'trent', 'Tall guy. Long black coat, glasses, clipboard. Writes everything down. I asked for a receipt and he looked at me like I’d asked for a kidney.'),
         card('carton', 1, null, 'The same carton. The same three waves.'),
-        card(null, 0, 'earl', 'That’s three people and three boxes, and not one of ’em guessing. Which is more than I can say for me.')
+        card(null, 0, 'earl', 'That’s three people and three boxes, and not one of ’em guessing. Which is more than I can say for me.', 'bored')
     ],
     rival: [
         card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'),
-        card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.'),
-        card('warehouse', 0, 'lamps', 'One of the lamps went out.'),
-        card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.'),
+        card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', 'calculating'),
+        card('warehouse', 0, 'lamps', 'One of the lamps went out.', 'alarmed'),
+        card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.', 'bored'),
         card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'),
-        card('carton', 3, 'earl', 'So I was right. I said from the start it’d be one of them.')
+        card('carton', 3, 'earl', 'So I was right. I said from the start it’d be one of them.', 'angry')
     ],
     rivalPush: [
-        card('carton', 3, 'earl', '...One man, with a clipboard. Nina saw him, Trent saw him, and the boxes match. That’s what we know. The rest was me.'),
-        card('prologue', 3, 'earl', 'I did a long stretch on account of what somebody reckoned I was. You’d think I’d be slower to do it to other folks.'),
+        card('carton', 3, 'earl', '...One man, with a clipboard. Nina saw him, Trent saw him, and the boxes match. That’s what we know. The rest was me.', 'bored'),
+        card('prologue', 3, 'earl', 'I did a long stretch on account of what somebody reckoned I was. You’d think I’d be slower to do it to other folks.', 'bored'),
         ...WHAT_WINS
     ],
     rivalAgree: [
-        card('carton', 3, 'earl', '...I did. And she asked after my knee. I owe that woman an apology, and a proper tip.'),
+        card('carton', 3, 'earl', '...I did. And she asked after my knee. I owe that woman an apology, and a proper tip.', 'bored'),
         card('carton', 3, 'hand', 'What we’ve got is a van, a coat and a thousand matching boxes. That’s him. It isn’t anybody else.'),
         ...WHAT_WINS
     ],
     won: [
-        card('warehouse', 0, 'qiao', 'Cut the price again.'),
-        card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.'),
-        card('warehouse', 0, 'qiao', '...Then water something.'),
-        card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.'),
+        card('warehouse', 0, 'qiao', 'Cut the price again.', 'angry'),
+        card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'),
+        card('warehouse', 0, 'qiao', '...Then water something.', 'bored'),
+        card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.', 'excited'),
         card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
-        card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.')
+        card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
     ],
     // Earl is out there on account of Sunny's question. The stone comes down by a seed he put in himself.
     meteorNight: [
@@ -8815,42 +8856,42 @@ const SCENES = {
         card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'),
         card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'),
         { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true },
-        card('meteor', 1, 'earl', 'That ain’t a plane.'),
+        card('meteor', 1, 'earl', 'That ain’t a plane.', 'excited'),
         card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'),
-        card('meteor', 2, 'earl', 'That’s right where I put my seed.'),
-        card('meteor', 2, 'hand', 'It’s still glowing. One of us ought to go and look.')
+        card('meteor', 2, 'earl', 'That’s right where I put my seed.', 'angry'),
+        card('meteor', 2, 'hand', 'It’s still glowing. One of us ought to go and look.', 'startled')
     ],
     meteorSprout: [
         card('meteor', 3, null, 'The stone was blue, and still warm. Beside it, where the seed had gone in, stood a sprout. It was purple, and it had frost on it.'),
         card('meteor', 3, 'earl', 'That was an ordinary seed. I know, because I’m the one who paid ordinary for it.'),
-        card('meteor', 3, 'hand', 'It was a satellite, Earl. Some piece of one. And seeds come up. It’s what they do.'),
-        card('meteor', 3, 'earl', 'I’m not saying aliens. I’m saying I built that hill out of mashed potatoes at supper, and I couldn’t tell you why.'),
-        card('meteor', 3, 'earl', 'If it comes back and plays us five notes, you’re answering it. Now get her in a tray. I think she’s growing while we stand here.')
+        card('meteor', 3, 'hand', 'It was a satellite, Earl. Some piece of one. And seeds come up. It’s what they do.', 'bored'),
+        card('meteor', 3, 'earl', 'I’m not saying aliens. I’m saying I built that hill out of mashed potatoes at supper, and I couldn’t tell you why.', 'stoned'),
+        card('meteor', 3, 'earl', 'If it comes back and plays us five notes, you’re answering it. Now get her in a tray. I think she’s growing while we stand here.', 'excited')
     ],
     // Third Wave is a made-up network. It is a name on paperwork and never a people: nobody in here says otherwise.
     gray: [
         card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'),
-        card('reveal', 0, 'hand', 'Is that the buyer?'),
-        card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.'),
+        card('reveal', 0, 'hand', 'Is that the buyer?', 'startled'),
+        card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.', 'excited'),
         card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
         card(null, 0, 'gray', 'I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later.'),
         card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'),
-        card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.'),
-        card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.'),
-        card('reveal', 3, 'hand', 'So every half-price box...'),
-        card('reveal', 3, 'gray', 'Helped pay for something worse. Yes.'),
-        card(null, 0, 'nina', 'I signed for those boxes.'),
-        card('reveal', 3, 'gray', 'You also told these two about Fridays, Ms. Pike. That’s how we found the van.'),
-        card('reveal', 3, 'earl', 'And here I’d been thinking the man was just bad at math.'),
+        card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.', 'angry'),
+        card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.', 'angry'),
+        card('reveal', 3, 'hand', 'So every half-price box...', 'startled'),
+        card('reveal', 3, 'gray', 'Helped pay for something worse. Yes.', 'concerned'),
+        card(null, 0, 'nina', 'I signed for those boxes.', 'reluctant'),
+        card('reveal', 3, 'gray', 'You also told these two about Fridays, Ms. Pike. That’s how we found the van.', 'excited'),
+        card('reveal', 3, 'earl', 'And here I’d been thinking the man was just bad at math.', 'bored'),
         card('reveal', 3, 'gray', 'The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again.'),
         card('reveal', 3, 'gray', 'So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.')
     ],
     epilogue: [
         card('reveal', 0, null, 'The wagon was in the lane again at sundown. It left a good deal lower on its springs.'),
-        card('reveal', 1, 'gray', 'It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work.'),
+        card('reveal', 1, 'gray', 'It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work.', 'excited'),
         card('reveal', 2, 'gray', 'The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
         card('reveal', 3, 'hand', 'And Qiao?'),
-        card('reveal', 3, 'gray', 'Talking. He kept very good notes.'),
+        card('reveal', 3, 'gray', 'Talking. He kept very good notes.', 'bored'),
         card('prologue', 1, null, 'The hooks by the barn door filled up. Nobody in town has asked for a half-price box since.'),
         card('prologue', 1, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
         card('prologue', 1, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
@@ -8889,13 +8930,14 @@ Object.assign(SCENES, { 'rival-won': SCENES.won, 'meteor-night': SCENES.meteorNi
 // A step with does is over once that has really happened, see storyDid(). Until then its control is
 // ringed: aim gives ids, best first. Without does, or when can() says it is not possible now, as in
 // a replay with nothing ripe, there is a Next button. prime: what the first tour arranges for the step.
+// inStore: what is said of it there.
 const anyPlant = test => plants.some(test);
 const canFeed = name => player.inventory.nutrients[name] >= 5 && anyPlant(p => p.nutrients[name] < 99.5);
 const trayOf = test => `plant-slot-${max(0, plants.findIndex(test))}`;
 const aimCare = (id, test = () => true) => selectedPlant && test(selectedPlant) ? [id, 'more'] : [trayOf(test)];
 const inFlower = plant => plant.stage === 'flowering';
 const TOUR = [
-    { id: 'hello', lines: () => ['Welcome to the Cornbread Mafia. Sounds bigger on paper. In person it’s me, a cat, and a tractor that starts when it feels respected.',
+    { id: 'hello', lines: () => [['Welcome to the Cornbread Mafia. Sounds bigger on paper. In person it’s me, a cat, and a tractor that starts when it feels respected.', 'excited'],
         ...(player.story.replay ? ['Going round again? Good. I’ve forgotten most of it myself. We’ll use whatever you’ve got growing.']
             : ['The young plant in the first tray is yours. The runt beside her is mine. We’ll practise on the pair of them.'])] },
     { id: 'select', does: 'select', can: () => plants.length > 0, aim: () => ['plant-slot-0'],
@@ -8920,7 +8962,7 @@ const TOUR = [
             plant.pests = max(plant.pests, 34);
             plant.calculateHealth();
         },
-        lines: () => ['Bugs on the leaves, and “Pests” on her card. That’s customers who ain’t paying. Pick her and press Spray.'],
+        lines: () => [['Bugs on the leaves, and “Pests” on her card. That’s customers who ain’t paying. Pick her and press Spray.', 'angry']],
         otherwise: 'No pests today. You’ll see bugs on the leaves and “Pests” on the card. Pick that plant and press Spray.' },
     { id: 'ripe', does: 'harvest', can: () => anyPlant(p => p.stage === 'harvest'), aim: () => aimCare('harvest', p => p.stage === 'harvest'),
         prime: () => {
@@ -8930,7 +8972,7 @@ const TOUR = [
             plant.stage = 'harvest';
             plant.yield = max(1, plant.calculateYield());
         },
-        lines: () => ['My runt’s done: copper hairs, and her card says Ready. That’s the only time to cut. Pick her and press Harvest.'],
+        lines: () => [['My runt’s done: copper hairs, and her card says Ready. That’s the only time to cut. Pick her and press Harvest.', 'excited']],
         otherwise: 'Nothing’s ripe yet. Wait for copper hairs and “Ready” on the card, then press Harvest. Not before.' },
     { id: 'place', lines: () => ['Indoors, the lights and the water are your job. Better lamps, a tank, then a drip line. Steady care makes top grade, and healthy parents for crossing.',
         'Outdoors the light is free and the sky makes decisions without consulting you. Rain, frost, more bugs, and a goat with no respect for property.',
@@ -8939,7 +8981,7 @@ const TOUR = [
         lines: () => [player.harvestedWeed.length ? 'Now you’ve got something to sell, so the Store matters. Press Store.' : 'Supplies, seeds and equipment all come from the Store. Press Store and have a look.'] },
     { id: 'sell', does: 'sale', can: () => player.harvestedWeed.length > 0,
         aim: () => gameState !== 'shop' ? ['shop'] : storeTab !== 'sell' ? ['tab-sell'] : ['sale-commit', ...buttons.filter(b => /^sell-/.test(b.id)).map(b => b.id)],
-        dialog: () => ['Supplies, seeds and upgrades are along the top. Market is where we get paid. Open it and sell that harvest.'],
+        inStore: () => ['Supplies, seeds and upgrades are along the top. Market is where we get paid. Open it and sell that harvest.'],
         lines: () => ['You’ve still got a harvest to sell. Press Store, open Market, and sell it.'],
         otherwise: 'Nothing to sell just now. When there is, it goes through the Market tab in the Store.' },
     { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant'],
@@ -8953,8 +8995,7 @@ const tourWaits = step => !!step.does && (!step.can || step.can());
 
 function startTour(replay) {
     Object.assign(player.story, { step: TOUR[0].id, replay });
-    storyTold.clear();
-    storyLine = 0;
+    storyLine = storyPart = 0;
     storyTalk = null;
 }
 
@@ -8979,7 +9020,7 @@ const tourHolds = plant => player.story.step !== null && !player.story.replay &&
 function nextTourStep() {
     const { story } = player;
     const next = TOUR[tourAt(story.step) + 1];
-    storyLine = 0;
+    storyLine = storyPart = 0;
     if (!next) return endTour(true);
     story.step = next.id;
     if (next.prime && !story.replay) next.prime();
@@ -8988,7 +9029,7 @@ function nextTourStep() {
 
 function endTour(finished) {
     Object.assign(player.story, { step: null, replay: false, last: today() });
-    storyLine = 0;
+    storyLine = storyPart = 0;
     if (finished) reachMilestone('tour');
     checkpoint();
 }
@@ -9015,7 +9056,7 @@ function reachMilestone(id) {
 
 // --- One-time talks ---
 // The first that holds is next, with a rest of TALK_REST days between them. ask: he wants an answer.
-// where: a screen it belongs to, other than the field. aim: as for the tour. plain: no answer to it
+// where: a screen it belongs to, other than the field. It can be left unheard: see leaveTalk(). aim: as for the tour. plain: no answer to it
 // counts as telling Earl he was wrong. reach: the milestone that hearing it is. then: what else comes of
 // it, once. now: does not wait for the rest. label: for the button that plays a scene again.
 const TALK_REST = 2;
@@ -9028,10 +9069,10 @@ const reached = id => player.story.milestones[id] !== undefined;
 // A buyer says hello in the Market once they have been met, see meetBuyers(). One at most for each
 // visit to the Store, so that selling stays quick. after: a scene that has to have introduced them.
 let helloDue = false;
-const hello = (id, by, lines, after = null) => ({ id, where: 'shop', lines: lines.map(line => typeof line === 'string' ? says(by, line) : line),
+const hello = (id, by, lines, after = null) => ({ id, where: 'shop', lines: lines.map(line => spoken(line, by)),
     when: () => atMarket() && plugOf(by).met !== null && (!after || talked(after)) });
 // What is said over a job once it is taken, and when its buyer turns loyal
-const jobTalk = (who, lines) => ({ id: 'job-' + who, where: 'shop', lines: lines.map(line => typeof line === 'string' ? says(who, line) : line),
+const jobTalk = (who, lines) => ({ id: 'job-' + who, where: 'shop', lines: lines.map(line => spoken(line, who)),
     when: () => storeTab === 'plugs' && (!!plugOf(who).job || plugOf(who).done !== null) });
 const stat = key => player.achievements ? player.achievements.stats[key] : 0;
 const atMarket = () => helloDue && storeTab === 'sell' && !saleDraft;
@@ -9048,27 +9089,27 @@ const STORY_TALKS = [
 
     { id: 'meteor-night', label: 'The night', now: true, when: () => sunnyAsked() && player.meteor.landed === null && skyPhase() === 'night', cards: SCENES.meteorNight, then: () => landMeteor(true) },
     { id: 'meteor-sprout', label: 'The sprout', now: true, when: () => player.meteor.claimed !== null, cards: SCENES.meteorSprout },
-    { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', 'Six people who can’t agree on a light fixture agree on you. Somebody noticed.'] },
+    { id: 'invite', when: () => player.plugs.invite !== null, lines: ['Envelope came. No stamp, no name, and the cat was sitting on it like she’d signed for it. It’s with The Plugs, in the Market.', ['Six people who can’t agree on a light fixture agree on you. Somebody noticed.', 'excited']] },
     { id: 'gray', label: 'Mrs. Gray', when: () => player.plugs.invite !== null && today() > player.plugs.invite && talked('invite') && talked('rival-won'), clue: 'dossier', cards: SCENES.gray, then: () => { player.plugs.gray.met = today(); } },
     { id: 'epilogue', label: 'Epilogue', now: true, reach: 'finale', when: () => player.plugs.gray.done !== null, cards: SCENES.epilogue },
 
-    { id: 'goat', when: () => lately('animal'), lines: ['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.'] },
-    { id: 'deer', when: () => lately('animal', 'deer'), lines: ['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.'] },
+    { id: 'goat', when: () => lately('animal'), lines: [['That goat ate your plant and then had a look at my hat. I’m only telling you so you’ll know it ain’t personal.', 'angry']] },
+    { id: 'deer', when: () => lately('animal', 'deer'), lines: [['That deer stood there chewing while I hollered. I’ll give her this. She knows good product.', 'angry']] },
     { id: 'meteor', when: () => meteorWaits(), aim: () => [growLocation === 'outdoor' ? 'meteor' : 'escape'], lines: () => growLocation === 'indoor' ? ['It’s still glowing out past the fence. Open the Field Journal, in the Pause menu, and press Investigate. I’ll mind the barn.'] : ['It’s still glowing out there. Go look past the fence. If it hisses, come get me. If it asks for cash, tell it we’re closed.'] },
-    { id: 'meteor-haze', when: () => player.meteor.claimed !== null, lines: ['Meteor Haze. All right. That name’s earned.'] },
+    { id: 'meteor-haze', when: () => player.meteor.claimed !== null, lines: [['Meteor Haze. All right. That name’s earned.', 'excited']] },
     { id: 'haze-grown', when: () => player.harvestedWeed.some(({ strain }) => strain === METEOR.strain), lines: [
-        says('hand', 'I still say it was a satellite. But I kept a tally, Earl. She was ripe in half the time of anything else we grow, and the cold barely touches her.'), 'Satellites don’t do that.'] },
+        says('hand', 'I still say it was a satellite. But I kept a tally, Earl. She was ripe in half the time of anything else we grow, and the cold barely touches her.', 'bored'), ['Satellites don’t do that.', 'excited']] },
     { id: 'haze-buyers', where: 'shop', when: () => atMarket() && plugOf('sunny').met !== null && player.harvestedWeed.some(({ strain }) => strain === METEOR.strain), lines: () => [
-        says('sunny', 'It fell out of the sky? I believe you, Earl.'), 'That’s what worries me.',
-        ...(plugOf('nina').met !== null && talked('nina') ? [says('nina', 'I don’t believe a word of it. But my lab ran it twice, because they didn’t believe the potency either.')] : []),
-        ...(plugOf('marty').met !== null ? [says('marty', 'Sky, truck, I don’t care what it fell off. I can see the buds from here.')] : [])] },
-    { id: 'theft', when: () => lately('theft'), lines: ['Took the plant and left a seed. That’s either a thief with manners or one in a hurry.', 'I already had three neighbours tried and sentenced before breakfast. Cat talked me down.'] },
-    { id: 'raid', when: () => lately('raid'), lines: ['Well. Sit a minute. Sirens still put my back against a wall before I know I’ve stood up.', 'It passes. It always passes. Then you plant again, because the trays don’t care what kind of day you had.'] },
+        says('sunny', 'It fell out of the sky? I believe you, Earl.', 'excited'), ['That’s what worries me.', 'bored'],
+        ...(plugOf('nina').met !== null && talked('nina') ? [says('nina', 'I don’t believe a word of it. But my lab ran it twice, because they didn’t believe the potency either.', 'reluctant')] : []),
+        ...(plugOf('marty').met !== null ? [says('marty', 'Sky, truck, I don’t care what it fell off. I can see the buds from here.', 'excited')] : [])] },
+    { id: 'theft', when: () => lately('theft'), lines: [['Took the plant and left a seed. That’s either a thief with manners or one in a hurry.', 'angry'], ['I already had three neighbours tried and sentenced before breakfast. Cat talked me down.', 'bored']] },
+    { id: 'raid', when: () => lately('raid'), lines: [['Well. Sit a minute. Sirens still put my back against a wall before I know I’ve stood up.', 'bored'], ['It passes. It always passes. Then you plant again, because the trays don’t care what kind of day you had.', 'bored']] },
     { id: 'ladybug', when: () => anyPlant(isGuarded), lines: ['Leave that little red one alone. She’s the only help around here that works for lunch.'] },
 
     { id: 'store', when: () => player.harvestedWeed.length > 0, aim: () => ['shop'], lines: ['You’ve got something to sell, so now the Store matters. Market is the last tab. Supplies, seeds and equipment are the others.'] },
     { id: 'gear-lights', when: () => stat('harvests') > 0 && gear('lights', 300, 'indoor'), aim: () => ['shop'],
-        lines: ['You can afford better lamps now. Everything in the barn grows faster under ’em. Buy ’em if you’ve still got cash to feed what’s under there.'] },
+        lines: [['You can afford better lamps now. Everything in the barn grows faster under ’em. Buy ’em if you’ve still got cash to feed what’s under there.', 'excited']] },
     { id: 'gear-cover', when: () => weather.current === 'frost' && gear('cover', 200, 'outdoor'), aim: () => ['shop'],
         lines: ['Cold’s in. The Store has a frost cover. Halves the damage, and she still earns her FROST+.'] },
     { id: 'gear-reservoir', when: () => gear('reservoir', 1500, 'indoor'), aim: () => ['shop'],
@@ -9076,77 +9117,77 @@ const STORY_TALKS = [
     { id: 'gear-drip', when: () => gear('drip', 6000, 'indoor'), aim: () => ['shop'],
         lines: ['With the tank in, you can hang a drip line. It waters and feeds the whole barn. Takes your job, really. You’ll find another one. Trim something.'] },
     { id: 'gear-tray', when: () => gear('tray', 15000), aim: () => ['shop'],
-        lines: ['Store’s got a fifth tray, and you’ve got the money. One more plant every round, indoors or out. Pays for itself slow, like most good things.'] },
+        lines: [['Store’s got a fifth tray, and you’ve got the money. One more plant every round, indoors or out. Pays for itself slow, like most good things.', 'excited']] },
 
-    { id: 'lab', where: 'hybridization', when: () => true, lines: ['Check both parents and the conditions before you cross. Both have to be ripe. Once you commit, those trays are empty.', 'Healthy parents, better seed. I know how that sounds, coming from me.'] },
+    { id: 'lab', where: 'hybridization', when: () => true, lines: ['Check both parents and the conditions before you cross. Both have to be ripe. Once you commit, those trays are empty.', ['Healthy parents, better seed. I know how that sounds, coming from me.', 'bored']] },
     { id: 'trim', where: 'trim', when: () => true, lines: () => [`Close work now. ${{ mouse: 'Drag a ring round the marked stem', keys: 'Press Snip' }[pointerKind] || 'Swipe across each marked stem'}, and the nug drops in the tray. If you just want it done, use Quick Harvest. Weighs the same either way.`] },
-    { id: 'crop', when: () => stat('harvests') > 1, lines: ['That one was all you. I only stood near it, which some days is most of what I do.'] },
-    { id: 'hybrid', when: () => stat('hybrids') > 0, lines: ['You made a new one. Forty years at this and I still get a little stupid about that part.'] },
-    { id: 'frost', when: () => stat('frostHarvests') > 0, lines: ['FROST+. She took the cold and came out better for it. Doesn’t work on everybody. Nice when it does.'] },
+    { id: 'crop', when: () => stat('harvests') > 1, lines: [['That one was all you. I only stood near it, which some days is most of what I do.', 'excited']] },
+    { id: 'hybrid', when: () => stat('hybrids') > 0, lines: [['You made a new one. Forty years at this and I still get a little stupid about that part.', 'excited']] },
+    { id: 'frost', when: () => stat('frostHarvests') > 0, lines: [['FROST+. She took the cold and came out better for it. Doesn’t work on everybody. Nice when it does.', 'excited']] },
 
     { id: 'buyer', when: () => stat('sales') > 1, ask: ['He paid us, Earl', 'I’ll watch him'],
-        lines: ['That buyer wore a clean shirt to a barn. Nobody does that unless he’s counting something. I say we cut him off.'],
-        push: ['He did. Cash, on the day, for the weight on the ticket.', 'I spent a long time in a camp, waiting for men in clean shirts to keep their word. That’s mine to carry. It ain’t his fault he owns an iron.'],
-        agree: ['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.'] },
+        lines: ['That buyer wore a clean shirt to a barn.', ['Nobody does that unless he’s counting something. I say we cut him off.', 'angry']],
+        push: ['He did. Cash, on the day, for the weight on the ticket.', ['I spent a long time in a camp, waiting for men in clean shirts to keep their word. That’s mine to carry. It ain’t his fault he owns an iron.', 'bored']],
+        agree: [['Good. Only I’ve been watching him a week, and all he’s done is pay on time and ask after the cat.', 'bored']] },
 
     // Third Wave, a fictional crew. They undercut, and they never touch the farm or what anything pays.
     { id: 'rival', when: () => ['carton', 'nina', 'trent'].every(talked), clue: 'warehouse', cards: SCENES.rival,
         ask: ['It’s one man, Earl', 'You blamed Mrs. Lin'], push: SCENES.rivalPush, agree: SCENES.rivalAgree },
     { id: 'rival-quality', when: () => talked('rival') && reached('quality'),
-        lines: [says('boxes', 'Somebody brought one back, boss. Said it tasted like a warehouse.'), says('qiao', 'It is a warehouse.'), 'You can’t buy care by the pallet. Folks notice.'] },
+        lines: [says('boxes', 'Somebody brought one back, boss. Said it tasted like a warehouse.', 'shifty'), says('qiao', 'It is a warehouse.', 'bored'), 'You can’t buy care by the pallet. Folks notice.'] },
     { id: 'rival-order', when: () => talked('rival') && reached('reliable'),
-        lines: [says('qiao', 'They paid that much for yours?'), 'Sure did. Folks remember who delivers what they promised.'] },
+        lines: [says('qiao', 'They paid that much for yours?', 'angry'), ['Sure did. Folks remember who delivers what they promised.', 'excited']] },
     { id: 'rival-rare', when: () => talked('rival') && reached('rare'),
-        lines: [says('qiao', 'What is this one called? It isn’t on my list.'), 'That’s what folks like about it.'] },
+        lines: [says('qiao', 'What is this one called? It isn’t on my list.', 'calculating'), 'That’s what folks like about it.'] },
     { id: 'rival-wild', when: () => talked('rival') && (talked('goat') || talked('deer')),
-        lines: ['I had it worked out that Qiao was sending the animals. Then I watched one try to eat a wheelbarrow. Nobody’s in charge of that.'] },
+        lines: [['I had it worked out that Qiao was sending the animals. Then I watched one try to eat a wheelbarrow. Nobody’s in charge of that.', 'bored']] },
     { id: 'rival-won', reach: 'market', when: () => ['rival-quality', 'rival-order', 'rival-rare'].every(talked), cards: SCENES.won },
     { id: 'kid', plain: true, when: () => stat('sales') > 4, ask: ['I’ll come and see', 'Send him home, Earl'],
         lines: ['There’s a kid at the gate in his granddad’s coat. Says he’s forty-one and here to buy.'],
-        push: [says('kid', 'Good day, fellow adult. I have a mortgage.'), 'Got any ID on you?', says('kid', 'It’s in my other moustache.'),
-            'Come back when you’re twenty-one. We sell here. We don’t do birthdays by negotiation.'],
+        push: [says('kid', 'Good day, fellow adult. I have a mortgage.', 'excited'), ['Got any ID on you?', 'bored'], says('kid', 'It’s in my other moustache.', 'caught'),
+            ['Come back when you’re twenty-one. We sell here. We don’t do birthdays by negotiation.', 'bored']],
         agree: ['Done. Twenty-one or older, every time, no exceptions. He asked if the cat was hiring.'] },
-    ...PLUGS.map(({ id, loyal }) => ({ id: 'loyal-' + id, where: 'shop', lines: [says(id, loyal)], when: () => plugOf(id).loyal !== null && !saleDraft })),
-    hello('meet-grade', 'darnell', ['I need the grade on the order. My people ask questions. Especially the ones who still owe me money.',
-        'Now, your price. I had a different number in mind. It’s like yours, but smaller.', says('earl', 'I had a gate in mind. It’s like an open one, but shut.')]),
-    hello('meet-strain', 'sunny', ['I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket.']),
-    hello('meet-frost', 'june', ['I buy for the whole Thursday card table, honey. Fourteen of us, and about nine good knees.', 'So I buy big. FROST+ when you have it. I drove here in January. That doesn’t mean I’m easily impressed by cold hands.']),
+    ...PLUGS.map(({ id, loyal }) => ({ id: 'loyal-' + id, where: 'shop', lines: [says(id, loyal, 'excited')], when: () => plugOf(id).loyal !== null && !saleDraft })),
+    hello('meet-grade', 'darnell', [['I need the grade on the order. My people ask questions. Especially the ones who still owe me money.', 'skeptical'],
+        ['Now, your price. I had a different number in mind. It’s like yours, but smaller.', 'excited'], says('earl', 'I had a gate in mind. It’s like an open one, but shut.', 'angry')]),
+    hello('meet-strain', 'sunny', [['I’ve driven forty minutes for weirder things. Usually there was a field and a guy selling crystals. Today I just need the strain on the ticket.', 'stoned']]),
+    hello('meet-frost', 'june', ['I buy for the whole Thursday card table, honey. Fourteen of us, and about nine good knees.', ['So I buy big. FROST+ when you have it. I drove here in January. That doesn’t mean I’m easily impressed by cold hands.', 'unimpressed']]),
     hello('meet-marty', 'marty', ['I run a smoke shop. My customers count change. I need stock they can afford, and this time I need it to not be stems.',
-        'Nina’s got a chandelier in her dispensary. For weed. I’ve got a bell on the door and it works fine.']),
+        ['Nina’s got a chandelier in her dispensary. For weed. I’ve got a bell on the door and it works fine.', 'angry']]),
     hello('meet-nina', 'nina', ['Nina Pike. I own the licensed dispensary on Depot Street. My lab tests everything, so bring me indoor, with a number on it.',
-        'Did Marty mention the chandelier? It’s a light fixture. He’d know that if he ever changed a bulb.'], 'nina'),
-    hello('meet-trent', 'trent', ['Trent. Twenty-two, senior year, second one. Campus demand is up and to the right. All twenty-one and over. I check. There’s a spreadsheet.',
-        says('earl', 'Is he selling me something?'), says('hand', 'He’s buying, Earl.'), 'I like to think we’re all shareholders.'], 'trent'),
-    jobTalk('darnell', ['Ten grams, as a sample. Five under your price, since we’re friends.', says('hand', 'We met last week.'), 'And look how far we’ve come. If it’s right, I’ll take eighty more at a real price.']),
-    jobTalk('sunny', ['Three strains. I like a plate with some colors on it. Say, Earl, you ever get mushrooms out here?',
-        says('earl', 'I’ve got a cow pasture. Everything I ever found in it, I scraped off my boot.'), 'You never tried them, though?',
-        says('earl', 'Once. Nineteen seventy-six. The walls came in, and I knew how many steps across they were. I could hear the lock.'),
+        ['Did Marty mention the chandelier? It’s a light fixture. He’d know that if he ever changed a bulb.', 'angry']], 'nina'),
+    hello('meet-trent', 'trent', [['Trent. Twenty-two, senior year, second one. Campus demand is up and to the right. All twenty-one and over. I check. There’s a spreadsheet.', 'excited'],
+        says('earl', 'Is he selling me something?', 'bored'), says('hand', 'He’s buying, Earl.', 'bored'), 'I like to think we’re all shareholders.'], 'trent'),
+    jobTalk('darnell', ['Ten grams, as a sample. Five under your price, since we’re friends.', says('hand', 'We met last week.', 'bored'), ['And look how far we’ve come. If it’s right, I’ll take eighty more at a real price.', 'excited']]),
+    jobTalk('sunny', [['Three strains. I like a plate with some colors on it. Say, Earl, you ever get mushrooms out here?', 'excited'],
+        says('earl', 'I’ve got a cow pasture. Everything I ever found in it, I scraped off my boot.', 'bored'), ['You never tried them, though?', 'stoned'],
+        says('earl', 'Once. Nineteen seventy-six. The walls came in, and I knew how many steps across they were. I could hear the lock.', 'bored'),
         says('hand', 'Earl. This is the barn. That’s the cat. Look, the door’s open.'), says('earl', '...So it is. And there she is. Thank you.'),
-        'Sorry, man. Just the weed, then.', says('earl', 'Just the weed, Sunny. It comes with a label.')]),
+        ['Sorry, man. Just the weed, then.', 'bored'], says('earl', 'Just the weed, Sunny. It comes with a label.')]),
     jobTalk('june', ['Three hundred grams, for the circle. Delores has the one hip, Walt has the other, and the bridge final runs all weekend.',
-        says('earl', 'That’s more than the whole county buys at Christmas.'), 'The county doesn’t have Walt.']),
-    jobTalk('marty', ['A hundred and twenty grams, nothing fancy. Nina sells one gram in a box with a magnet in it. You know what mine comes in? A bag. It closes.']),
-    jobTalk('nina', ['My usual supplier is short, and I have eighty grams of empty shelf. Indoor, ninety percent, and I do check.', 'Marty checks his by holding it up to the window. You should see the window.']),
-    jobTalk('trent', ['Okay, headline number: one hundred grams. One strain, consistent quality, ten days. Guidance is firm.', says('earl', 'What happens if it’s late?'), 'We’d have to restate the semester.']),
+        says('earl', 'That’s more than the whole county buys at Christmas.', 'excited'), ['The county doesn’t have Walt.', 'unimpressed']]),
+    jobTalk('marty', [['A hundred and twenty grams, nothing fancy. Nina sells one gram in a box with a magnet in it. You know what mine comes in? A bag. It closes.', 'bored']]),
+    jobTalk('nina', [['My usual supplier is short, and I have eighty grams of empty shelf. Indoor, ninety percent, and I do check.', 'reluctant'], ['Marty checks his by holding it up to the window. You should see the window.', 'bored']]),
+    jobTalk('trent', [['Okay, headline number: one hundred grams. One strain, consistent quality, ten days. Guidance is firm.', 'excited'], says('earl', 'What happens if it’s late?'), ['We’d have to restate the semester.', 'confused']]),
 
     { id: 'gray-order', when: () => talked('gray') && plugOf('gray').done === null, aim: () => ['shop'], lines: () => [`Her order’s in the Market, with The Plugs. ${GRAY.job.size} grams at ${GRAY.job.quality}% or better. I’ve done harder things for worse company.`] },
 
     { id: 'cat', when: () => growLocation === 'indoor' && today() >= 14, lines: ['Cat’s on the payroll. Mice, mostly. She’s behind on her paperwork.'] },
-    { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: ['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'Now I just listen. Plants like it too.'] },
+    { id: 'rain', when: () => growLocation === 'outdoor' && weather.current === 'rainy' && today() >= 12, lines: [['Rain on a tin roof. I used to count the drops, back when counting was the only thing I had that was mine.', 'bored'], 'Now I just listen. Plants like it too.'] },
     { id: 'stranger', when: () => today() >= 20 && talked('buyer'), ask: ['Did you ask them?', 'Lock the gate'],
-        lines: ['There’s been a truck by the fence two mornings running. Somebody with binoculars. I wrote down the plate and I moved the tractor to block the lane.'],
-        push: ['...No.', 'All right, I asked. She counts sandhill cranes for the state. She gave me a sticker. I’m going to go move the tractor.'],
-        agree: ['Locked it. She waved at me through it. She’s counting cranes, for the state. I’ve felt taller.'] },
+        lines: [['There’s been a truck by the fence two mornings running. Somebody with binoculars. I wrote down the plate and I moved the tractor to block the lane.', 'angry']],
+        push: [['...No.', 'bored'], 'All right, I asked. She counts sandhill cranes for the state. She gave me a sticker. I’m going to go move the tractor.'],
+        agree: [['Locked it. She waved at me through it. She’s counting cranes, for the state. I’ve felt taller.', 'bored']] },
     { id: 'door', when: () => today() >= 26, lines: ['You’ll notice I leave the barn door open of an evening. Fifty-some years home, and I still like a door I can open from the inside.'] },
     { id: 'dale', when: () => today() >= 32 && talked('stranger'), ask: ['Got any proof?', 'Sounds like Dale'],
-        lines: ['My good post digger’s gone. It was Dale up the road. It’s been Dale since 1984.'],
-        push: ['Proof. Huh.', 'It was behind the freezer. Dale came over and helped me look. Brought a pie. I’d been saving up that grudge for forty years, and it was a pretty good pie.'],
+        lines: [['My good post digger’s gone. It was Dale up the road. It’s been Dale since 1984.', 'angry']],
+        push: [['Proof. Huh.', 'bored'], 'It was behind the freezer. Dale came over and helped me look. Brought a pie. I’d been saving up that grudge for forty years, and it was a pretty good pie.'],
         agree: ['That’s what I told him. Then he found it behind my freezer. He’d brought a pie. You could’ve stopped me, you know. I’d rather be told.'] },
     { id: 'trust', reach: 'trust', when: () => today() >= 40 && talked('dale'), lines: () => player.story.milestones.challenge !== undefined
-        ? ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
+        ? [['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.', 'bored'],
             'You do that for me. You say “Earl, got any proof?” and I hate it, and then I sleep. Don’t quit.']
-        : ['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.',
-            'I’ve been wrong about everybody this year. Next time, tap on the wall, would you? I can take it.'] }
+        : [['Fella in the next cell used to tap on the wall. We had a whole alphabet. Some nights he’d tap that I was making up ghosts again. He was generally right.', 'bored'],
+            ['I’ve been wrong about everybody this year. Next time, tap on the wall, would you? I can take it.', 'bored']] }
 ];
 const talked = id => player.story.seen.includes(id);
 // He has, once his job is taken
@@ -9162,7 +9203,7 @@ function finishTalk(talk) {
     }
     player.story.last = today();
     storyTalk = null;
-    storyLine = 0;
+    storyLine = storyPart = 0;
     checkpoint();
 }
 
@@ -9222,7 +9263,7 @@ function closeScene() {
 
 // A card's picture, filling box, which is 16 by 9
 // since: milliseconds it has been on show, for one with a streak: the meteor crosses its sky, once
-function drawScenePicture({ art, by, streak }, box, since = null) {
+function drawScenePicture({ art, by, mood, streak }, box, since = null) {
     const from = art && sceneArt[art[0]];
     const ctx = drawingContext;
     ctx.save();
@@ -9248,7 +9289,7 @@ function drawScenePicture({ art, by, streak }, box, since = null) {
     } else {
         ctx.fillStyle = rgbCss(UI.raised, 1);
         ctx.fillRect(box.x, box.y, box.w, box.h);
-        if (by) drawPerson(by, { x: box.x, y: box.y + box.h * 0.06, w: box.w, h: box.h * 0.94 }, false);
+        if (by) drawPerson(by, { x: box.x, y: box.y + box.h * 0.06, w: box.w, h: box.h * 0.94 }, false, mood, since === null ? null : 'picture');
         else drawMenuIcon('plant', box.x + box.w / 2, box.y + box.h / 2, box.h * 0.4, UI.soft);
     }
     ctx.restore();
@@ -9283,7 +9324,9 @@ function drawSceneScreen() {
     let top = words.y;
     if (now.by) {
         const face = min(54 * m.k, words.h * 0.3);
-        drawPerson(now.by, { x: words.x, y: top, w: face, h: face }, true);
+        if (before && before.by === now.by) drawingContext.globalAlpha = 1; // Only the expression changes
+        drawPerson(now.by, { x: words.x, y: top, w: face, h: face }, true, now.mood, 'card');
+        drawingContext.globalAlpha = fresh;
         textFont(TITLE_FONT);
         textStyle(NORMAL);
         textAlign(LEFT, CENTER);
@@ -9323,6 +9366,7 @@ function drawSceneScreen() {
 // Once a frame: see whether Earl has something to say here
 function updateStory() {
     const { story } = player;
+    leaveTalk();
     if (runId === null || modal || gamePaused || pressed.held || mishapScene || meteorScene || gameState === 'scene') return;
     meetBuyers();
     const first = openingScene();
@@ -9333,7 +9377,6 @@ function updateStory() {
         if (gameState === 'shop' && storeTab === 'sell' && !saleDraft && story.mode === 'story' && !story.replay && !talked('carton') && tourAt(step.id) > tourAt('sell')) {
             return openScene(STORY_TALKS.find(({ id }) => id === 'carton'));
         }
-        if (gameState === 'shop' && step.dialog && tourWaits(step) && !storyTold.has(step.id)) openStoryDialog({ id: step.id, lines: step.dialog() }, () => storyTold.add(step.id));
         return;
     }
     if (story.mode !== 'story' || storyTalk) return;
@@ -9341,24 +9384,38 @@ function updateStory() {
     if (gameState === 'shop' && storeTab === 'sell') helloDue = false;
     if (!talk) return;
     if (talk.cards) openScene(talk);
-    else if (talk.ask || talk.where) openStoryDialog(talk, () => finishTalk(talk));
+    else if (talk.ask) openStoryDialog(talk, () => finishTalk(talk));
     else {
         storyTalk = talk;
-        storyLine = 0;
+        storyLine = storyPart = 0;
+        if (talk.where) guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It may move what is under the finger
     }
 }
-const storyTold = new Set(); // Dialogs of this tour that were put away since the page loaded
+
+// A talk that belongs to another screen stays behind there. It counts as heard if its end was on show
+// long enough to read, and otherwise starts again on the next visit.
+function leaveTalk() {
+    if (!storyTalk || !storyTalk.where || storyTalk.where === gameState) return;
+    if (storyShownAt.key === storyTalk.id + ':end' && millis() - storyShownAt.at > 1500) return finishTalk(storyTalk);
+    storyTalk = null;
+    storyLine = storyPart = 0;
+}
 
 // --- The strip ---
 // What is on it: { key, lines, count, waits, tour }, or null. It makes way for what happens in the field.
 function storyStrip() {
-    if ((gameState !== 'growing' && gameState !== 'paused') || mishapScene || runId === null) return null;
+    const inField = gameState === 'growing' || gameState === 'paused';
+    if ((inField && mishapScene) || runId === null) return null;
     const step = tourStep();
+    const heard = storyTalk && (storyTalk.where ? storyTalk.where === gameState : inField) && { key: storyTalk.id, lines: linesOf(storyTalk), waits: false, tour: null };
+    if (heard && storyTalk.where) return heard; // Trimming has one during the tour, too
+    if (step && !inField) return gameState === 'shop' && step.inStore && tourWaits(step)
+        ? { key: step.id + ':store', lines: step.inStore(), waits: true, tour: `${tourAt(step.id) + 1}/${TOUR.length}` } : null;
     if (step) {
         const waits = tourWaits(step);
         return { key: step.id, lines: step.does && !waits ? [step.otherwise] : linesOf(step), waits, tour: `${tourAt(step.id) + 1}/${TOUR.length}` };
     }
-    return storyTalk && { key: storyTalk.id, lines: linesOf(storyTalk), waits: false, tour: null };
+    return heard;
 }
 
 // Takes the strip's place from the top of the plants' area, so that it never covers one
@@ -9373,52 +9430,83 @@ function placeStrip(area) {
     return strip;
 }
 
-function drawStoryStrip(r) {
+// A line in as many parts as it takes to read it at this size: whole sentences where they fit
+function stripParts(words, box, size) {
+    textSize(size);
+    const fits = str => wrapWords(str, box.w).length * size * 1.25 <= box.h;
+    if (fits(words)) return [words];
+    const parts = [''];
+    for (let piece of words.split(/(?<=[.?!”]) /).flatMap(sentence => fits(sentence) ? [sentence] : sentence.split(' '))) {
+        const last = parts[parts.length - 1], next = last ? `${last} ${piece}` : piece;
+        if (last && !fits(next)) parts.push(piece);
+        else parts[parts.length - 1] = next;
+    }
+    return parts;
+}
+
+// inHeader: it stands in for the title of a menu, see drawHeader()
+function drawStoryStrip(r, inHeader = false) {
     const strip = storyStrip();
     if (!r || !strip) return;
     const m = metrics();
     const { key, lines, waits, tour } = strip;
     storyLine = min(storyLine, lines.length - 1);
-    const shown = `${key}:${storyLine}`;
+    const slim = r.h < 60 * m.k;
+    const inset = (slim ? 3 : 6) * m.k;
+    const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
+    const { by, text: whole, mood } = spoken(lines[storyLine]);
+    const count = (waits ? 0 : 1) + (tour ? 1 : 0); // Of buttons
+    const bw = 58 * m.k, gap = 5 * m.k;
+    const bh = min(m.btn, slim ? r.h : r.h - 8);
+    const stacked = m.portrait && r.h >= m.btn * 2 + gap + 8;
+    const colW = stacked ? bw : bw * count + gap * (count - 1);
+    const colH = stacked ? bh * count + gap * (count - 1) : bh;
+    const x = r.x + inset + face + 8 * m.k, w = r.x + r.w - inset - colW - 8 * m.k - x;
+    const nameH = (slim ? 11 : 16) * m.k;
+    const room = { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH };
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    const parts = inHeader ? stripParts(whole, room, (slim ? 10.5 : 11) * m.k) : [whole];
+    pop();
+    storyPart = min(storyPart, parts.length - 1);
+    const words = parts[storyPart];
+    const more = storyPart < parts.length - 1 || storyLine < lines.length - 1;
+    const shown = `${key}:${more ? `${storyLine}.${storyPart}` : 'end'}`;
     if (storyShownAt.key !== shown) storyShownAt = { key: shown, at: millis() };
     const fresh = reducedMotion.matches ? 1 : min(1, (millis() - storyShownAt.at) / 300);
 
     push();
     drawCard(r, [...UI.surface, 250], fresh < 1 ? UI.mint : UI.amber, 2);
-    const inset = 6 * m.k;
-    const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
-    const { by, text: words } = spoken(lines[storyLine]);
-    drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true);
+    drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
 
-    const more = storyLine < lines.length - 1;
     const controls = [
         ...(waits ? [] : [['story-next', more ? 'Next' : tour ? 'Next' : 'Got it', 'primary', () => {
             playButtonSFX();
-            if (more) storyLine++;
-            else if (tour) nextTourStep();
-            else finishTalk(storyTalk);
+            if (storyPart < parts.length - 1) storyPart++;
+            else if (more) {
+                storyLine++;
+                storyPart = 0;
+            } else if (tour) nextTourStep();
+            else {
+                finishTalk(storyTalk);
+                if (gameState === 'trim' && focusId === 'story-next') focusId = 'trim-cut'; // Back to work
+            }
         }]]),
         ...(tour ? [['story-skip', 'Skip', 'quiet', requestSkipTour]] : [])
     ];
-    const bw = 58 * m.k, gap = 5 * m.k;
-    const stacked = m.portrait && r.h >= m.btn * 2 + gap + 8;
-    const bh = min(m.btn, r.h - 8);
-    const colW = stacked ? bw : bw * controls.length + gap * (controls.length - 1);
-    const colH = stacked ? bh * controls.length + gap * (controls.length - 1) : bh;
     const made = controls.map(([id, label, look, action], i) => new Button(r.x + r.w - inset - colW + (stacked ? 0 : i * (bw + gap)),
         r.y + (r.h - colH) / 2 + (stacked ? i * (bh + gap) : 0), bw, bh, label, action, look, id));
     buttons.unshift(...made); // First for the keyboard
 
-    const x = r.x + inset + face + 8 * m.k, w = r.x + r.w - inset - colW - 8 * m.k - x;
-    const nameH = 16 * m.k;
     textFont(UI_FONT);
     textStyle(BOLD);
     textAlign(LEFT, CENTER);
     fill(...UI.amber);
-    fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, 12.5 * m.k);
+    fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, (slim ? 11 : 12.5) * m.k);
     textStyle(NORMAL);
     fill(...UI.ink);
-    fitParagraph(words, { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH }, 15 * m.k, 10, LEFT);
+    fitParagraph(words, room, 15 * m.k, inHeader ? 10.5 * m.k : 10, LEFT);
     pop();
 }
 
@@ -9458,9 +9546,9 @@ function drawStoryDialog() {
     const last = story.line === story.lines.length - 1;
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
-    const { by, text: said } = spoken(story.lines[story.line]);
+    const { by, text: said, mood } = spoken(story.lines[story.line]);
     const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
-    drawPerson(by, art, false);
+    drawPerson(by, art, false, mood, 'dialog');
     const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
     const nameH = 26 * m.k;
     textFont(TITLE_FONT);
@@ -9489,7 +9577,7 @@ function drawStoryDialog() {
 
 // --- Art ---
 // Pictures are cut down once to the sizes they are shown at
-function loadStoryArt({ earl, warehouse, people, scenes, menu, icons }) {
+function loadStoryArt({ earl, warehouse, people, scenes, menu, icons, expressions }) {
     const load = (path, ready) => {
         const img = new Image();
         img.onload = () => ready((x, y, w, h, to, corner = 0) => {
@@ -9532,6 +9620,49 @@ function loadStoryArt({ earl, warehouse, people, scenes, menu, icons }) {
     if (icons) load(icons.image, cut => icons.frames.forEach((name, i) => {
         storyIcons[name] = cut(i % icons.columns * icons.cell, floor(i / icons.columns) * icons.cell, icons.cell, icons.cell, 128);
     }));
+    for (const who in expressions && expressions.sheets) if (CAST[who]) load(expressions.sheets[who], (cut, s, img) => {
+        const { columns, cell } = expressions;
+        moodArt[who] = { pictures: {}, cut: (mood, face) => cutMood(img, who, mood, face, columns, cell) };
+    });
+}
+
+// --- Expressions ---
+// Every cell of a sheet has the same body in the same place, and the same window is cut out of each, so
+// only the face changes. FACES puts that window so that everyone's eyes are at the same height in it.
+const FACE_EYES = 0.45; // Of the window's height
+const FACES = { // The middle of the head, the height of the eyes, and the window's size, in parts of a cell
+    earl: [0.46, 0.297, 0.62], qiao: [0.517, 0.297, 0.6], lamps: [0.47, 0.214, 0.5], boxes: [0.555, 0.245, 0.56], sunny: [0.49, 0.297, 0.68],
+    darnell: [0.495, 0.3, 0.58], marty: [0.465, 0.3, 0.6], nina: [0.443, 0.305, 0.63], trent: [0.458, 0.32, 0.66], gray: [0.482, 0.242, 0.5],
+    hand: [0.51, 0.34, 0.68], june: [0.465, 0.347, 0.69], kid: [0.5, 0.294, 0.62]
+};
+const MOOD_NUDGES = { qiao: [[0, 0], [2, 0], [3, 0], [0, 2], [2, 2]] }; // How far a cell was drawn out of place, in pixels
+const MOOD_FADE_MS = 140;
+const moodArt = {}; // By who: { pictures: those cut so far, cut }, once their sheet has loaded
+const moodShown = {}; // By place: { who, mood, from: the one before, at, seen }
+const moodOf = (who, mood) => mood === CAST[who].fifth || MOODS.includes(mood) ? mood : 'normal';
+
+function cutMood(img, who, mood, face, columns, cell) {
+    const i = mood === CAST[who].fifth ? MOODS.length : MOODS.indexOf(mood);
+    const [dx, dy] = (MOOD_NUDGES[who] || [])[i] || [0, 0];
+    const [middle, eyes, part] = face ? FACES[who] : [0.5, FACE_EYES, 1];
+    const size = part * cell;
+    const c = document.createElement('canvas');
+    c.width = c.height = face ? 224 : 480;
+    const ctx = c.getContext('2d'), k = c.width / size;
+    const left = middle * cell - size / 2, top = eyes * cell - size * FACE_EYES;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.beginPath(); // The window may reach out of the cell, and must not show the next one
+    ctx.rect(-left * k, -top * k, cell * k, cell * k);
+    ctx.clip();
+    ctx.drawImage(img, i % columns * cell + dx, floor(i / columns) * cell + dy, cell, cell, -left * k, -top * k, cell * k, cell * k);
+    return c;
+}
+
+// Their picture with this expression: from their sheet, or else the one portrait there is, or null
+function personArt(who, face, mood) {
+    const art = moodArt[who], size = face ? 'face' : 'whole';
+    if (!art) return castArt[who] ? castArt[who][size] : null;
+    return art.pictures[mood + size] ||= art.cut(mood, face);
 }
 const PEOPLE_FACES = { gray: [0.2, 0.0, 0.5], nina: [0.1, 0.02, 0.66], trent: [0.12, 0.01, 0.62],  sunny: [0.17, 0.05, 0.7], darnell: [0.2, 0.07, 0.56], marty: [0.17, 0.01, 0.6], june: [0.11, 0.03, 0.65] }; // x, y and size in the cell
 
@@ -9556,9 +9687,29 @@ function loadVisitorArt({ image, columns, cellWidth, cellHeight, frames }) {
 }
 
 // Someone in a box: their face, or all there is of the picture. Until it has loaded, their initials.
-function drawPerson(who, box, face) {
-    const art = castArt[who];
-    if (art) return drawArtImage(art[face ? 'face' : 'whole'], box);
+// place: a name for where they are talking. There a new expression on the same person is a short dissolve.
+function drawPerson(who, box, face, mood = 'normal', place = null) {
+    mood = moodOf(who, mood);
+    const art = personArt(who, face, mood);
+    if (art) {
+        const now = millis();
+        let was = place && moodShown[place];
+        if (place && (!was || was.who !== who || now - was.seen > 400)) was = moodShown[place] = { who, mood, from: null, at: now };
+        if (was) {
+            if (was.mood !== mood) Object.assign(was, { from: was.mood, mood, at: now });
+            was.seen = now;
+            const along = reducedMotion.matches ? 1 : (now - was.at) / MOOD_FADE_MS;
+            if (was.from && along < 1) { // The new one over the old, which stays whole so that nothing shines through
+                drawArtImage(personArt(who, face, was.from), box);
+                drawingContext.save();
+                drawingContext.globalAlpha *= along;
+                drawArtImage(art, box);
+                drawingContext.restore();
+                return;
+            }
+        }
+        return drawArtImage(art, box);
+    }
     if (who === 'kid') return drawKid(box);
     const size = min(box.w, box.h) * 0.8;
     push();
@@ -12464,8 +12615,8 @@ function openTrim(plant) {
     focusState = gameState;
     const talk = STORY_TALKS.find(({ id }) => id === 'trim');
     if (!talked('trim') && (player.story.mode === 'story' || player.story.step !== null)) {
-        openStoryDialog(talk, () => finishTalk(talk));
-        modal.opener = 'trim-cut';
+        storyTalk = talk;
+        storyLine = storyPart = 0;
     }
 }
 
@@ -12519,7 +12670,7 @@ function updateTrim() {
 function trimLayout() {
     const m = metrics();
     const { plant, shape } = trim;
-    const top = m.pad + 32 * m.k + (m.portrait || !m.short ? 20 * m.k : 0) + m.gap;
+    const top = m.pad + headerHeight(true, !!storyStrip()) + m.gap;
     const foot = footerArea().y - m.gap;
     const trayH = (m.short ? 42 : 62) * m.k;
     const w = min(width - m.pad * 2, 620 * m.k);

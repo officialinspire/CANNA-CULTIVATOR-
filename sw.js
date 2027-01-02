@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = '1f6afcd792';
+const VERSION = '483e026dd7';
 const PACK = {
     'assets/audio/achievement.mp3': ['ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
@@ -36,13 +36,26 @@ const PACK = {
     'assets/audio/tab.mp3': ['704440e65e20976f319cb264393d81b070be535c7da0a4d0a5a1c69c7112bdb2', 854],
     'assets/audio/water.mp3': ['16663c1e24b2b8bc673a59b8212157b7fbe6ff6c67229625d000cfd833ca1d72', 9030],
     'assets/canna-art/achievements/canna-achievements-atlas.webp': ['204c7cfbd014249f7641e225051bac7b7f75ea69a8880c15c814eb484ba10563', 356772],
-    'assets/canna-art/manifest.json': ['bfc70e5aaaa14f8fe44ca597d22e8688a838bb9328e6cb66b6a7988531fc8a99', 8638],
+    'assets/canna-art/manifest.json': ['0c822e4bd78395cea377ce9ed8ae2970618ed47b33e586af399ef9faa2a5363b', 9376],
     'assets/canna-art/menu/canna-menu-farm.webp': ['55ac49c06ff612781495a08aacbe4b9471bd45dbcf4c808092efa9a14a860602', 184718],
     'assets/canna-art/plant/canna-plant-fx-atlas.webp': ['75d68bc7fef97f439f642aef6b0b4eab61329bc19655a7a958080b05182d1488', 171562],
     'assets/canna-art/story/black-spruce-prologue.webp': ['f192cf6e0fb1a455f9f1d280da04b21c2507cf21e74062d3b79b2d30adbfe43a', 396534],
     'assets/canna-art/story/black-spruce-story-menu.webp': ['1adb4a536f57b07900d708fa2869bb3f53cb5e507aaebe720e471fc96d0b2ecb', 355084],
     'assets/canna-art/story/deer-and-meteor-atlas.webp': ['d8dc5663848d1372b860a72d7adf81b52bc164aa232c34422dcb3b53ebd6c73a', 181186],
     'assets/canna-art/story/earl-cornbread.webp': ['bb148001d1efb3a787ed0cf102cdb746da1fd961bca281b1f35e3ce6552ee9bd', 145372],
+    'assets/canna-art/story/expressions/boxes.webp': ['c62fb76444f23dc9a058fab3e2b51aaaac012a260e12da112e0291f990c9a630', 207424],
+    'assets/canna-art/story/expressions/darnell.webp': ['d09f8b56c7aab1ef38fcf1d609e1fcc123d8612b31d889c040891251ebee17cc', 205688],
+    'assets/canna-art/story/expressions/earl.webp': ['82bfb8bdcde05f07e9dcde4b12a283a5c6c5c60e48fc215be1a6ddc43461a635', 318256],
+    'assets/canna-art/story/expressions/hand.webp': ['1862f6cb9c789a7d5f0a8acdf726a49f777de2761e3bb35ae93d82988e2397e0', 252688],
+    'assets/canna-art/story/expressions/june.webp': ['f2ee90a8972bde92f64693d70539ba712c0efa240046b7be821314914fc7e152', 265086],
+    'assets/canna-art/story/expressions/kid.webp': ['110711d99c49470ff9630824f894588d5c19db8afc9e8c7c7ae666d4e2a8b808', 218078],
+    'assets/canna-art/story/expressions/lamps.webp': ['31456b6f7ab3c2775c3a251f10a1a40f7714da3372358faff7ea9246edb8277d', 223618],
+    'assets/canna-art/story/expressions/marty.webp': ['3643ef3b1bcf24c48fd6287cb71f963e2d4b859861b58bfe7f5e3f2909c9acbb', 238664],
+    'assets/canna-art/story/expressions/mrs-gray.webp': ['b9e30617ea9248db6b67dd3d86b3dc28493a8cd50faa1366428abd1c5da67019', 177808],
+    'assets/canna-art/story/expressions/nina.webp': ['d265727cc24a96820645c1be43cac2a44ee74debb0070916182e02e58b56011c', 221734],
+    'assets/canna-art/story/expressions/qiao.webp': ['c850c59d80eff4eb197ff54a7020bf17c2e9e14e3a826da5176438b66b70bdec', 201406],
+    'assets/canna-art/story/expressions/sunny.webp': ['befead439298f2a852cf38e3036a91193c6845f07195f9a98bbe59ee978e2e88', 289640],
+    'assets/canna-art/story/expressions/trent.webp': ['8d1f3af82302b9ddf536ba129f2e386582dacc08d8045fce3c40d61b6a372eb5', 264142],
     'assets/canna-art/story/half-price-box-cards.webp': ['ce189da82a517a58ce727524cf2a8c078c3e37bc4ecd627fcbfd3e9d05f1eef0', 318102],
     'assets/canna-art/story/market-regulars-extra.webp': ['7572dc6921f548d9d3162247e32807fb58c46eaba97e303d27b9cc3d1bfcac5c', 116922],
     'assets/canna-art/story/market-regulars.webp': ['08f974540f72530b6d2d7efceeda44b4f3232f2840c39b3915e2dfe4f111e00d', 198988],
@@ -143,7 +156,7 @@ const PACK = {
     'assets/music/main-menu.mp3': ['5c6b74b6e94ce9156e40348e9e6da7b47a9ede2fae5e59fd9f3eeb0a5ecf9e5f', 2133552],
     'assets/music/rain.mp3': ['2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda', 3229749],
     'index.html': ['cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5', 3969],
-    'index.js': ['30844de1038dd8f592754ad233d61a1b6aa406a41d4ab46c0ddf6e6aed036f99', 734560],
+    'index.js': ['513c13edcb540fc211ef879ac8dd0da4c78be8134cb6fbd2497d6fba3d3e28c8', 744499],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781', 856],
     'styles.css': ['c16bde91d91695ba584dc31a812b778c40f0788ef807b2368a00fff0b1cef3b4', 5897]

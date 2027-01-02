@@ -4,6 +4,26 @@ Dialogue draft for CANNA-CULTIVATOR. Use one short line per advance. Play introd
 
 Use `earl-cornbread.webp` for Earl and `third-wave-warehouse.webp` for Qiao's introduction. The market atlas, `market-regulars.webp`, has Sunny, Darnell, Marty, and June in reading order. In `deer-and-meteor-atlas.webp`, the cells are alert doe, grazing doe, meteor, and Meteor Haze badge in reading order. Both atlases use equal 2 × 2 cells.
 
+## Expressions
+
+Tag a line with the look it is said with: `['The line', 'angry']` for whoever is talking, `says('june', 'The line', 'unimpressed')`, or last in a `card()`. Leave the tag out for Normal. A look that somebody does not have is shown as Normal. Use Bored for anything flat, tired or at ease, which is most of Earl's quiet lines, and keep Excited for real surprise or pleasure.
+
+| Who | Id | Their own, beside Normal, Excited, Angry and Bored |
+|---|---|---|
+| Earl | `earl` | `stoned` |
+| Sunny | `sunny` | `stoned` |
+| Darnell | `darnell` | `skeptical` |
+| Marty | `marty` | `flustered` |
+| Grandma June | `june` | `unimpressed` |
+| Nina | `nina` | `reluctant` |
+| Trent | `trent` | `confused` |
+| Qiao Ren | `qiao` | `calculating` |
+| Third Wave, on lamps | `lamps` | `alarmed` |
+| Third Wave, on boxes | `boxes` | `shifty` |
+| Mrs. Gray | `gray` | `concerned` |
+| The farmhand | `hand` | `startled` |
+| The kid at the gate | `kid` | `caught` |
+
 ## Earl Mercer
 
 Earl is a Michigan grower, Vietnam veteran and former POW, and an old hippie with a soft spot for the people who work his farm. His voice is direct. He jokes when there is room, and gets plainspoken when someone's livelihood is at stake.
