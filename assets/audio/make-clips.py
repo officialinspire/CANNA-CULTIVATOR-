@@ -290,20 +290,45 @@ def water():
     return soften(out, 4200)
 
 
-def feed():
-    """A light scoop into dry feed, then two turns to mix it in."""
-    out = np.zeros((2, int(0.95 * SR)))
-    t = seconds(0.2)
-    scoop = band(len(t), 900, 3800) * np.sin(np.pi * (t / t[-1]) ** 0.7) ** 2
-    add(out, 0.005, scoop, 0.2, -0.2)
-    add(out, 0.16, ring(620, 0.009, 0.06) + 0.5 * ring(1480, 0.005, 0.06), 0.14, -0.1)  # The scoop's edge
-    for at, dur, loud, pan in ((0.27, 0.3, 0.17, -0.15), (0.54, 0.33, 0.13, 0.2)):
+def handful(out, gain=1.0):
+    """What the three feeds share: the scoop's edge on the tub, then soil taking what falls."""
+    add(out, 0.002, ring(620, 0.009, 0.06) + 0.5 * ring(1480, 0.005, 0.06), 0.16 * gain, -0.1)
+    t = seconds(0.14)
+    add(out, 0.34, band(len(t), 180, 800) * np.exp(-t / 0.03) * np.clip(t / 0.006, 0, 1), 0.13 * gain, 0.1)
+
+
+def scoop():
+    """Nitrogen: one soft scoop of something light and powdery."""
+    out = np.zeros((2, int(0.56 * SR)))
+    handful(out)
+    t = seconds(0.3)
+    add(out, 0.03, (band(len(t), 420, 1900) + 0.25 * band(len(t), 1900, 4200)) * np.sin(np.pi * (t / t[-1]) ** 0.65) ** 2, 0.3, -0.15)
+    return soften(out, 3600)
+
+
+def granules():
+    """Phosphorus: dry granules shaken out, each with a tick of its own."""
+    out = np.zeros((2, int(0.6 * SR)))
+    handful(out, 0.8)
+    for _ in range(64):
+        at = 0.04 + rng.beta(1.5, 2.3) * 0.44
+        loud, pan = rng.uniform(0.12, 0.42), rng.uniform(-0.5, 0.5)
+        add(out, at, ring(rng.uniform(2100, 5200), rng.uniform(0.0016, 0.004)), loud, pan)
+        add(out, at, ring(rng.uniform(500, 900), 0.004), loud * 0.5, pan)
+    t = seconds(0.4)
+    add(out, 0.04, band(len(t), 2400, 6500) * np.sin(np.pi * (t / t[-1]) ** 0.6) ** 2, 0.045)
+    return soften(out, 6000)
+
+
+def mix():
+    """Potassium: poured into water, and two quick turns of the stick."""
+    out = np.zeros((2, int(0.68 * SR)))
+    handful(out, 0.7)
+    for at, dur, loud, pan in ((0.06, 0.24, 0.2, -0.2), (0.29, 0.28, 0.17, 0.2)):
         t = seconds(dur)
-        add(out, at, (band(len(t), 260, 1300) + 0.3 * band(len(t), 1500, 4200)) * np.sin(np.pi * t / dur) ** 2, loud, pan)
-    for _ in range(70):  # Grains
-        at = rng.choice((0.02, 0.29, 0.57)) + rng.beta(2, 2) * 0.24
-        add(out, at, ring(rng.uniform(1500, 4300), rng.uniform(0.0015, 0.004)), rng.uniform(0.03, 0.13), rng.uniform(-0.5, 0.5))
-    return soften(out, 5200)
+        add(out, at, (band(len(t), 260, 1100) + 0.3 * band(len(t), 1100, 2800)) * np.sin(np.pi * t / dur) ** 2, loud, pan)
+    bubbles(out, 20, 0.05, 0.5, 380, 1050, 0.3)
+    return soften(out, 3800)
 
 
 def spray():
@@ -346,17 +371,31 @@ def snip():
 
 
 def sale():
-    out = np.zeros((2, int(1.25 * SR)))
+    """Cha-ching: the key goes down, the drawer runs out to its stop, the bell rings and the coins settle."""
+    out = np.zeros((2, int(1.05 * SR)))
     t = seconds(0.05)
-    for at in (0, 0.075):  # The till opens
-        add(out, at, band(len(t), 700, 4200) * np.exp(-t / 0.011), 0.3)
-        add(out, at, ring(240, 0.018), 0.4)
-    for at, f, g in ((0.15, 2093, 0.5), (0.235, 2637, 0.55)):  # Its bell
-        for ratio, d, a in ((1, 0.24, 1), (2.01, 0.14, 0.35), (2.76, 0.1, 0.3), (5.4, 0.04, 0.12)):
-            add(out, at, ring(f * ratio, d), g * a, 0.1)
-    for _ in range(9):  # Coins
-        add(out, rng.uniform(0.32, 0.62), ring(rng.uniform(4200, 7600), 0.02), rng.uniform(0.04, 0.13), rng.uniform(-0.5, 0.5))
+    for at, f, loud in ((0.0, 420, 0.34), (0.085, 250, 0.5)):  # "Cha": the key, then the drawer
+        add(out, at, band(len(t), 800, 4600) * np.exp(-t / 0.009) + 0.9 * ring(f, 0.014, 0.05), loud)
+    for at, f, g in ((0.135, 2349.3, 0.5), (0.175, 2960, 0.42)):  # "Ching": a brass bell, struck once with two partials
+        for ratio, d, a in ((1, 0.2, 1), (2.01, 0.12, 0.34), (2.76, 0.08, 0.3), (5.4, 0.03, 0.14)):
+            add(out, at, ring(f * ratio, d, 0.85), g * a, 0.1)
+    for k in range(7):  # Coins, each falling a little sooner after the last
+        at, f = 0.27 + 0.34 * (1 - (1 - k / 7) ** 1.5), rng.uniform(3900, 6400)
+        coin = ring(f, 0.03) + 0.6 * ring(f * 1.47, 0.02, 0.18)
+        add(out, at, coin, 0.2 - 0.018 * k, rng.uniform(-0.5, 0.5))
+        add(out, at + 0.021, coin, 0.07, rng.uniform(-0.5, 0.5))
     return out
+
+
+def contract():
+    """A phone on a wooden table: two soft buzzes, the second a little lower."""
+    out = np.zeros((2, int(0.62 * SR)))
+    for at, f, loud in ((0.01, 196.0, 0.5), (0.27, 174.6, 0.42)):
+        t = seconds(0.2)
+        beat = 0.55 + 0.45 * np.sin(TAU * 27 * t)  # The weight going round
+        hum = sum(level * np.sin(TAU * f * k * t + k) for k, level in ((1, 1), (2, 0.6), (3, 0.38), (4, 0.16), (5, 0.1)))
+        add(out, at, (hum * beat + 0.1 * band(len(t), 300, 1500) * beat) * ease(t, 0.018, 0.07), loud)
+    return soften(out, 1700)
 
 
 def wood(f, d=0.22):
@@ -365,12 +404,16 @@ def wood(f, d=0.22):
 
 
 def achievement():
+    """A warm chime: G, C and E rolled upwards and left to glow, an octave and more under the till's bell."""
     out = np.zeros((2, int(1.9 * SR)))
-    for i, f in enumerate((523.25, 659.25, 783.99, 1046.5)):
-        add(out, 0.1 * i, wood(f, 0.26), 0.5, -0.45 + 0.3 * i)
-    for f, g in ((523.25, 0.25), (783.99, 0.25), (1318.5, 0.3), (2637, 0.08)):
-        add(out, 0.42, wood(f, 0.34 if f < 2000 else 0.2), g, 0.1)
-    return room(out, 0.2)
+    for at, f, g, pan in ((0.0, 196.0, 0.3, 0), (0.0, 392.0, 0.5, -0.3), (0.14, 523.25, 0.5, 0), (0.28, 659.25, 0.55, 0.3), (0.28, 261.63, 0.28, 0)):
+        t = seconds(1.55)
+        tone = np.zeros(len(t))
+        for ratio, d, a in ((1, 0.5, 1), (2, 0.3, 0.3), (3, 0.16, 0.1), (4.02, 0.07, 0.07)):  # Like a felt mallet on a bar
+            for off in (0.9985, 1.0015):  # Two a hair apart, so that it shimmers
+                tone += 0.5 * a * np.sin(TAU * f * ratio * off * t) * np.exp(-t / d)
+        add(out, at, tone * np.clip(t / 0.012, 0, 1) ** 1.5, g, pan)
+    return room(soften(out, 2800), 0.22, 1.3)
 
 
 def reject():
@@ -395,11 +438,12 @@ def soft_end(sound):
 
 
 def click():
-    """A knuckle on a wooden crate."""
-    out = np.zeros((2, int(0.11 * SR)))
-    tap = ring(392, 0.017, 0.1) + 0.4 * ring(392 * 2.7, 0.007, 0.1) + 0.3 * ring(196, 0.02, 0.1)
-    add(out, 0.001, soft_end(tap + 0.05 * band(len(tap), 500, 2200) * np.exp(-seconds(0.1) / 0.004)), 0.6)
-    return out
+    """A dry tap on a plank: all edge and no ring."""
+    out = np.zeros((2, int(0.075 * SR)))
+    t = seconds(0.065)
+    tap = 0.9 * ring(520, 0.0075, 0.065) + 0.5 * ring(1240, 0.004, 0.065) + 0.35 * ring(262, 0.011, 0.065)
+    add(out, 0.001, soft_end(tap + 0.1 * band(len(t), 900, 3200) * np.exp(-t / 0.003)), 0.6)
+    return soften(out, 3600)
 
 
 def tab():
@@ -420,11 +464,15 @@ def close():
 
 
 def confirm():
-    """Two warm mallet notes going up, D then G, which belong to the key of every track."""
-    out = np.zeros((2, int(0.5 * SR)))
-    for at, f, g in ((0.001, 293.66, 0.5), (0.095, 392.0, 0.6)):
-        add(out, at, soft_end(ring(f, 0.1, 0.4) + 0.42 * ring(f * 2, 0.07, 0.4) + 0.1 * ring(f * 3.93, 0.03, 0.4)), g)
-    return room(soften(out, 2600), 0.12, 0.6)
+    """A barn door's latch: the bar lifts, then drops home into its bracket."""
+    out = np.zeros((2, int(0.3 * SR)))
+    t = seconds(0.05)
+    lift = 0.5 * ring(940, 0.006, 0.05) + 0.35 * ring(1660, 0.004, 0.05) + 0.12 * band(len(t), 900, 3000) * np.exp(-t / 0.005)
+    add(out, 0.001, soft_end(lift), 0.45)
+    t = seconds(0.2)
+    home = ring(233, 0.03, 0.2) + 0.7 * ring(466, 0.018, 0.2) + 0.34 * ring(1120, 0.011, 0.2) + 0.16 * ring(2210, 0.008, 0.2)
+    add(out, 0.085, soft_end(home + 0.16 * band(len(t), 500, 2400) * np.exp(-t / 0.006)), 0.8)
+    return room(soften(out, 3200), 0.08, 0.4)
 
 
 def lab():
@@ -482,10 +530,12 @@ if __name__ == '__main__':
     rooster()  # Kept in this place so that the clips after it come out as they were
     save('ice', ice(), '64k')
     rng.bit_generator.advance(110378)  # So do these: what the first water and spray drew
-    for make in (snip, sale, achievement):
-        save(make.__name__, make(), '64k', mono=make is snip)
+    save('snip', snip(), '64k', mono=True)
     for make in (reject, notice):
         save(make.__name__, make(), '48k', mono=True)
+    for make in (sale, contract, achievement):
+        rng = np.random.default_rng(5)
+        save(make.__name__, make(), '64k', mono=make is contract)
     for name, make in (('songbirds', songbirds), ('dove', dove), ('grass', grass), ('rooster', far_rooster)):
         rng = np.random.default_rng(len(name) * 7)  # Each on its own, so adding one changes no other
         save(name, make(), '64k', mono=name in ('dove', 'rooster'))
@@ -494,7 +544,7 @@ if __name__ == '__main__':
     for name, make in (('paws', paws), ('rustle', rustle), ('chirp', chirp_cat), ('purr', purr)):
         rng = np.random.default_rng(len(name) * 5)
         save(name, make(), '48k', mono=True)
-    for name, make in (('water', water), ('feed', feed), ('spray', spray), ('fill', fill)):
+    for name, make in (('water', water), ('spray', spray), ('fill', fill), ('scoop', scoop), ('granules', granules), ('mix', mix)):
         rng = np.random.default_rng(len(name) * 13)
         save(name, make(), '64k', mono=True)
     for make in (click, tab, close, confirm, lab):
