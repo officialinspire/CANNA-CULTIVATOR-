@@ -19,7 +19,7 @@ const newPlayer = () => ({
         tank: 0, // Water in the reservoir, apart from the stock above
         dripFeed: false
     },
-    harvestedWeed: [], // Batches: {id, strain, amount, quality, price, location}. An id is never used twice in a run
+    harvestedWeed: [], // Batches: {id, strain, amount, quality, price, location, held}. An id is never used twice in a run. held: see RESERVED STOCK
     nextBatch: 1,
     market: [], // Harvest Market orders that are open now. See refreshMarket()
     journal: { pin: null, indoor: null, log: [] }, // See FIELD JOURNAL
@@ -7013,7 +7013,7 @@ function fetchAudio(url) {
 
 function loadClips() {
     if (!audioLoaded) return;
-    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(BARN_CUES), ...Object.keys(LOOPS)]) {
+    for (let name of [...Object.keys(CUES), ...Object.keys(DAWN_CUES), ...Object.keys(BARN_CUES), ...Object.keys(SCENE_SOUNDS), ...Object.keys(LOOPS)]) {
         fetchAudio(`${CLIP_ROOT}${name}.mp3`)
             .then(audio => { clips[name] = audio; })
             .catch(error => console.log(`Sound ${name} unavailable:`, error && error.message));
@@ -7263,6 +7263,85 @@ function stopBarnCue() {
     gain.setTargetAtTime(0, currentTime, 0.06);
     source.stop(currentTime + 0.4);
 }
+
+// === SCENE SOUNDS ===
+// What is heard of the pictures in the story's scenes, under the score. A card names its own: see SCENES.
+// They are sounds, so Settings' Sounds switch and volume are theirs. Nothing is ever scheduled ahead: each
+// starts on the frame it is due, and only while its scene is open, so leaving a scene cancels the rest.
+// secs: it goes round for as long as the cards ask for it, see LOOPS. ends: seconds it takes to die away
+// when they stop. gain: quiet, 5 to 12 dB under the score at the usual volumes. hush: the music steps back for that many seconds.
+const SCENE_SOUNDS = {
+    carton: { gain: 0.3 },
+    vent: { gain: 0.36, secs: 6, ends: 0.25 },
+    crickets: { gain: 0.3, secs: 8, ends: 0.05 }, // They stop together, as crickets do
+    impact: { gain: 0.43, hush: 1.3 },
+    gravel: { gain: 0.24 },
+    cardoor: { gain: 0.48 },
+    dossier: { gain: 0.5 }
+};
+const SCENE_SOUND_LATE = 400; // Milliseconds after which one that was due is let go, as on coming back to the page
+let sceneVoices = []; // { name, scene, bed, source, gain, sent } while heard
+
+const sceneSoundLevel = name => audioSettings.sfxEnabled ? SCENE_SOUNDS[name].gain * audioSettings.sfxVolume : 0;
+
+function playSceneSound(name, bed = false) {
+    const ctx = !document.hidden && liveAudio();
+    const level = sceneSoundLevel(name);
+    if (!ctx || !clips[name] || level <= 0) return;
+    const { secs, hush } = SCENE_SOUNDS[name];
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = bed ? 0 : level;
+    if (bed) gain.gain.setTargetAtTime(level, ctx.currentTime, 0.25);
+    source.buffer = clips[name];
+    if (bed) Object.assign(source, { loop: true, loopStart: LOOP_LEAD / 2, loopEnd: LOOP_LEAD / 2 + secs });
+    source.connect(gain);
+    gain.connect(audioOut(ctx));
+    const voice = { name, scene, bed, source, gain: gain.gain, sent: level };
+    source.onended = () => {
+        gain.disconnect();
+        sceneVoices = sceneVoices.filter(other => other !== voice);
+    };
+    source.start(0, bed ? source.loopStart : 0);
+    sceneVoices.push(voice);
+    if (hush) duckMusic(ctx.currentTime + hush);
+}
+
+function stopSceneSound(voice, ends = 0.05) {
+    const { currentTime } = getAudioContext();
+    sceneVoices = sceneVoices.filter(other => other !== voice);
+    voice.gain.cancelScheduledValues(0);
+    voice.gain.setTargetAtTime(0, currentTime, ends);
+    voice.source.stop(currentTime + ends * 6);
+    if (SCENE_SOUNDS[voice.name].hush) musicDuckUntil = 0;
+}
+
+// Called every frame
+function updateSceneSounds() {
+    const open = gameState === 'scene' && !document.hidden ? scene : null;
+    const { bed, beats = [] } = open ? shownCard(open) : {};
+    const since = open ? millis() - open.shownAt : 0;
+    for (let voice of sceneVoices) {
+        const level = sceneSoundLevel(voice.name);
+        if (voice.scene !== open || level <= 0) stopSceneSound(voice);
+        else if (voice.bed && voice.name !== bed) stopSceneSound(voice, SCENE_SOUNDS[voice.name].ends);
+        else if (voice.sent !== level) {
+            voice.gain.setTargetAtTime(level, getAudioContext().currentTime, 0.05);
+            voice.sent = level;
+        }
+    }
+    if (!open) return;
+    if (bed && since >= 0 && !sceneVoices.some(voice => voice.bed)) playSceneSound(bed, true);
+    while (open.beat < beats.length && since >= beats[open.beat][1]) {
+        const [name, at] = beats[open.beat++];
+        if (since - at < SCENE_SOUND_LATE) playSceneSound(name);
+    }
+}
+
+// Frames stop in a background tab. Coming back, a bed begins again and a beat that has gone by does not.
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) for (let voice of sceneVoices) stopSceneSound(voice);
+});
 
 // === DAWN SOUNDS ===
 // Now and then a sunrise over the player's field has a sound of its own, or none. They are part of
@@ -7903,7 +7982,8 @@ function normalizeSave(data, raw) {
         },
         harvestedWeed: from.harvestedWeed.map(weed => ({
             id: weed.id, strain: weed.strain, amount: num(weed.amount, 0), quality: num(weed.quality, 0, 0, 100), price: num(weed.price, 0), ...mark(weed),
-            ...(['indoor', 'outdoor'].includes(weed.location) ? { location: weed.location } : {}) // Older batches do not say, and that stays so
+            ...(['indoor', 'outdoor'].includes(weed.location) ? { location: weed.location } : {}), // Older batches do not say, and that stays so
+            ...savedHolds(weed.held) // Nothing is reserved in older saves
         })).filter(weed => weed.amount > 0), // Older versions could keep an empty harvest
         completedFirstHarvest: from.completedFirstHarvest === true,
         unlockedStrains: [...new Set([...start.unlockedStrains, ...from.unlockedStrains.filter(known)])]
@@ -7911,6 +7991,7 @@ function normalizeSave(data, raw) {
     numberBatches(owner, from.nextBatch);
     owner.plugs = savedPlugs(from.plugs, from.story, floor(num(data.gameTime, 0) / DAY_TICKS)); // Blank in older saves
     owner.market = savedMarket(from.market); // Missing in older saves: made when the game loads
+    trimHolds(owner, floor(num(data.gameTime, 0) / DAY_TICKS));
     owner.journal = savedJournal(from.journal);
     owner.mishaps = savedMishaps(from.mishaps, floor(num(data.gameTime, 0) / DAY_TICKS), goodEvent);
     owner.ladybug = savedLadybug(from.ladybug, floor(num(data.gameTime, 0) / DAY_TICKS));
@@ -9086,6 +9167,7 @@ const CAST = {
     gray: { name: 'Mrs. Gray', title: 'Mrs. Gray', mark: 'G', fifth: 'concerned' },
     hand: { name: 'You', title: 'You, the farmhand', mark: 'You', fifth: 'startled' },
     june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J', fifth: 'unimpressed' },
+    lin: { name: 'Mrs. Lin', title: 'Mrs. Lin, Main Street', mark: 'ML' }, // No picture of her yet: the rooster off her boxes stands for her
     kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?', fifth: 'caught' }
 };
 const castArt = {}; // By who: { whole, face }, once loaded
@@ -9118,7 +9200,8 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
 
 // --- The campaign: Black Spruce Hollow ---
 // CUTSCENES: full-screen scenes, a card at a time. A card is { art: [picture, cell], by, text, mood }. by is
-// of CAST, or null for the narrator. mood: as for says(). Without art, whoever speaks is the picture. Keep a card under
+// of CAST, or null for the narrator. mood: as for says(). Without art, whoever speaks is the picture. frame, whole, stand: see
+// drawScenePicture(). inspect: pieces of evidence to look at, each a card with a name. Keep a card under
 // about 170 characters: it has to fit beside its picture in a short window.
 // Earl blames people he has not met. He is wrong each time, somebody says so, and what settles who it
 // was is the mark on the boxes and three people who saw the man. Keep it that way round.
@@ -9126,6 +9209,13 @@ const card = (art, cell, by, text, mood = 'normal') => ({ art: art && [art, cell
 const WHAT_WINS = [
     card('carton', 3, 'earl', 'He’s cheap. That’s the whole of the deal, and I ain’t going to race him down to it.', 'angry'),
     card('prologue', 3, 'earl', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Milestones. Story, in the Pause menu.')
+];
+// What Mrs. Gray lays on the table. Each can be looked at, in any order or not at all: the card after it says
+// what it comes to. Together they tie the man, the boxes and the van to Third Wave.
+const EVIDENCE = [
+    { name: 'Carton seal', whole: true, frame: [0.26, 0, 0.48, 0.48], ...card('carton', 1, null, 'Three green waves in a ring, stamped inside the lid. The same as on Marty’s box, and Nina’s, and Trent’s.') },
+    { name: 'Invoice', whole: true, ...card('evidence', 0, 'gray', 'Boxes, lamps, rent and the van. He signed for all of it, and Third Wave paid for all of it. He never had to turn a profit.') },
+    { name: 'Van photo', whole: true, ...card('evidence', 1, 'gray', 'Friday, ten past five in the morning. That’s him, that’s his clipboard, and that’s their name on the van.') }
 ];
 const SCENES = {
     prologue: [
@@ -9150,7 +9240,7 @@ const SCENES = {
         card('prologue', 3, 'earl', 'That’s more than the last one. You’re hired. First shift’s now. Be civil to the tractor.')
     ],
     carton: [
-        card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.', 'flustered'),
+        { ...card('carton', 0, 'marty', 'Don’t take this personal, Earl. Somebody’s been dropping these off. Same weight as yours. Half the price.', 'flustered'), beats: [['carton', 250]], hold: 700 },
         card('carton', 1, null, 'A plain white takeout carton. Three green waves in a ring. Inside it was mostly stems, and damp.'),
         card('carton', 0, 'earl', 'That’s a takeout box. So it’s them at the Chinese place on Main. I knew it. I never did trust that outfit.', 'angry')
     ],
@@ -9170,8 +9260,10 @@ const SCENES = {
         card('carton', 2, 'nina', 'Same mark, see? There’s a van, every Friday. He wants the whole shelf, cash up front, or he drives on.'),
         card('carton', 2, 'hand', 'Did he say who he was?'),
         card('carton', 2, 'nina', 'He said “Friday.”', 'bored'),
-        card('carton', 2, 'nina', 'I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty.', 'reluctant'),
-        card('carton', 2, 'earl', 'No. I’d have taken it too.', 'bored')
+        card('carton', 2, 'nina', 'The June frost took out my grower. I had bare shelves, two people on payroll, and a landlord who doesn’t accept weather.', 'reluctant'),
+        card('carton', 2, 'nina', 'So I took it. My lab tests everything I sell. I didn’t send them that, because I already knew. That’s the part I’m not proud of.', 'reluctant'),
+        card('carton', 2, 'earl', 'Rent’s due whether or not my plants are pretty. I’d have taken it too.', 'bored'),
+        card('carton', 2, 'nina', 'You’d have haggled.', 'bored')
     ],
     trent: [
         card(null, 0, 'trent', 'Half price, right? So I ran it. Then I ran it again. At that number he loses money on every single box.', 'confused'),
@@ -9181,11 +9273,11 @@ const SCENES = {
         card(null, 0, 'earl', 'That’s three people and three boxes, and not one of ’em guessing. Which is more than I can say for me.', 'bored')
     ],
     rival: [
-        card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'),
-        card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', 'calculating'),
-        card('warehouse', 0, 'lamps', 'One of the lamps went out.', 'alarmed'),
-        card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.', 'bored'),
-        card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'),
+        { ...card('carton', 3, null, 'Friday. They followed the van, a good way back, to a warehouse behind the rail yard.'), bed: 'vent', hold: 600 },
+        { ...card('warehouse', 0, 'qiao', 'I don’t need the best crop in Michigan. I need the cheapest shipment this town can get on Friday.', 'calculating'), bed: 'vent' },
+        { ...card('warehouse', 0, 'lamps', 'One of the lamps went out.', 'alarmed'), bed: 'vent' },
+        { ...card('warehouse', 0, 'qiao', 'Turn the boxes around. We’ll load from the other side.', 'bored'), bed: 'vent', beats: [['carton', 500]] },
+        { ...card('carton', 3, null, 'Long coat, glasses, clipboard. Cartons to the ceiling, three green waves on every one. On the van, “Third Wave.” On the lease, Qiao Ren.'), bed: 'vent' },
         card('carton', 3, 'earl', 'So I was right. I said from the start it’d be one of them.', 'angry')
     ],
     rivalPush: [
@@ -9199,21 +9291,27 @@ const SCENES = {
         ...WHAT_WINS
     ],
     won: [
-        card('warehouse', 0, 'qiao', 'Cut the price again.', 'angry'),
-        card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'),
-        card('warehouse', 0, 'qiao', '...Then water something.', 'bored'),
+        { ...card('warehouse', 0, 'qiao', 'Cut the price again.', 'angry'), bed: 'vent' },
+        { ...card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'), bed: 'vent' },
+        { ...card('warehouse', 0, 'qiao', '...Then water something.', 'bored'), bed: 'vent' },
         card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.', 'excited'),
-        card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
-        card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
+        // He says it to her face, and does not get a joke in until she has let him off
+        card('epilogue', 3, null, 'That left one call to make. Main Street, after the lunch rush. Earl had a jar in one hand and his hat in the other.'),
+        { ...card('epilogue', 3, 'earl', 'Mrs. Lin, when those white boxes turned up I said they were yours. I didn’t ask anybody. I just said it, out loud, in a shop.', 'bored'), stand: true },
+        card('epilogue', 3, 'lin', 'I heard. Marty is not a quiet man.'),
+        { ...card('epilogue', 3, 'earl', 'It was wrong, and it was rotten, and you’ve never been anything but good to me. I’m sorry.', 'bored'), stand: true },
+        card('epilogue', 3, 'lin', 'All right, Earl. Next time, look for the rooster. Now sit. How is the knee?'),
+        card('prologue', 1, 'earl', 'She kept the jar and sent me home with soup. I’m not sure I came out ahead on the apology.'),
+        card('evidence', 2, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
     ],
     // Earl is out there on account of Sunny's question. The stone comes down by a seed he put in himself.
     meteorNight: [
-        card('meteor', 0, null, 'Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture.'),
-        card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'),
-        card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'),
-        { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true },
+        { ...card('meteor', 0, null, 'Sunny went home, but the question stayed. That night Earl took a flashlight out to the cow pasture.'), bed: 'crickets' },
+        { ...card('meteor', 0, 'earl', 'I’m not looking for mushrooms. I’m checking the fence. A man can check a fence.'), bed: 'crickets' },
+        { ...card('meteor', 0, 'earl', 'And I put a seed in by that end post this afternoon. I’m checking on that, too.'), bed: 'crickets' },
+        { ...card('meteor', 0, null, 'Then the cow looked up.'), streak: true, hold: 800 },
         card('meteor', 1, 'earl', 'That ain’t a plane.', 'excited'),
-        card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'),
+        { ...card('meteor', 2, null, 'It came down past the fence, an arm’s length from the end post. The ground jumped. Everything on the farm was still standing.'), beats: [['impact', 250]], hold: 1100 },
         card('meteor', 2, 'earl', 'That’s right where I put my seed.', 'angry'),
         card('meteor', 2, 'hand', 'It’s still glowing. One of us ought to go and look.', 'startled')
     ],
@@ -9226,31 +9324,37 @@ const SCENES = {
     ],
     // Third Wave is a made-up network. It is a name on paperwork and never a people: nobody in here says otherwise.
     gray: [
-        card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'),
+        { ...card('reveal', 0, null, 'Earl kept an evening free. At sundown a dark wagon rolled up the lane, and there was no sound but the gravel.'), beats: [['gravel', 100], ['cardoor', 1350]], hold: 1200 },
         card('reveal', 0, 'hand', 'Is that the buyer?', 'startled'),
         card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.', 'excited'),
         card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
         card(null, 0, 'gray', 'I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later.'),
-        card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'),
-        card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.', 'angry'),
-        card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.', 'angry'),
+        { ...card('reveal', 2, 'gray', 'Qiao Ren rents a warehouse. Somebody else pays for it. Don’t take my word. Look.'), beats: [['dossier', 120]], hold: 500, whole: true, inspect: EVIDENCE },
+        card('reveal', 2, 'gray', 'None of it is his money. Third Wave is an international terrorist network. It washes cash through fronts like him, and your town was the laundry.', 'angry'),
         card('reveal', 3, 'hand', 'So every half-price box...', 'startled'),
         card('reveal', 3, 'gray', 'Helped pay for something worse. Yes.', 'concerned'),
         card(null, 0, 'nina', 'I signed for those boxes.', 'reluctant'),
         card('reveal', 3, 'gray', 'You also told these two about Fridays, Ms. Pike. That’s how we found the van.', 'excited'),
         card('reveal', 3, 'earl', 'And here I’d been thinking the man was just bad at math.', 'bored'),
-        card('reveal', 3, 'gray', 'The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again.'),
-        card('reveal', 3, 'gray', 'So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.')
+        card('reveal', 3, 'gray', 'The warehouse is my job. Yours is an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.'),
+        // She has gone. Played straight: nobody explains what the door is for
+        card('prologue', 2, null, 'She went out the way she came in. For a while nobody touched the coffee.'),
+        card('evidence', 2, 'hand', 'She said you knew. About the CIA.'),
+        card('evidence', 2, 'earl', 'I knew. I liked it better when she was lonely. I figured that made two of us.', 'bored'),
+        card('evidence', 2, 'hand', 'You want me to get the door? It’s cold out.'),
+        card('evidence', 2, 'earl', 'I know it is. Leave it a minute.', 'bored')
     ],
     epilogue: [
-        card('reveal', 0, null, 'The wagon was in the lane again at sundown. It left a good deal lower on its springs.'),
         card('reveal', 1, 'gray', 'It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work.', 'excited'),
-        card('reveal', 2, 'gray', 'The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
         card('reveal', 3, 'hand', 'And Qiao?'),
-        card('reveal', 3, 'gray', 'Talking. He kept very good notes.', 'bored'),
-        card('prologue', 1, null, 'The hooks by the barn door filled up. Nobody in town has asked for a half-price box since.'),
-        card('prologue', 1, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
-        card('prologue', 1, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
+        card('reveal', 3, 'gray', 'Talking, since noon. He kept very good notes.', 'bored'),
+        card('reveal', 3, 'gray', 'His warehouse goes dark tonight. So do two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
+        { ...card('epilogue', 0, null, 'She left at sundown, with the wagon a good deal lower on its springs.'), beats: [['gravel', 300]], hold: 900 },
+        card('epilogue', 0, 'earl', 'That’s the first time I ever heard the engine.', 'bored'),
+        { ...card('epilogue', 1, null, 'Friday came up cold behind the rail yard. No van, no violet light. All of the lamps were out.'), hold: 700 },
+        { ...card('epilogue', 2, null, 'The barn board filled up. Nobody in town has asked for a half-price box since, and somebody had clipped a new order over the last one.'), hold: 700 },
+        card('epilogue', 2, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
+        card('epilogue', 2, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
     ]
 };
 
@@ -9340,7 +9444,8 @@ const TOUR = [
         inStore: () => ['Supplies, seeds and upgrades are along the top. Market is where we get paid. Open it and sell that harvest.'],
         lines: () => ['You’ve still got a harvest to sell. Press Store, open Market, and sell it.'],
         otherwise: 'Nothing to sell just now. When there is, it goes through the Market tab in the Store.' },
-    { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant'],
+    { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant', 'escape'], // Out of the Store first
+        inStore: () => ['That’s how we get paid. Now press Back. There’s an empty tray out there doing nothing.'],
         lines: () => ['An empty tray is a chair nobody’s sitting in. Press Plant and choose a seed.'],
         otherwise: 'When a tray is free and you’ve got a seed, press Plant. An empty tray earns nothing.' },
     { id: 'bye', lines: () => ['That’s the tour. Nobody’s grading your handwriting. I’ll holler when something’s worth hollering about, and you can hear this again from Story in the Pause menu.'] }
@@ -9584,12 +9689,14 @@ const SCENE_QUIET_MS = 700; // In the field a scene waits for hands to be still 
 const PICTURE_MIN = 0.7; // At least this much of a picture's height is on show, however wide the window
 // Where a wide window cuts a picture: 0 keeps its top, 1 its bottom. By picture and cell
 const PICTURE_FOCUS = { 'prologue,1': 0.05, 'prologue,3': 0.1, 'carton,0': 0.55, 'carton,1': 0.3, 'reveal,0': 0.7, 'reveal,2': 0.4, 'reveal,3': 0.5,
-    'meteor,0': 0.3, 'meteor,1': 0.1, 'meteor,2': 0.4, 'meteor,3': 0.35 };
+    'epilogue,0': 0.75, 'epilogue,1': 0.3, 'epilogue,2': 0.45, 'epilogue,3': 0.3, 'evidence,2': 0.1, 'meteor,0': 0.3, 'meteor,1': 0.1, 'meteor,2': 0.4, 'meteor,3': 0.35 };
 const sceneArt = {}; // By name: { img, columns, rows }, once loaded
 const storyIcons = {};
 let storyMenuArt = null;
 // { talk, replay, cue, cards, at, asking, back: the screen it was opened over, focus: what the keyboard was on there,
-// openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from }
+// openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from,
+// beat: how many of the card's beats have been, rushed: Next was pressed before its words were up,
+// page: of its words, pageAt: when that was turned, exhibit: which of its evidence is on show, or null, seen: those that have been }
 let scene = null;
 let sceneExit = null; // { scene, at } while the bars open again over the game
 let lastScene = null; // { run, at: gameTime } of the last one that was not a replay
@@ -9605,6 +9712,16 @@ function openingScene() {
     return STORY_TALKS.find(({ id }) => ['prologue', 'hired'].includes(id) && !talked(id));
 }
 
+// Milliseconds since the card's words were due. Below zero its picture still has the room to itself.
+const wordsSince = shown => millis() - shown.shownAt - (shown.rushed ? 0 : shownCard(shown).hold || 0);
+
+// Nothing has to be looked at: Next goes on, and Skip ends the scene, whatever has been
+function lookAt(exhibit) {
+    if (exhibit === scene.exhibit) return;
+    playButtonSFX('tab');
+    Object.assign(scene, freshCard(), { exhibit, seen: [...new Set([...scene.seen, exhibit])] });
+}
+
 // Nobody is in the middle of something: a scene may take the field over
 const handsStill = () => performance.now() - lastInputAt > SCENE_QUIET_MS && !earlyPress && fadeLeft <= 0;
 
@@ -9612,7 +9729,7 @@ function openScene(talk, replay = false) {
     const dark = !!sceneExit || (!replay && talk === openingScene()); // One scene after another, or a game's first picture
     delete musicSpot[talk.cue]; // Its score begins again
     scene = { talk, replay, cue: talk.cue, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, focus: focusState === gameState ? focusId : null,
-        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null };
+        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null, beat: 0, rushed: false, page: 0, pageAt: 0, exhibit: null, seen: [] };
     sceneExit = null;
     gameState = 'scene';
     focusId = 'scene-next';
@@ -9621,9 +9738,14 @@ function openScene(talk, replay = false) {
     guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
 }
 
+// What is on show: the card, or the piece of its evidence that is being looked at
+const shownCard = ({ cards, at, exhibit }) => exhibit === null ? cards[at] : cards[at].inspect[exhibit];
+const freshCard = () => ({ before: shownCard(scene), shownAt: millis(), beat: 0, rushed: false, page: 0, pageAt: 0 });
+
 function turnCard(cards = scene.cards, at = scene.at + 1) {
-    Object.assign(scene, { before: scene.cards[scene.at], cards, at, shownAt: millis() });
-    focusId = scene.asking && at === cards.length - 1 ? 'scene-push' : 'scene-next';
+    Object.assign(scene, freshCard(), { cards, at, exhibit: null, seen: [] });
+    const long = scenePages(cards[at], sceneLayout(scene.asking && at === cards.length - 1).words).pages.length > 1;
+    focusId = scene.asking && at === cards.length - 1 && !long ? 'scene-push' : 'scene-next';
     focusState = gameState;
 }
 
@@ -9654,21 +9776,30 @@ function closeScene() {
 
 // A card's picture, filling box. What does not fit is cut away, see PICTURE_FOCUS
 // since: milliseconds it has been on show, for one with a streak: the meteor crosses its sky, once
-function drawScenePicture({ art, by, mood, streak }, box, since = null, corner = min(10, box.w * 0.04)) {
+// stand: whoever speaks is in front of it. frame: [x, y, w, h], the part of the cell to show. whole: none of it may be cut away, as with something to read
+function drawScenePicture({ art, by, mood, streak, frame = [0, 0, 1, 1], whole, stand }, box, since = null, corner = min(10, box.w * 0.04)) {
     const from = art && sceneArt[art[0]];
     const ctx = drawingContext;
+    if (whole) {
+        const w = min(box.w, box.h * 16 / 9), h = w * 9 / 16;
+        box = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+    }
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.w, box.h, corner);
     ctx.clip();
     if (from) {
-        const w = from.img.naturalWidth / from.columns, h = from.img.naturalHeight / from.rows;
+        const cellW = from.img.naturalWidth / from.columns, cellH = from.img.naturalHeight / from.rows;
+        const w = cellW * frame[2], h = cellH * frame[3];
         const edge = 3; // Clear of the lines between cells
         const s = max(box.w / (w - edge * 2), box.h / (h - edge * 2));
         const wide = box.w / s, tall = box.h / s;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(from.img, art[1] % from.columns * w + (w - wide) / 2, floor(art[1] / from.columns) * h + edge + (h - edge * 2 - tall) * (PICTURE_FOCUS[art.join()] ?? 0.15),
+        ctx.drawImage(from.img, (art[1] % from.columns + frame[0]) * cellW + (w - wide) / 2,
+            (floor(art[1] / from.columns) + frame[1]) * cellH + edge + (h - edge * 2 - tall) * (frame[3] < 1 ? 0.5 : PICTURE_FOCUS[art.join()] ?? 0.15),
             wide, tall, box.x, box.y, box.w, box.h);
+        const size = min(box.h * 1.05, box.w * 0.52); // Cut off by the lower edge, not standing on it
+        if (stand) drawPerson(by, { x: box.x, y: box.y + box.h - size * 0.94, w: size, h: size }, false, mood, since === null ? null : 'picture');
         if (streak && since !== null && meteorArt) {
             const along = reducedMotion.matches ? 0.5 : max(0, since) / 2200;
             const long = box.w * 0.3, s = long / 512;
@@ -9697,20 +9828,20 @@ function sceneLayout(choosing = false) {
     if (m.portrait) {
         const room = f.y - m.gap - m.pad;
         const w = min(width, room * 0.52 * 16 / 9), h = w * 9 / 16;
-        const textW = min(width - m.pad * 2, 620 * m.k), textH = min(room - h - m.gap * 2, 230 * m.k);
+        const textW = min(width - m.pad * 2, 620 * m.k), textH = min(room - h - m.gap * 2 - 6 * m.k, 136 * m.k);
         const pic = { x: (width - w) / 2, y: m.pad + (room - h - m.gap * 2 - textH) / 2, w, h };
         const skipW = f.w * (choosing ? 0.2 : 0.3);
         return { pic, words: { x: (width - textW) / 2, y: pic.y + h + m.gap * 2, w: textW, h: textH }, skip: { x: f.x, y: f.y, w: skipW, h: f.h },
             go: choosing ? { x: f.x + skipW + m.gap, y: f.y, w: f.w - skipW - m.gap, h: f.h } : { x: f.x + f.w * 0.54, y: f.y, w: f.w * 0.46, h: f.h },
             count: { x: f.x + f.w * 0.42, y: f.y + f.h / 2, w: f.w * 0.18 } };
     }
-    const wordsH = constrain(height * 0.23, 76, 96 * m.k);
+    const wordsH = constrain(height * 0.2, 74, 86 * m.k);
     const under = height - wordsH - m.pad * 1.5;
     const room = under - m.pad;
     const w = min(width, room * 16 / 9 / PICTURE_MIN), h = min(room, w * 9 / 16);
     const pic = { x: (width - w) / 2, y: m.pad + (room - h) / 2, w, h };
     const row = min(width - m.pad * 3, 1000 * m.k), x = (width - row) / 2;
-    const goW = choosing ? min(row * 0.45, 400 * m.k) : 132 * m.k;
+    const goW = choosing ? min(row * 0.45, 400 * m.k) : 112 * m.k;
     const go = { x: x + row - goW, y: height - m.pad - m.btn, w: goW, h: m.btn };
     const skipW = 84 * m.k;
     return { pic, words: { x, y: height - m.pad * 0.75 - wordsH, w: row - goW - m.pad * 2, h: wordsH }, go,
@@ -9729,46 +9860,66 @@ function drawSceneBars(shut, { pic } = sceneLayout()) {
 }
 
 // The picture, who speaks and what is said. seen: 0 to 1, how far it has come up, or gone
-function drawSceneCard({ cards, at, before, shownAt, asking }, seen = 1) {
+function drawSceneCard(shown, seen = 1) {
+    const { cards, at, before, shownAt, asking } = shown;
     const m = metrics();
-    const now = cards[at];
+    const now = shownCard(shown);
     const { pic, words, count } = sceneLayout(asking && at === cards.length - 1);
     const since = millis() - shownAt;
     const fresh = before && !reducedMotion.matches ? constrain(since / SCENE_TURN_MS, 0, 1) : 1;
-    const place = c => c.art ? c.art.join() : c.by;
-    if (before && fresh < 1 && place(before) !== place(now)) {
-        drawingContext.globalAlpha = seen;
-        drawScenePicture(before, pic, null, 0);
+    const look = c => [c.art ? c.art.join() : c.by, c.frame, c.stand].join();
+    const area = c => c.whole ? exhibitArea(pic) : pic; // Above the row of evidence
+    if (before && fresh < 1 && look(before) !== look(now)) {
+        drawingContext.globalAlpha = seen * (area(before) === pic && area(now) === pic ? 1 : 1 - fresh);
+        drawScenePicture(before, area(before), null, 0);
         drawingContext.globalAlpha = seen * fresh;
     } else drawingContext.globalAlpha = seen;
-    drawScenePicture(now, pic, since, 0);
+    drawScenePicture(now, area(now), since, 0);
 
-    let box = words;
+    // The panel stays while the cards turn, and waits with the words for a picture that is held
+    const held = now.hold ? reducedMotion.matches ? Number(wordsSince(shown) >= 0) : constrain(wordsSince(shown) / SCENE_TURN_MS, 0, 1) : 1;
+    const { pages, room, face } = scenePages(now, words);
+    const page = min(shown.page, pages.length - 1);
+    const turned = shown.pageAt && !reducedMotion.matches ? constrain((millis() - shown.pageAt) / SCENE_TURN_MS, 0, 1) : 1;
+    drawingContext.globalAlpha = seen * held;
+    drawSpeechPanel(words);
     if (now.by) {
-        const face = min(54 * m.k, words.h * (m.portrait ? 0.3 : 0.68)), nameH = m.portrait ? face : min(23 * m.k, words.h * 0.26);
-        const x = words.x + face + 9 * m.k, w = words.w - face - 9 * m.k;
-        drawingContext.globalAlpha = before && before.by === now.by ? seen : seen * fresh; // Only the expression changes
-        drawPerson(now.by, { x: words.x, y: words.y, w: face, h: face }, true, now.mood, 'card');
-        textFont(TITLE_FONT);
-        textStyle(NORMAL);
-        textAlign(LEFT, CENTER);
-        fill(...UI.brass);
-        fitText(CAST[now.by].title, x, words.y + nameH / 2, w, 19 * m.k, 11);
-        box = m.portrait ? { ...words, y: words.y + nameH + 6 * m.k, h: words.h - nameH - 6 * m.k } : { x, y: words.y + nameH, w, h: words.h - nameH };
+        drawingContext.globalAlpha = held * (before && before.by === now.by ? seen : seen * fresh); // Only the expression changes
+        drawPerson(now.by, face, true, now.mood, 'card');
+        drawSpeakerTag(CAST[now.by].title, room.x - 2 * m.k, words.y, room.w, 12.5 * m.k);
     }
-    drawingContext.globalAlpha = seen * fresh;
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    fill(...(now.by ? UI.ink : UI.soft));
-    fitParagraph(now.text, box, (m.portrait ? 18 : 17) * m.k, 11, LEFT, TOP);
+    drawingContext.globalAlpha = seen * held * fresh * turned;
+    drawSpeechWords(pages[page], room, 17 * m.k, SCENE_LEAST * m.k, !now.by);
+    if (pages.length > 1) { // One dot for each page
+        drawingContext.globalAlpha = seen * held;
+        pages.forEach((words_, i) => {
+            fill(...(i === page ? SPEECH.ink : SPEECH.edge), i === page ? 255 : 110);
+            circle(words.x + words.w - (8 + (pages.length - 1 - i) * 9) * m.k, words.y + words.h - 7 * m.k, 5 * m.k);
+        });
+    }
     if (!asking || at < cards.length - 1) {
         drawingContext.globalAlpha = seen;
+        textFont(UI_FONT);
+        textStyle(NORMAL);
         textAlign(CENTER, CENTER);
         fill(...UI.soft);
         fitText(`${at + 1} / ${cards.length}`, count.x, count.y, count.w, 14 * m.k);
     }
     drawingContext.globalAlpha = 1;
 }
+
+const SCENE_LEAST = 14; // As SPEECH_LEAST, for the words of a scene
+function scenePages({ by, text: said }, words) {
+    const { k } = metrics();
+    const size = by ? min(58 * k, words.h - 10 * k) : 0;
+    const face = { x: words.x + 6 * k, y: words.y + (words.h - size) / 2, w: size, h: size };
+    const left = by ? size + 6 * k : 0;
+    const room = speechRoom({ ...words, x: words.x + left, w: words.w - left }, !!by);
+    return { face, room, pages: speechPages(said, room, SCENE_LEAST * k) };
+}
+
+const exhibitRow = pic => ({ x: pic.x + metrics().pad, y: pic.y + pic.h - metrics().btn - metrics().gap, w: pic.w - metrics().pad * 2, h: metrics().btn });
+const exhibitArea = pic => ({ ...pic, h: exhibitRow(pic).y - metrics().gap / 2 - pic.y });
 
 // The screen a scene opens over, as it stood. None of it moves or can be pressed
 const BEHIND_SCENE = { growing: () => drawGrowingScreen(), shop: () => drawShop(), story: () => drawStoryScreen() };
@@ -9791,7 +9942,11 @@ function drawSceneScreen() {
     background(...UI.bg);
     buttons = [];
     const { cards, at, asking, replay, talk, dark, openedAt } = scene;
-    const last = at === cards.length - 1, choose = asking && last;
+    const last = at === cards.length - 1;
+    const { pic, words: panel } = sceneLayout(asking && last);
+    const pages = scenePages(shownCard(scene), panel).pages.length;
+    scene.page = min(scene.page, pages - 1);
+    const read = scene.page === pages - 1, choose = asking && last && read;
     const since = reducedMotion.matches ? Infinity : millis() - openedAt + (dark ? SCENE_BARS_MS : 0);
     const shut = eased(since / SCENE_BARS_MS);
     if (shut < 1) {
@@ -9803,7 +9958,7 @@ function drawSceneScreen() {
         drawSceneCard(scene, constrain((since - SCENE_BARS_MS) / SCENE_RISE_MS, 0, 1));
     }
 
-    const { skip, go } = sceneLayout(choose);
+    const { skip, go } = sceneLayout(asking && last);
     const slide = (1 - shut) * (height - go.y + 4); // The controls come in with the bars
     const quit = () => {
         playButtonSFX('close');
@@ -9815,11 +9970,27 @@ function drawSceneScreen() {
         const w = (go.w - m.gap) / 2;
         buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(go.x + i * (w + m.gap), go.y + slide, w, go.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
     } else {
-        buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last ? 'Done' : 'Next', () => {
-            if (last) return quit();
+        buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last && read ? 'Done' : 'Next', () => {
+            if (wordsSince(scene) < 0) { // Too soon to have read it: this brings up the words
+                scene.rushed = true;
+                return;
+            }
+            if (last && read) return quit();
             playButtonSFX('tab');
-            turnCard();
+            if (read) return turnCard();
+            Object.assign(scene, { page: scene.page + 1, pageAt: millis() });
+            if (asking && last && scene.page === pages - 1) focusId = 'scene-push'; // The answers take its place
         }, 'primary', 'scene-next'));
+    }
+    const { inspect } = cards[at];
+    if (inspect) {
+        const row = exhibitRow(pic), w = min(190 * m.k, (row.w - m.gap * (inspect.length - 1)) / inspect.length);
+        const left = row.x + (row.w - w * inspect.length - m.gap * (inspect.length - 1)) / 2;
+        buttons.push(...matchButtons(inspect.map(({ name }, i) => {
+            const btn = new Button(left + i * (w + m.gap), row.y + slide, w, row.h, name, () => lookAt(i), 'secondary', 'scene-look-' + i);
+            btn.selected = scene.exhibit === i;
+            return btn;
+        })));
     }
     if (shut < 1) { // Only for show until they are in place
         for (let btn of buttons) btn.display();
@@ -9888,6 +10059,91 @@ function leaveTalk() {
     storyLine = storyPart = 0;
 }
 
+// --- Speech ---
+// Everybody is heard the same way, in the field, in a dialog and in a scene: what is said stands on an
+// ivory panel, with a wooden tag on its upper edge for who says it. Where they stand beside it, it has a
+// short tail towards them. A line that would have to be set too small is turned over in pages.
+const SPEECH = { paper: [250, 242, 222], edge: [134, 102, 64], ink: [46, 29, 15], soft: [88, 62, 38] };
+const SPEECH_LEAST = 13; // The smallest a line is set in a speech panel, before it is given another page
+
+// tail: { side: 'left' or 'top', at: how far along that side, size } or null
+function drawSpeechPanel(r, tail = null) {
+    const ctx = drawingContext, corner = min(10, r.h / 3);
+    const points = tail && (tail.side === 'left' ? [[r.x + 2, tail.at - tail.size * 0.55], [r.x - tail.size, tail.at], [r.x + 2, tail.at + tail.size * 0.55]]
+        : [[tail.at - tail.size * 0.55, r.y + 2], [tail.at, r.y - tail.size], [tail.at + tail.size * 0.55, r.y + 2]]);
+    const flag = () => {
+        ctx.beginPath();
+        points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    };
+    push();
+    fill(...SPEECH.paper);
+    stroke(...SPEECH.edge);
+    strokeWeight(1.5);
+    strokeJoin(ROUND);
+    if (tail) {
+        flag();
+        ctx.fill();
+        ctx.stroke();
+    }
+    rect(r.x, r.y, r.w, r.h, corner);
+    noStroke();
+    const alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * 0.45; // Clean paper: what is written matters more than the grain
+    drawSurface(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, corner, SPEECH.paper, 'kraft');
+    ctx.globalAlpha = alpha;
+    if (tail) { // Nothing between the tail and the panel
+        fill(...SPEECH.paper);
+        flag();
+        ctx.fill();
+    }
+    pop();
+}
+
+// Its left edge at x, or its middle with centred. Returns its width.
+function drawSpeakerTag(label, x, y, maxW, size, centred = false) {
+    push();
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textSize(size);
+    const w = min(maxW, wordsWidth(label) + size * 1.3), h = size * 1.45, left = centred ? x - w / 2 : x;
+    noStroke();
+    drawSurface(left, y - h / 2, w, h, 4, UI.walnut, 'walnut');
+    noFill();
+    stroke(...UI.brass);
+    strokeWeight(1);
+    rect(left, y - h / 2, w, h, 4);
+    noStroke();
+    fill(...UI.brass);
+    textAlign(CENTER, CENTER);
+    fitText(label, left + w / 2, y + 0.5, w - size * 0.7, size, 7);
+    pop();
+    return w;
+}
+
+// The part of a panel its words have, under a tag or not
+function speechRoom(r, tagged = true) {
+    const { k } = metrics(), top = (tagged ? 11 : 6) * k;
+    return { x: r.x + 10 * k, y: r.y + top, w: r.w - 20 * k, h: r.h - top - 5 * k };
+}
+
+function speechPages(words, room, least = SPEECH_LEAST * metrics().k) {
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    const pages = stripParts(words, room, least);
+    pop();
+    return pages;
+}
+
+function drawSpeechWords(words, room, size, least = SPEECH_LEAST * metrics().k, narrated = false) {
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    fill(...(narrated ? SPEECH.soft : SPEECH.ink));
+    fitParagraph(words, room, size, least, LEFT);
+    pop();
+}
+
 // --- The strip ---
 // What is on it: { key, lines, count, waits, tour }, or null. It makes way for what happens in the field.
 function storyStrip() {
@@ -9923,12 +10179,13 @@ function stripParts(words, box, size) {
     const fits = str => wrapWords(str, box.w).length * size * 1.25 <= box.h;
     if (fits(words)) return [words];
     const parts = [''];
+    const open = part => /[.?!”]$/.test(part) ? part : part + '…'; // There is more of this sentence
     for (let piece of words.split(/(?<=[.?!”]) /).flatMap(sentence => fits(sentence) ? [sentence] : sentence.split(' '))) {
         const last = parts[parts.length - 1], next = last ? `${last} ${piece}` : piece;
-        if (last && !fits(next)) parts.push(piece);
+        if (last && !fits(open(next))) parts.push(piece);
         else parts[parts.length - 1] = next;
     }
-    return parts;
+    return parts.map((part, i) => i < parts.length - 1 ? open(part) : part);
 }
 
 // inHeader: it stands in for the title of a menu, see drawHeader()
@@ -9940,22 +10197,30 @@ function drawStoryStrip(r, inHeader = false) {
     storyLine = min(storyLine, lines.length - 1);
     const slim = r.h < 60 * m.k;
     const inset = (slim ? 3 : 6) * m.k;
-    const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
     const { by, text: whole, mood } = spoken(lines[storyLine]);
-    const count = (waits ? 0 : 1) + (tour ? 1 : 0); // Of buttons
+    const name = tour ? `${CAST[by].name} • ${tour}` : CAST[by].name;
+    const tagSize = (slim ? 10 : 11) * m.k;
+    const side = slim ? 70 * m.k : min(r.h - inset * 2, 76 * m.k, r.w * 0.17); // What the speaker has
+    const face = min(side, r.h - inset * 2);
     const bw = 58 * m.k, gap = 5 * m.k;
     const bh = min(m.btn, slim ? r.h : r.h - 8);
     const stacked = m.portrait && r.h >= m.btn * 2 + gap + 8;
-    const colW = stacked ? bw : bw * count + gap * (count - 1);
-    const colH = stacked ? bh * count + gap * (count - 1) : bh;
-    const x = r.x + inset + face + 8 * m.k, w = r.x + r.w - inset - colW - 8 * m.k - x;
-    const nameH = (slim ? 11 : 16) * m.k;
-    const room = { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH };
-    push();
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    const parts = inHeader ? stripParts(whole, room, (slim ? 10.5 : 11) * m.k) : [whole];
-    pop();
+    const over = slim ? 0 : 6 * m.k; // The tag stands this far over the panel
+    const place = count => {
+        const colW = count === 0 ? 0 : stacked ? bw : bw * count + gap * (count - 1);
+        const x = r.x + inset + side + 9 * m.k;
+        const bubble = { x, y: r.y + inset + over, w: r.x + r.w - inset - colW - (count ? 7 * m.k : 0) - x, h: r.h - inset * 2 - over };
+        return { bubble, room: speechRoom(bubble, !slim), colW, count, colH: stacked ? bh * count + gap * (count - 1) : bh };
+    };
+    const least = (slim ? 11.5 : SPEECH_LEAST) * m.k;
+    let at = place((waits ? 0 : 1) + (tour ? 1 : 0));
+    let parts = speechPages(whole, at.room, least);
+    const turns = waits && parts.length > 1; // Nothing to go on to yet, but there is more to read
+    if (turns) {
+        at = place(at.count + 1);
+        parts = speechPages(whole, at.room, least);
+    }
+    const { bubble, room, colW, colH } = at;
     storyPart = min(storyPart, parts.length - 1);
     const words = parts[storyPart];
     const more = storyPart < parts.length - 1 || storyLine < lines.length - 1;
@@ -9964,10 +10229,27 @@ function drawStoryStrip(r, inHeader = false) {
     const fresh = reducedMotion.matches ? 1 : min(1, (millis() - storyShownAt.at) / 300);
 
     push();
-    drawBoard(r, 'walnut', fresh < 1 ? 'ink' : 'brass');
-    drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
+    noStroke();
+    fill(0, 0, 0, 90);
+    rect(r.x, r.y + 3, r.w, r.h, 10);
+    drawSurface(r.x, r.y, r.w, r.h, 10, UI.walnut, 'walnut');
+    noFill();
+    stroke(...(fresh < 1 ? UI.brass : UI.edge)); // It lights up for a moment when there is something new
+    strokeWeight(fresh < 1 ? 2 : 1.5);
+    rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 9);
+    noStroke();
+    const mouth = r.y + r.h * 0.56;
+    drawSpeechPanel(bubble, { side: 'left', at: mouth, size: 9 * m.k });
+    drawPerson(by, { x: r.x + inset + (side - face) / 2, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
+    if (slim) drawSpeakerTag(name, r.x + inset + side / 2, r.y + r.h - inset - tagSize * 0.6, side + 6 * m.k, tagSize, true);
+    else drawSpeakerTag(name, bubble.x + 8 * m.k, bubble.y + 2 * m.k, bubble.w - 16 * m.k, tagSize);
+    drawSpeechWords(words, room, 15 * m.k, least);
 
     const controls = [
+        ...(turns ? [['story-more', 'More', 'secondary', () => {
+            playButtonSFX('tab');
+            storyPart = (storyPart + 1) % parts.length;
+        }]] : []),
         ...(waits ? [] : [['story-next', more ? 'Next' : tour ? 'Next' : 'Got it', 'primary', () => {
             playButtonSFX();
             if (storyPart < parts.length - 1) storyPart++;
@@ -9986,14 +10268,6 @@ function drawStoryStrip(r, inHeader = false) {
         r.y + (r.h - colH) / 2 + (stacked ? i * (bh + gap) : 0), bw, bh, label, action, look, id));
     buttons.unshift(...made); // First for the keyboard
 
-    textFont(UI_FONT);
-    textStyle(BOLD);
-    textAlign(LEFT, CENTER);
-    fill(...UI.brass);
-    fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, (slim ? 11 : 12.5) * m.k);
-    textStyle(NORMAL);
-    fill(...UI.ink);
-    fitParagraph(words, room, 15 * m.k, inHeader ? 10.5 * m.k : 10, LEFT);
     pop();
 }
 
@@ -10012,7 +10286,7 @@ function markStoryTarget() {
 // --- The dialog ---
 // It is a modal, so the game waits behind it and nothing else can be pressed
 function openStoryDialog(talk, done) {
-    openModal({ title: 'Earl', text: '', story: { talk, lines: linesOf(talk), line: 0, asking: !!talk.ask, done } });
+    openModal({ title: 'Earl', text: '', story: { talk, lines: linesOf(talk), line: 0, page: 0, asking: !!talk.ask, done } });
     focusId = talk.ask && linesOf(talk).length === 1 ? 'story-push' : 'modal-cancel';
 }
 
@@ -10021,7 +10295,7 @@ function answerEarl(pushed) {
     player.story.choices[talk.id] = pushed ? 'push' : 'agree';
     if (pushed && !talk.plain) reachMilestone('challenge');
     playButtonSFX();
-    Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, asking: false });
+    Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, page: 0, asking: false });
     focusId = 'modal-cancel';
 }
 
@@ -10034,27 +10308,28 @@ function drawStoryDialog() {
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
     const { by, text: said, mood } = spoken(story.lines[story.line]);
-    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
+    const art = m.portrait ? { ...room, h: room.h * 0.5 } : { ...room, w: min(room.h, room.w * 0.36) };
+    const over = 10 * m.k, beside = 14 * m.k;
+    const bubble = m.portrait ? { ...room, y: room.y + art.h + beside, h: room.h - art.h - beside }
+        : { x: room.x + art.w + beside, y: room.y + over, w: room.w - art.w - beside, h: room.h - over };
+    const text = speechRoom(bubble), pages = speechPages(said, text, 14 * m.k);
+    story.page = min(story.page, pages.length - 1);
+    const read = story.page === pages.length - 1;
+    drawSpeechPanel(bubble, m.portrait ? { side: 'top', at: bubble.x + bubble.w * 0.68, size: 12 * m.k } : { side: 'left', at: bubble.y + bubble.h * 0.42, size: 12 * m.k });
     drawPerson(by, art, false, mood, 'dialog');
-    const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
-    const nameH = 26 * m.k;
-    textFont(TITLE_FONT);
-    textAlign(LEFT, CENTER);
-    fill(...UI.brass);
-    fitText(CAST[by].title, words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    fill(...UI.ink);
-    fitParagraph(said, { ...words, y: words.y + nameH, h: words.h - nameH }, 17 * m.k, 11, LEFT);
+    drawSpeakerTag(CAST[by].title, bubble.x + 10 * m.k, bubble.y, bubble.w - 20 * m.k, 13 * m.k);
+    drawSpeechWords(pages[story.page], text, 17 * m.k, 14 * m.k);
 
     const half = (area.w - m.gap) / 2;
-    buttons = story.asking && last ? [
+    buttons = story.asking && last && read ? [
         new Button(area.x, foot, half, btnH, story.talk.ask[0], () => answerEarl(true), 'primary', 'story-push'),
         new Button(area.x + half + m.gap, foot, half, btnH, story.talk.ask[1], () => answerEarl(false), 'primary', 'story-agree')
-    ] : [new Button(area.x + area.w - half, foot, half, btnH, last ? 'Got it' : 'Next', () => {
-        if (!last) {
+    ] : [new Button(area.x + area.w - half, foot, half, btnH, last && read ? 'Got it' : 'Next', () => {
+        if (!last || !read) {
             playButtonSFX();
-            story.line++;
+            if (read) Object.assign(story, { line: story.line + 1, page: 0 });
+            else story.page++;
+            if (story.asking && story.line === story.lines.length - 1) focusId = 'story-push'; // Or the same button again, if there is more
             return;
         }
         closeModal(modal.opener, 'close');
@@ -10100,6 +10375,7 @@ function loadStoryArt({ earl, warehouse, people, scenes, menu, icons, expression
     });
     for (const name in scenes) load(scenes[name].image, (cut, s, img) => {
         sceneArt[name] = { img, columns: scenes[name].columns, rows: scenes[name].rows };
+        if (name === 'epilogue') castArt.lin = { whole: cut(s * 0.7125, s * 0.3 * 0.9375, s * 0.125, s * 0.125, 272, 0.12), face: cut(s * 0.7125, s * 0.3 * 0.9375, s * 0.125, s * 0.125, 192, 0.12) };
         // The farmhand has no portrait, and is taken from the evening the hooks were empty
         if (name === 'prologue') castArt.hand = { whole: cut(s * 0.828, s * 0.306, s * 0.17, s * 0.17, 272, 0.06), face: cut(s * 0.83, s * 0.31, s * 0.135, s * 0.135, 192, 0.06) };
     });
@@ -11394,6 +11670,7 @@ function drawFrame() {
     updateDawn();
     updateContracts();
     updateCues();
+    updateSceneSounds();
     updateAmbience();
     updateMusic();
 
@@ -13531,6 +13808,137 @@ function afterDelivery(order, batch, grams) {
     };
 }
 
+// --- RESERVED STOCK ---
+// Grams of a batch can be kept for an order or a job: batch.held is [{ order: its id, grams }], and missing
+// when there is none. They are still in the batch, and still the player's: only a sale to anybody else
+// cannot have them. Reserving is never needed, and changes no price, deadline or favor.
+// trimHolds() is the one rule for what may stay reserved, and runs after everything that could change it:
+// a sale, an order that is filled or runs out, and loading. So a job taken again starts with nothing kept.
+const heldGrams = (batch, order = null) => (batch.held || []).reduce((sum, hold) => order === null || hold.order === order.id ? sum + hold.grams : sum, 0);
+// What of a batch can go to this order, or to the base buyer: all but what is kept for others
+const freeGrams = (batch, order = null) => max(0, batch.amount - heldGrams(batch) + (order ? heldGrams(batch, order) : 0));
+const ordersOf = owner => [...(owner.market || []), ...EVERY_PLUG.map(({ id }) => (id === GRAY.id ? owner.plugs.gray : owner.plugs.buyers[id]).job).filter(Boolean)];
+
+// Most grams of a batch that can still be reserved for an order, beside what is already
+function reserveRoom(order, batch, owner = player) {
+    if (!orderTakes(order, batch)) return 0;
+    const kept = owner.harvestedWeed.filter(other => heldGrams(other, order) > 0);
+    // Whatever is kept has to fit together, whichever of it is delivered first
+    if (order.kind === 'batch' && !kept.every(other => other.strain === batch.strain && abs(other.quality - batch.quality) <= BATCH_SPREAD)) return 0;
+    if (order.kind === 'variety') {
+        const strains = new Set([...Object.keys(gotOf(order).strains), ...kept.map(({ strain }) => strain)]);
+        if (!strains.has(batch.strain) && strains.size >= VARIETY) return 0;
+    }
+    const left = orderLeft(order, batch) - kept.reduce((sum, other) => order.kind !== 'variety' || other.strain === batch.strain ? sum + heldGrams(other, order) : sum, 0);
+    const spare = batch.amount - heldGrams(batch);
+    return max(0, spare <= left ? spare : floor(left));
+}
+
+function addHold(batch, order, grams) {
+    const held = batch.held || [], same = held.find(hold => hold.order === order.id);
+    if (same) same.grams += grams;
+    else batch.held = [...held, { order: order.id, grams }];
+}
+
+// Every reservation again from nothing, as far as it is still good. Returns the grams let go.
+function trimHolds(owner = player, day = today()) {
+    const wanted = owner.harvestedWeed.flatMap(batch => (batch.held || []).map(hold => ({ batch, ...hold })));
+    for (let batch of owner.harvestedWeed) delete batch.held;
+    let freed = 0;
+    for (let { batch, order: id, grams } of wanted) {
+        const order = ordersOf(owner).find(other => other.id === id && orderOpen(other, day));
+        const kept = order ? min(grams, reserveRoom(order, batch, owner)) : 0;
+        if (kept > 0) addHold(batch, order, kept);
+        freed += grams - kept;
+    }
+    return freed;
+}
+
+function savedHolds(held) {
+    const good = (Array.isArray(held) ? held : []).filter(hold => hold !== null && typeof hold === 'object' &&
+        (typeof hold.order === 'string' || Number.isSafeInteger(hold.order)) && Number.isFinite(hold.grams) && hold.grams > 0);
+    return good.length ? { held: good.map(({ order, grams }) => ({ order, grams })) } : {};
+}
+
+const orderName = order => order.name || `${buyerName(order)}’s order`;
+const heldWords = batch => batch.held.length > 1 ? `${heldGrams(batch)}g reserved` : `${heldGrams(batch)}g for ${buyerName(ordersOf(player).find(({ id }) => id === batch.held[0].order))}`;
+
+// As much of a batch as the order still lacks
+function reserveBatch({ id, order }) {
+    const batch = batchOf(id), buyer = findOrder(order);
+    const grams = batch && buyer ? reserveRoom(buyer, batch) : 0;
+    const trouble = !batch ? 'That harvest has already been sold' : !buyer ? 'That order has ended'
+        : grams > 0 ? null : orderTakes(buyer, batch) ? `Nothing more of it can be reserved for ${buyerName(buyer)}` : `${buyerName(buyer)} wants: ${kindOf(buyer).wants(buyer)}`;
+    if (trouble) {
+        addNotification(trouble, 'error');
+        return false;
+    }
+    addHold(batch, buyer, grams);
+    actionDone('confirm');
+    addNotification(`[lock] ${grams}g of ${batch.strain} reserved for ${buyerName(buyer)}`, 'success');
+    checkpoint();
+    return true;
+}
+
+// order: whose grams to let go, or null for everybody's
+function releaseBatch({ id, order = null }) {
+    const batch = batchOf(id);
+    const gone = (batch && batch.held || []).filter(hold => order === null || hold.order === order);
+    if (!gone.length) return false;
+    batch.held = batch.held.filter(hold => !gone.includes(hold));
+    if (!batch.held.length) delete batch.held;
+    actionDone('confirm');
+    addNotification(`${gone.reduce((sum, { grams }) => sum + grams, 0)}g of ${batch.strain} released. Anybody can buy it`, 'success');
+    checkpoint();
+    return true;
+}
+
+// Why an order cannot have a batch, in a few words, or null when it can
+function whyNot(order, batch) {
+    const quality = floor(batch.quality), { first } = gotOf(order);
+    if (orderTakes(order, batch)) return freeGrams(batch, order) > 0 ? null : heldWords(batch);
+    if (order.kind === 'indoor' && batch.location !== 'indoor') return batch.location ? 'grown outdoors' : 'no record of where it grew';
+    if (order.kind === 'strain') return `not ${order.strain}`;
+    if (order.kind === 'frost') return 'not FROST+';
+    if (order.kind === 'value') return `base price ${money(batch.price)}, over ${money(order.cap)}`;
+    if (order.kind === 'variety') return strainGrams(order, batch.strain) > 0 ? 'has all it wants of it' : `has its ${VARIETY} strains`;
+    if (batch.quality < order.quality) return `${quality}%, needs ${order.quality}%`;
+    return batch.strain !== first.strain ? `not ${first.strain}` : `${quality}%, not within ${BATCH_SPREAD}% of ${floor(first.quality)}%`;
+}
+
+// What is in stock for an order, kept for it or for nobody: { grams, batches }
+function onHand(order) {
+    let batches = player.harvestedWeed.filter(batch => whyNot(order, batch) === null);
+    const sum = list => list.reduce((total, batch) => total + freeGrams(batch, order), 0);
+    if (order.kind === 'variety') { // No more of a strain than its part, and no more strains than it takes
+        const has = Object.keys(gotOf(order).strains);
+        const parts = [...new Set(batches.map(({ strain }) => strain))].map(strain => {
+            const list = batches.filter(batch => batch.strain === strain);
+            return { list, kept: list.some(batch => heldGrams(batch, order) > 0), old: has.includes(strain), grams: min(sum(list), orderLeft(order, list[0])) };
+        }).sort((a, b) => b.old - a.old || b.kept - a.kept || b.grams - a.grams);
+        const used = parts.slice(0, parts.filter(({ old }) => old).length + VARIETY - has.length);
+        return { grams: used.reduce((total, { grams }) => total + grams, 0), batches: used.flatMap(({ list }) => list) };
+    }
+    if (order.kind === 'batch' && !gotOf(order).first) { // The most that is alike
+        const kept = batches.filter(batch => heldGrams(batch, order) > 0);
+        batches = (kept.length ? kept : batches).map(one => batches.filter(other => other.strain === one.strain && abs(other.quality - one.quality) <= BATCH_SPREAD))
+            .sort((a, b) => sum(b) - sum(a))[0] || [];
+    }
+    return { grams: sum(batches), batches };
+}
+
+// How an order stands: what is delivered, what is in stock for it, and what has still to be grown
+function standing(order) {
+    const left = max(0, floor(order.left)), { grams, batches } = onHand(order);
+    const held = player.harvestedWeed.reduce((sum, batch) => sum + heldGrams(batch, order), 0);
+    const short = max(0, ceil(left - grams));
+    // The batch that comes closest, when there is not enough
+    const rank = batch => (order.kind === 'indoor' && batch.location !== 'indoor' ? 0 : 1000) + batch.quality;
+    const near = short > 0 && player.harvestedWeed.filter(batch => !batches.includes(batch)).sort((a, b) => rank(b) - rank(a))[0];
+    return { left, grams, held, short, got: round(order.size - order.left), batches: batches.length,
+        near: near ? `${near.strain}: ${whyNot(order, near) || 'does not match the rest'}` : null };
+}
+
 // Repeatable 0..1 numbers from text
 function textDice(text) {
     let state = 2166136261;
@@ -13594,7 +14002,9 @@ function refreshMarket() {
         orders.push(open || makeOrder(id, runId, player.unlockedStrains, beside && whoOf(beside), frostPlusStrains(player).length > 0));
     }
     player.market = orders.sort((a, b) => (a.id & 1) - (b.id & 1));
-    return changed;
+    const freed = trimHolds();
+    if (freed > 0) addNotification(`[lock] ${freed}g is no longer reserved: that order has closed`, 'info');
+    return changed || freed > 0;
 }
 
 // The orders in a save that are whole. Any other is made again.
@@ -13685,21 +14095,28 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
     const batch = batchOf(id);
     const all = batch && grams === batch.amount;
     const buyer = order === null ? null : findOrder(order);
+    const free = batch ? freeGrams(batch, buyer) : 0;
     const trouble = !batch ? 'That harvest has already been sold'
         : batch.amount !== amount || batch.price !== price ? 'That harvest has changed. Check it and try again'
-        : !all && !(Number.isInteger(grams) && grams > 0 && grams < batch.amount) ? 'Choose an amount you have in stock'
+        : !(grams > 0) || (!all && grams !== free && !(Number.isInteger(grams) && grams < batch.amount)) ? 'Choose an amount you have in stock'
         : order === null ? (premium ? 'Choose a buyer' : null)
         : !buyer ? `That order has ended. The base buyer pays ${money(price)}/g`
         : buyer.premium !== premium ? 'That offer has changed. Check it and try again'
         : !orderTakes(buyer, batch) ? `${buyerName(buyer)} wants: ${kindOf(buyer).wants(buyer)}`
-        : grams > orderLeft(buyer, batch) ? (orderLeft(buyer, batch) >= 1 ? `That order only has room for ${floor(orderLeft(buyer, batch))}g` : 'That order is already full') : null;
-    if (trouble) {
-        addNotification(trouble, 'error');
+        : grams > orderLeft(buyer, batch) ? (orderLeft(buyer, batch) >= 1 ? `That order only has room for ${floor(orderLeft(buyer, batch))}g` : 'That order is already full')
+        : null;
+    const kept = !trouble && grams > free ? `Only ${free}g can be sold: ${heldWords(batch)}. Release it first` : trouble;
+    if (kept) {
+        addNotification(kept, 'error');
         return false;
     }
     const payout = grams * (batch.price + premium);
     if (all) player.harvestedWeed = player.harvestedWeed.filter(other => other !== batch);
-    else batch.amount -= grams;
+    else {
+        batch.amount -= grams;
+        const own = buyer && (batch.held || []).find(hold => hold.order === buyer.id); // What was kept for this buyer goes first
+        if (own) own.grams = max(0, own.grams - grams);
+    }
     const open = !!buyer && !orderDone(buyer);
     if (buyer) Object.assign(buyer, afterDelivery(buyer, batch, grams));
     const part = open && orderDone(buyer); // All that it asked for so far
@@ -13716,6 +14133,8 @@ function sellBatch({ id, grams, amount, price, order = null, premium = 0 }) {
         if (filled) storyDid('reliable');
         if (buyer.kind === 'grade' || buyer.kind === 'indoor') storyDid('quality');
     }
+    const freed = trimHolds();
+    if (freed > 0) news.push(`[lock] ${freed}g more was reserved than is wanted now. It is released`);
     if (!STARTER_STRAINS.includes(batch.strain)) storyDid('rare');
     player.money += payout;
     actionDone('sale');
@@ -13894,7 +14313,7 @@ function drawBatch(batch, r, order) {
     }
     fill(...UI.soft);
     fitText(`${batch.location ? `[${batch.location}] ${batch.location === 'indoor' ? 'Indoor' : 'Outdoor'} • ` : ''}Quality ${floor(batch.quality)}%`, left, y, x + w - left, size);
-    fitText(`${batch.amount}g at ${money(batch.price)}${order ? ` ${bonus(order).replace(/^./, '$& ')}` : ''}/g`, x, y + lineH, w, size);
+    fitText(`${batch.amount}g${batch.held ? ` (${heldWords(batch)})` : ''} at ${money(batch.price)}${order ? ` ${bonus(order).replace(/^./, '$& ')}` : ''}/g`, x, y + lineH, w, size);
 }
 
 // The buyers, then the harvest at what the picked buyer pays for it: side by side in landscape
@@ -13937,7 +14356,8 @@ function drawBuyer(order, r) {
     const id = order ? order.id : null;
     const picked = marketBuyer === id;
     const full = order && orderDone(order);
-    const fits = order ? player.harvestedWeed.filter(batch => orderTakes(order, batch)).length : 0;
+    const fits = order ? player.harvestedWeed.filter(batch => whyNot(order, batch) === null).length : 0;
+    const held = order ? player.harvestedWeed.reduce((sum, batch) => sum + heldGrams(batch, order), 0) : 0;
     const inset = 8 * m.k;
     let x = r.x + inset, w = r.w - inset * 2;
     push();
@@ -13977,7 +14397,7 @@ function drawBuyer(order, r) {
             fill(...UI.ink);
             if (tight) drawStat(wants, full ? '[done] full' : fits ? `[check] ${fits} fit${fits === 1 ? 's' : ''}` : '[cross] none fit', wx, y(1), ww, size);
             else fitText(wants, wx, y(1), ww, size);
-            if (!terse) drawStat(full ? '[done] Order full' : `[order] ${progressOf(order)}`, daysLeft(order), x, y(2), w, size);
+            if (!terse) drawStat(full ? '[done] Order full' : `[order] ${progressOf(order)}${held > 0 ? `, ${held}g reserved` : ''}`, daysLeft(order), x, y(2), w, size);
         }
         if (order && !tight) {
             textStyle(BOLD);
@@ -14001,9 +14421,9 @@ function drawSellList(area) {
     const m = metrics();
     const order = marketBuyer === null ? null : findOrder(marketBuyer);
     const stock = [...player.harvestedWeed];
-    if (order) stock.sort((a, b) => orderTakes(order, b) - orderTakes(order, a)); // What fits comes first
+    if (order) stock.sort((a, b) => !whyNot(order, b) - !whyNot(order, a)); // What fits comes first
     const ended = marketBuyer !== null && !order;
-    const grid = gridLayout(area, stock.length, min(265 * m.k, area.w), 103 * m.k, 460 * m.k, 130 * m.k);
+    const grid = gridLayout(area, stock.length, min((order || stock.some(({ held }) => held) ? 310 : 265) * m.k, area.w), 103 * m.k, 460 * m.k, 130 * m.k); // Wider with a third button
     const { page, items } = pageOf('store-sell', stock.length, grid);
     if (!stock.length) {
         fill(...UI.ink);
@@ -14014,28 +14434,37 @@ function drawSellList(area) {
         const batch = stock[index];
         const { id, amount, price } = batch;
         const btnY = r.y + r.h - m.btn - 5;
-        const w = (r.w - inset * 2 - m.gap) / 2;
         const takes = order && orderTakes(order, batch);
-        const room = !order ? amount : takes ? orderRoom(order, batch) : 0;
-        const sale = { id, amount, price, ...(order ? { order: order.id, premium: order.premium, room } : {}) };
+        const free = freeGrams(batch, order);
+        const room = !order ? free : takes ? min(free, orderRoom(order, batch)) : 0;
+        const sale = { id, amount, price, room, ...(order ? { order: order.id, premium: order.premium } : {}) };
         drawCard(r);
         drawBatch(batch, { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: btnY - r.y - 8 }, takes ? order : null);
-        const why = ended ? (typeof marketBuyer === 'string' ? '[done] Job closed. Pick a buyer' : '[recent] Order ended. Pick a buyer') : order && !takes ? '[cross] Not what this buyer wants' : order && room <= 0 ? '[order] Order full' : '';
-        if (why) {
-            const btn = new Button(r.x + inset, btnY, r.w - inset * 2, m.btn, why, () => {}, 'secondary', 'sell-' + id);
-            btn.enabled = false;
-            buttons.push(btn);
-            continue;
+        // Kept for the buyer picked, or for anybody when that is why there is nothing to sell
+        const mine = order ? heldGrams(batch, order) : heldGrams(batch);
+        const release = mine > 0 ? [`[cross] Release ${mine}g`, { id, order: order && order.id }] : free <= 0 && batch.held ? [`[cross] Release: ${heldWords(batch)}`, { id }] : null;
+        const why = ended ? (typeof marketBuyer === 'string' ? '[done] Job closed. Pick a buyer' : '[recent] Order ended. Pick a buyer') : order && !takes ? `[cross] No: ${whyNot(order, batch)}`
+            : order && room <= 0 && free > 0 ? '[order] Order full' : '';
+        const row = [];
+        const add = (label, action, look, key) => {
+            row.push(new Button(0, btnY, 0, m.btn, label, action, look, key));
+            return row[row.length - 1];
+        };
+        if (why) add(why, () => {}, 'secondary', 'sell-' + id).enabled = false;
+        else {
+            if (room > 0) add('[part] Sell part', () => {
+                playButtonSFX();
+                saleDraft = { ...sale, grams: ceil(room / 2) };
+            }, 'secondary', 'part-' + id).enabled = room > 1;
+            const more = order ? reserveRoom(order, batch) : 0;
+            if (release) add(release[0], () => releaseBatch(release[1]), 'secondary', 'hold-' + id);
+            else if (more > 0) add(`[lock] Reserve ${more}g`, () => reserveBatch({ id, order: order.id }), 'secondary', 'hold-' + id);
+            if (room > 0) add(`[sell] Sell ${room < amount ? `${room}g` : 'all'} ${money(room * (price + (order ? order.premium : 0)))}`,
+                () => sellBatch({ ...sale, grams: room }), 'primary', 'sell-' + id);
         }
-        const part = new Button(r.x + inset, btnY, w, m.btn, '[part] Sell part', () => {
-            playButtonSFX();
-            saleDraft = { ...sale, grams: ceil(room / 2) };
-        }, 'secondary', 'part-' + id);
-        part.enabled = room > 1;
-        const all = new Button(r.x + inset + w + m.gap, btnY, w, m.btn,
-            `[sell] Sell ${room < amount ? `${room}g` : 'all'} ${money(room * (price + (order ? order.premium : 0)))}`,
-            () => sellBatch({ ...sale, grams: room }), 'primary', 'sell-' + id);
-        buttons.push(...matchButtons([part, all]));
+        const w = (r.w - inset * 2 - m.gap * (row.length - 1)) / row.length;
+        row.forEach((btn, i) => Object.assign(btn, { x: r.x + inset + i * (w + m.gap), w }));
+        buttons.push(...(why ? row : matchButtons(row)));
     }
     drawStoreFooter(grid, page);
 }
@@ -14059,10 +14488,12 @@ function drawSaleDraft(area) {
     const pick = m.portrait ? { ...info, y: info.y + halfH + inset } : { ...info, x: info.x + halfW + inset };
 
     const batchH = min(66 * m.k, info.h * 0.42);
-    drawBatch(batchOf(draft.id), { ...info, h: batchH }, order);
+    const batch = batchOf(draft.id);
+    drawBatch(batch, { ...info, h: batchH }, order);
     const rows = [['Selling', `${draft.grams}g`],
         ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * abs(draft.premium))} ${draft.premium < 0 ? 'less' : 'extra'})` : '')],
         ['Left in stock', `${draft.amount - draft.grams}g`]];
+    if (freeGrams(batch, order) < batch.amount) rows.push(['Reserved', heldWords(batch)]); // Not draft.amount, which it may no longer have
     if (order) rows.push([buyerName(order), `${progressOf(order).toLowerCase()}, ${daysLeft(order)}`]);
     if (ended) rows.push(['Order', 'has ended']);
     const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
@@ -14630,12 +15061,12 @@ function drawSettingsMenu() {
 }
 
 // === FIELD JOURNAL ===
-// Four views of one run: the strain collection, the strain being worked towards, a lesson in growing
+// Five views of one run: what to do next, the strain collection, the strain being worked towards, a lesson in growing
 // a batch for the indoor buyer, and what has
 // happened. player.journal is { pin, indoor, log }: a strain name or null, the day the indoor goal was
 // reached or null, and the latest events, newest first. Only what was really recorded is in the log; nothing is made up for older saves.
 const JOURNAL_LIMIT = 30;
-let journalView = 'collection'; // 'collection', 'tracked', 'indoor' or 'activity'
+let journalView = 'next'; // 'next' (not from the title: see drawStrainListMenu()), 'collection', 'tracked', 'indoor' or 'activity'
 let strainTab = 'all'; // 'all', 'unlocked', 'locked' or 'frost'
 
 // event: { kind: 'cross', strain, parents, isNew }, { kind: 'frost', strain }, { kind: 'indoor', strain, quality },
@@ -14866,14 +15297,17 @@ function drawStrainListMenu() {
     const m = metrics();
     const fromTitle = previousGameState === 'titleScreen'; // Then it shows the saved game, and only to read
     const owner = (fromTitle && titleSavedPlayer) || player;
+    const view = fromTitle && journalView === 'next' ? 'collection' : journalView;
     const secrets = secretsFound(owner).length;
-    const area = drawHeader('Field Journal', !fromTitle && meteorWaits() ? '[goal] Objective: see what came down beyond the fence' : `Discovered: ${rosterFound(owner).length} / ${ROSTER.length}${secrets ? ` + ${secrets} secret` : ''}`);
+    const area = drawHeader('Field Journal', view === 'next' ? `Day ${today()} • [cash] ${money(player.money)}` : !fromTitle && meteorWaits() ? '[goal] Objective: see what came down beyond the fence' : `Discovered: ${rosterFound(owner).length} / ${ROSTER.length}${secrets ? ` + ${secrets} secret` : ''}`);
     const used = drawTabs(area.y, [
-        { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: '[goal] Tracked Strain' }, { id: 'indoor', label: '[quality] Indoor Goal' }, { id: 'activity', label: '[recent] Recent Activity' }
-    ], journalView, id => { journalView = id; });
+        ...(fromTitle ? [] : [{ id: 'next', label: '[next] Next Move' }]),
+        { id: 'collection', label: '[journal] Collection' }, { id: 'tracked', label: fromTitle ? '[goal] Tracked Strain' : '[goal] Tracked' },
+        { id: 'indoor', label: fromTitle ? '[quality] Indoor Goal' : '[quality] Indoor' }, { id: 'activity', label: fromTitle ? '[recent] Recent Activity' : '[recent] Activity' }
+    ], view, id => { journalView = id; });
     area.y += used;
     area.h -= used + m.btn + m.gap;
-    ({ collection: drawCollection, tracked: drawTracked, indoor: drawIndoorGoal, activity: drawActivity })[journalView](area, owner, fromTitle);
+    ({ next: drawNextMove, collection: drawCollection, tracked: drawTracked, indoor: drawIndoorGoal, activity: drawActivity })[view](area, owner, fromTitle);
     pop();
 }
 
@@ -15086,6 +15520,200 @@ function drawGoalStep(box, steps, at, move) {
     });
 }
 
+// --- Next Move ---
+// The one thing worth doing now, and how every job stands. Worked out from the story, the buyers, the
+// orders and the stock each time it is drawn, so nothing of it is saved. It never names anybody the
+// player has not met. A move is { title, text, go, order, wait }: go is a key of MOVES, order the one to
+// pick in the Market, and wait says that only time will bring it on.
+const MOVES = {
+    field: { label: '[play] Back to the farm', run: () => { gameState = 'growing'; } },
+    plant: { label: '[plant] Plant a seed', run: () => { gameState = 'growing'; plantNewSeed(); } },
+    market: { label: '[sell] Open the Market', run: ({ order }) => {
+        openStore();
+        storeTab = 'sell';
+        marketBuyer = order ? order.id : null;
+        pageAnchors['store-sell'] = 0;
+    } },
+    plugs: { label: '[order] See The Plugs', run: () => { openStore(); storeTab = 'plugs'; } },
+    seeds: { label: '[seeds] Open Seed Store', run: () => { openStore(); storeTab = 'seeds'; } },
+    lab: { label: '[breed] Open the Lab', run: () => { clearLab(); gameState = 'hybridization'; } },
+    meteor: { label: '[meteor] Investigate', run: investigateMeteor }, // These two ask first, here
+    move: { label: '[indoor] Move indoors', run: requestMove }
+};
+
+// Jobs, and market orders that something has been kept for or delivered to. The soonest to end is first.
+const activeContracts = () => [...openJobs(), ...player.market.filter(order => orderOpen(order) && !orderDone(order) && (order.got || player.harvestedWeed.some(batch => heldGrams(batch, order) > 0)))]
+    .sort((a, b) => orderEnds(a) - orderEnds(b));
+
+// Towards a harvest. indoors: it has to be grown there.
+function growMove(indoors = false) {
+    const ripe = plants.find(plant => plant.stage === 'harvest');
+    if (ripe) return { go: 'field', title: 'Harvest what is ripe', text: `Your ${ripe.strain} is ready to cut.` };
+    if (indoors && growLocation !== 'indoor') return plants.length ? { go: 'field', title: 'Empty the trays, then move indoors', text: 'Plants cannot be moved. Harvest what you have first.' }
+        : { go: 'move', title: 'Move indoors', text: 'Every tray is empty, so you can move now.' };
+    if (plants.length < trayCount()) return player.inventory.seeds.length ? { go: 'plant', title: 'Plant a seed', text: 'There is an empty tray, and you have seeds for it.' }
+        : { go: 'seeds', title: 'Buy some seeds', text: 'There is an empty tray and nothing to put in it.' };
+    return { go: 'field', title: 'Look after your plants', text: 'Every tray is full. A plant’s health on the day you cut it is the quality you get.' };
+}
+
+// The campaign's next step, or null when it asks for nothing now. Before the invitation it waits for the jobs: see nextMoveNow().
+function storyMove() {
+    if (player.story.mode !== 'story') return null;
+    const wait = (title, text) => ({ go: 'field', title, text, wait: true });
+    if (!talked('carton')) return { go: 'market', title: 'Drop in at the Market', text: 'There is something on a counter there that you ought to see.' };
+    for (let [id, sales, before] of [['nina', 2, 'carton'], ['trent', 3, 'nina']]) {
+        if (talked(id)) continue;
+        const less = sales - stat('sales');
+        if (less > 0) return { ...(saleMove() || growMove()), title: 'Make a sale', text: `Buyers talk. After ${less} more sale${less > 1 ? 's' : ''}, somebody else may have seen that white box.` };
+        return daysSinceClue(before) > 0 ? { go: 'market', title: 'Ask about the white box', text: 'Somebody else at the Market has seen one.' }
+            : wait('Give it a day', 'Somebody else may have seen that white box. Look in at the Market tomorrow.');
+    }
+    if (!talked('rival')) return wait('Find out who sells at half price', 'The accounts agree. Spend a day or two in the field, and it will come together.');
+    const [next, ...more] = ['quality', 'reliable', 'rare'].filter(id => !reached(id));
+    if (next) {
+        const still = `Still to show Third Wave: ${more.length ? `${more.length + 1} things. Next, ` : ''}`;
+        const own = player.harvestedWeed.some(batch => !STARTER_STRAINS.includes(batch.strain) && freeGrams(batch) > 0);
+        const seed = player.inventory.seeds.some(({ strain }) => !STARTER_STRAINS.includes(strain));
+        const bred = player.unlockedStrains.some(name => !STARTER_STRAINS.includes(name));
+        return {
+            quality: { go: 'market', title: 'Show them quality', text: `${still}a sale to Darnell or Nina, of something they have asked for.` },
+            reliable: { go: 'market', title: 'Show them you deliver', text: `${still}a whole order, filled before it closes.` },
+            rare: { title: 'Show them something rare', text: `${still}a sale of a strain you bred yourself. ${own ? 'You have some in stock.' : seed ? 'You have the seed for it.' : bred ? 'The Seed Store has your strains.' : 'The Genetics Lab is where to start.'}`,
+                go: own ? 'market' : seed ? (plants.length < trayCount() ? 'plant' : 'field') : bred ? 'seeds' : 'lab' }
+        }[next];
+    }
+    if (!talked('rival-won')) return wait('Let word get round', 'All three are done: quality, a whole order, and a strain of your own. Give the town a few days, in the field.');
+    if (player.plugs.invite !== null && !talked('gray')) return wait('Keep an evening free', 'The town is won back, and whoever sent the invitation will have heard. Be in the field.');
+    const { done, job, missed } = player.plugs.gray;
+    if (talked('gray') && done === null && !job) return jobTrouble(GRAY) ? wait('Ask Mrs. Gray again tomorrow', `${GRAY.job.name} ran out. The offer stands.`)
+        : { go: 'plugs', title: 'Take Mrs. Gray’s order', text: `${missed !== null ? 'It ran out, and the offer stands. ' : ''}${GRAY.job.size}g at ${GRAY.job.quality}% or better, in ${GRAY.job.days} days.` };
+    if (done !== null && !talked('epilogue')) return wait('See Mrs. Gray off', 'Her order is filled. She is out in the lane.');
+    return null;
+}
+
+// Towards six loyal buyers. wait: nothing for it now.
+function buyerMove() {
+    const open = PLUGS.filter(({ id }) => plugOf(id).loyal === null);
+    const ask = open.find(plug => plugOf(plug.id).done === null && !jobTrouble(plug));
+    if (ask) return { go: 'plugs', title: `Ask ${CAST[ask.id].name} about a job`, text: `“${ask.job.name}” is ${CAST[ask.id].name}’s. Finishing it is how a buyer turns loyal. ${PLUGS.length - open.length} of ${PLUGS.length} are.` };
+    const order = player.market.find(o => orderOpen(o) && !orderDone(o) && open.some(({ id }) => id === whoOf(o)) && onHand(o).grams >= 1);
+    if (order) return { go: 'market', order, title: `Sell to ${buyerName(order)}`, text: `You have ${onHand(order).grams}g of what ${buyerName(order)} is asking for. Filling the whole order earns favor.` };
+    const stranger = open.find(({ id }) => plugOf(id).met === null);
+    if (stranger && player.market.some(o => orderOpen(o) && plugOf(whoOf(o)).met === null)) return { go: 'market', title: 'Meet a new buyer', text: 'Somebody you have not met has an order up in the Market.' };
+    return null;
+}
+
+function saleMove() {
+    const batch = player.harvestedWeed.find(other => freeGrams(other) > 0);
+    return batch ? { go: 'market', title: 'Sell your harvest', text: `You have ${freeGrams(batch)}g of ${batch.strain} that nobody has spoken for.` } : null;
+}
+
+// One batch settles what the rest has to be like, so a little of it is not worth sending early
+const worthSending = (order, { grams, short }) => grams >= 1 && (order.kind !== 'batch' || !!gotOf(order).first || short === 0);
+
+function nextMoveNow() {
+    if (player.story.step !== null) return { go: 'field', title: 'Finish Earl’s tour', text: 'He is waiting by the plants. It takes a few minutes, and Skip ends it.' };
+    if (meteorWaits()) return { go: 'meteor', title: 'See what came down', text: 'Something landed beyond the fence. It keeps, but it will not walk over here.' };
+    if (!stat('harvests') && !player.harvestedWeed.length) return growMove(); // Nobody can be sold anything yet
+    const jobs = activeContracts().map(order => ({ order, now: standing(order) }));
+    const ready = jobs.find(({ order, now }) => worthSending(order, now));
+    if (ready) {
+        const { order, now } = ready;
+        return { go: 'market', order, title: `Deliver to ${buyerName(order)}`, text: `${orderName(order)}: ${now.got}g of ${order.size}g delivered, and ${min(now.grams, now.left)}g more in stock that fits. ${now.short ? `After that, ${now.short}g still to grow` : 'That fills it'}. ${upper(daysLeft(order))}.` };
+    }
+    const story = storyMove(), invited = player.plugs.invite !== null;
+    if (story && invited && !talked('rival-won')) story.text = `The invitation waits until the town is won back. ${story.text}`;
+    if (story && (invited || story.go === 'market') && !(jobs.length && story.wait)) return story;
+    if (jobs.length) {
+        const [{ order, now }] = jobs, grow = growMove(order.kind === 'indoor');
+        return { ...grow, text: `${now.short}g still to grow for ${buyerName(order)}. ${kindOf(order).wants(order)}. ${upper(daysLeft(order))}. ${grow.text}` };
+    }
+    const buyer = buyerMove();
+    if (buyer) return buyer;
+    if (story && !story.wait) return story;
+    const later = story || (player.plugs.gray.done !== null && !jobTrouble(GRAY) ? { go: 'plugs', title: GRAY.again.name, text: 'Mrs. Gray takes more whenever you have it. There is no hurry.' } : null);
+    const sale = saleMove();
+    return sale || (plants.length < trayCount() || plants.some(({ stage }) => stage === 'harvest') ? growMove() : later || growMove());
+}
+const upper = text => text[0].toUpperCase() + text.slice(1);
+
+// Worked out again here, as in followGoal()
+function followNextMove() {
+    const move = nextMoveNow();
+    playButtonSFX(move.go === 'lab' ? 'lab' : undefined);
+    if (!['move', 'meteor'].includes(move.go)) {
+        previousGameState = 'paused';
+        gamePaused = false;
+    }
+    MOVES[move.go].run(move);
+}
+
+function drawNextMove(area) {
+    const m = metrics(), move = nextMoveNow(), jobs = activeContracts();
+    const inset = 10 * m.k;
+    const [left, right] = m.portrait ? [{ ...area, h: min(area.h * 0.32, 170 * m.k) }, { ...area, y: area.y + min(area.h * 0.32, 170 * m.k) + m.gap, h: area.h - min(area.h * 0.32, 170 * m.k) - m.gap }]
+        : [{ ...area, y: area.y + max(0, area.h - 220 * m.k) / 2, w: area.w * 0.4, h: min(area.h, 220 * m.k) }, { ...area, x: area.x + area.w * 0.4 + m.gap, w: area.w * 0.6 - m.gap }];
+    onPaper(() => {
+        drawCard(left, 'live');
+        const box = { x: left.x + inset, y: left.y + 6, w: left.w - inset * 2, h: left.h - 12 };
+        const titleH = min(40 * m.k, box.h * 0.32);
+        textAlign(LEFT, CENTER);
+        textStyle(BOLD);
+        fill(...UI.brass);
+        fitParagraph(move.title, { ...box, h: titleH }, 18 * m.k, 11, LEFT);
+        textStyle(NORMAL);
+        fill(...UI.ink);
+        fitParagraph(move.text, { ...box, y: box.y + titleH + 2, h: box.h - titleH - 2 }, 15 * m.k, 9, LEFT, TOP);
+    });
+    const grid = gridLayout(right, max(1, jobs.length), min(270 * m.k, right.w), 104 * m.k, 460 * m.k, 150 * m.k);
+    const { page, items } = pageOf('next', jobs.length, grid);
+    if (!jobs.length) {
+        fill(...UI.soft);
+        fitParagraph('No job is taken. What you owe a buyer, and what you have for it, is shown here.', { ...right, x: right.x + inset, w: right.w - inset * 2 }, 15 * m.k, 9);
+    }
+    for (let { index, cell } of items) drawContract(jobs[index], cell);
+    drawFooter(grid, page, 'next', { label: '[back] Back', action: () => {
+        playButtonSFX('close');
+        gameState = 'paused';
+    } }, { id: 'follow', label: MOVES[move.go].label, action: followNextMove });
+}
+
+// How one job or order stands. Pressing it opens the Market with its buyer picked.
+function drawContract(order, r) {
+    const m = metrics(), now = standing(order);
+    const inset = 8 * m.k;
+    onPaper(() => {
+        drawCard(r, now.short ? 'plain' : 'done');
+        const box = { x: r.x + inset, y: r.y + 4, w: r.w - inset * 2, h: r.h - 8 };
+        const rowH = box.h / 5, size = min(14 * m.k, rowH * 0.8), y = i => box.y + rowH * (i + 0.5);
+        const face = min(rowH * 1.9, 44 * m.k);
+        drawPerson(whoOf(order), { x: box.x, y: box.y + (rowH * 2 - face) / 2, w: face, h: face }, true);
+        const x = box.x + face + 6, w = box.w - face - 6, half = (box.w - 12 * m.k) / 2;
+        textStyle(BOLD);
+        drawStat(order.name ? `${buyerName(order)}: ${order.name}` : orderName(order), daysLeft(order), x, y(0), w, size);
+        textAlign(LEFT, CENTER);
+        textStyle(NORMAL);
+        fill(...UI.ink);
+        fitText(kindOf(order).wants(order), x, y(1), w, size);
+        drawStat('Delivered', `${now.got} of ${order.size}g`, box.x, y(2), half, size);
+        drawStat('Left', order.kind === 'variety' ? `${now.left}g, ${partsDone(order)}/${VARIETY} in` : `${now.left}g`, box.x + box.w - half, y(2), half, size);
+        drawStat('In stock, fits', `${now.grams}g`, box.x, y(3), half, size);
+        drawStat('Reserved', `${now.held}g`, box.x + box.w - half, y(3), half, size);
+        textAlign(LEFT, CENTER);
+        textStyle(BOLD);
+        fill(...(now.short ? UI.warn : UI.sage));
+        fitText(!now.short ? '[check] Enough in stock to fill it' : `[cross] ${now.short}g short${now.near ? `. ${now.near}` : ''}`, box.x, y(4), box.w, size);
+    });
+    const btn = new Button(r.x, r.y, r.w, r.h, '', () => {
+        playButtonSFX();
+        previousGameState = 'paused';
+        gamePaused = false;
+        MOVES.market.run({ order });
+    }, 'quiet', 'contract-' + order.id);
+    btn.ghost = true;
+    buttons.push(btn);
+}
+
 // --- The indoor goal ---
 // Grow a batch the indoor buyer takes, and sell it to them. Worked out like goalSteps(), from what
 // is owned and growing now; only the day it was reached is kept.
@@ -15095,7 +15723,7 @@ function indoorGoal(owner = player) {
     const live = owner === player;
     const order = [...(owner.market || []), owner.plugs.buyers.nina.job].find(o => o && o.kind === 'indoor' && o.left >= 1 && (!live || orderOpen(o))) || null;
     const want = order ? order.quality : INDOOR_GRADE;
-    const batch = owner.harvestedWeed.filter(b => b.location === 'indoor').sort((a, b) => b.quality - a.quality)[0] || null;
+    const batch = owner.harvestedWeed.filter(b => b.location === 'indoor').sort((a, b) => (freeGrams(b, order) > 0) - (freeGrams(a, order) > 0) || b.quality - a.quality)[0] || null;
     // The ripe plant that is good enough, or else the healthiest
     const rank = p => p.health + (p.stage === 'harvest' && p.health >= want ? 100 : 0);
     const plant = live && plants.filter(p => p.location === 'indoor' && p.gender === 'female').sort((a, b) => rank(b) - rank(a))[0] || null;
@@ -15114,6 +15742,7 @@ function indoorGoal(owner = player) {
 // What to do now: { text, to }. to: 'upgrades', 'market' or 'lab' when that is the place to go.
 function indoorMove({ order, want, batch, plant, stocked, over }) {
     if (over) return { to: 'lab', text: 'Goal reached. The same care earns more on a strain with a higher price: choose one to breed in the Genetics Lab.' };
+    if (stocked && freeGrams(batch, order) <= 0) return { text: `Your ${batch.strain} is good enough, and reserved: ${heldWords(batch)}. Release it in the Market to sell it to Nina.` };
     if (stocked) return order ? { to: 'market', text: `Sell your ${batch.strain} to Nina of Depot Street. She pays ${money(order.premium)} a gram over its price.` }
         : { text: `Keep your ${batch.strain}, ${floor(batch.quality)}% quality. Nina of Depot Street has no order open now. Another buyer comes every ${ORDER_EVERY} days.` };
     if (growLocation !== 'indoor') return { text: plants.length ? 'Harvest every tray, then move indoors from the pause menu.' : 'Move indoors from the pause menu, then plant there.' };

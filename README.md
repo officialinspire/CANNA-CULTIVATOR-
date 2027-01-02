@@ -166,7 +166,7 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 - **Milestones, under Story in the pause menu,** turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
 #### The campaign: Black Spruce Hollow
-Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash, seeds or anything else.
+Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash. When Mrs. Gray opens her folder you can look at the carton seal, the invoice and the van photo, or go straight on, seeds or anything else.
 
 Two bars close over the game, the picture comes up between them, and at the end they open on the same spot: the same plant selected, or the same Store tab. In a wide window the picture takes the whole width. It only changes, with a short crossfade, when the story moves somewhere else; another speaker or expression leaves it still. With reduced motion on, scenes and pictures change at once.
 
@@ -232,6 +232,10 @@ Hides every bar, label and message, and fills the window with the field or the b
   - Everyone who buys is an adult of 21 or more. In Story each of the six says hello once, one at most per visit. A kid who tries his luck at the gate is sent home
   - An order lasts 6 days and a new one opens every 3. Orders are saved with your game, so reloading or playing offline does not change them. Whatever an order does not take can still go to the base buyer
 
+  - Pick a buyer and **Reserve** keeps as much of a batch as that order or job still lacks. Nobody else can be sold those grams, and **Release** lets them go at any time. It is optional, and changes no price, deadline or favor
+  - A delivery uses the reserved grams first, and you can deliver in parts. When an order is filled, closes or runs out, whatever is still reserved for it is released into your stock. A job taken again starts with nothing reserved
+  - A batch that does not fit says why: its quality, where it grew, its strain, its base price, or that it does not match what was delivered first
+
   - Every harvest records where it grew, and moving later does not change that. Harvests from before this was recorded still sell to every buyer except Nina.
 
 #### The Plugs
@@ -280,9 +284,11 @@ Apart from June's large orders, a market order is for 40g to 120g. *One batch* m
 - A cross gives 2 to 5 seeds and adds the strain to your collection. All 37 strains can be bred from the three starters
 
 ### Field Journal (title or pause menu):
+- **Next Move** (from the pause menu): the one thing most worth doing now, with a button that takes you there. It follows the story, the buyers, your jobs and your stock. Once the invitation has come, it says what is still missing to win the town back
+  - Beside it is every job you have: how much is delivered, what is left, how much in stock fits, what is reserved, the days left, and what is wrong with the closest batch when there is not enough. Press one to open the Market for that buyer
 - **Collection**: all 37 strains, and a secret one once you have found it, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
-- **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
+- **Indoor Goal**: how to grow a batch that Nina will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
 - **Recent Activity**: your last 30 crosses, buyers turning loyal, first FROST+ harvests, the indoor goal, filled market orders, farm mishaps and anything that fell from the sky
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
@@ -396,7 +402,7 @@ If the game is open in two tabs, only the tab that saved last keeps saving. The 
 
 The game installs as an app and then opens without a connection. Choose **Install** on the title screen where the browser offers it. On iPhone and iPad tap **Share**, then **Add to Home Screen**; on a Mac in Safari choose **File → Add to Dock**. Apple gives an installed app storage of its own, so export your save first and import it there.
 
-The first visit downloads the whole game in the background, about 44 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
+The first visit downloads the whole game in the background, about 45 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
 
 Pictures and sounds come first and the long music last. If the download is cut off, it goes on from where it stopped, by itself or with **Retry download** in Save data. If the device runs out of room, the game says how much it needs. A file the browser has cleared is fetched again, and used only if it matches this version.
 
@@ -415,7 +421,7 @@ Players with the game installed get an update only when that list changes. `node
 
 ## 🔊 Sound and Vibration
 
-Music follows the game: one track for the title, one for the strain screens, the Genetics Lab, the Farm Store and the Harvest Market, and others for the field and barn by day and night, outdoor rain and outdoor frost or snow. Each scene of the story has a score of its own, which plays on through its cards and answers and hands back to the track you left. If a track cannot be loaded, the ambience plays alone. Tracks cross over in half a second once the next is ready, and pick up where they left off. In the field each is heard for at least 45 seconds, and changes slowly once new weather has lasted a few seconds, so it can lag behind a quick change, and a trip to the store brings back the one you left. It drops to a lower level while the game is paused. `assets/music/README.md` lists them.
+Music follows the game: one track for the title, one for the strain screens, the Genetics Lab, the Farm Store and the Harvest Market, and others for the field and barn by day and night, outdoor rain and outdoor frost or snow. Each scene of the story has a score of its own, which plays on through its cards and answers and hands back to the track you left. If a track cannot be loaded, the ambience plays alone. A few pictures have a quiet sound of their own: the carton, the warehouse fan, the pasture at night and the meteor, and Mrs. Gray's arrival. Tracks cross over in half a second once the next is ready, and pick up where they left off. In the field each is heard for at least 45 seconds, and changes slowly once new weather has lasted a few seconds, so it can lag behind a quick change, and a trip to the store brings back the one you left. It drops to a lower level while the game is paused. `assets/music/README.md` lists them.
 
 Outdoors you also hear the weather on screen: rain, blizzard wind in heavy snow, or a quiet field. Some sunrises bring songbirds, a dove, a breeze through the grass or, rarely, a distant rooster; many are quiet. **Settings** has separate volumes for music, sounds and ambience, and a vibration switch for devices that support it. Buttons have quiet sounds by meaning: a dry wooden tap, a lighter tick for tabs and pages, a muted one for Back and Cancel, a firm latch when something important goes through, and a soft electronic touch in the Genetics Lab. An action with a sound of its own plays only that: a pour for water, a scoop for N, dry granules for P and a liquid mix for K, a trigger and mist for spray, a filling tank for the reservoir, and a till for a sale or a finished job. A phone buzzes softly when there is a new order or job. An achievement has a warm chime, which waits for the payout that earned it. These choices are remembered on your device. `assets/audio/README.md` lists every sound and where it comes from.
 

@@ -49,7 +49,7 @@ const keysOf = name => {
     if (!keys.length) problems.push(`Found no entries in ${name} in index.js`);
     return keys;
 };
-const clips = ['CUES', 'DAWN_CUES', 'BARN_CUES', 'LOOPS'].flatMap(keysOf).map(name => `assets/audio/${name}.mp3`);
+const clips = ['CUES', 'DAWN_CUES', 'BARN_CUES', 'SCENE_SOUNDS', 'LOOPS'].flatMap(keysOf).map(name => `assets/audio/${name}.mp3`);
 for (const path of clips) if (!files.includes(path)) problems.push(`${path} is played but does not exist`);
 const pictures = new Map(JSON.parse(read(art[0])).strains.map(entry => [entry.id, entry]));
 for (const name of keysOf('strainDatabase')) {
