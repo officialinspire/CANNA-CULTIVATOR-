@@ -14488,11 +14488,12 @@ function drawSaleDraft(area) {
     const pick = m.portrait ? { ...info, y: info.y + halfH + inset } : { ...info, x: info.x + halfW + inset };
 
     const batchH = min(66 * m.k, info.h * 0.42);
-    drawBatch(batchOf(draft.id), { ...info, h: batchH }, order);
+    const batch = batchOf(draft.id);
+    drawBatch(batch, { ...info, h: batchH }, order);
     const rows = [['Selling', `${draft.grams}g`],
         ['You get', money(draft.grams * rate) + (order ? ` (${money(draft.grams * abs(draft.premium))} ${draft.premium < 0 ? 'less' : 'extra'})` : '')],
         ['Left in stock', `${draft.amount - draft.grams}g`]];
-    if (freeGrams(batchOf(draft.id), order) < draft.amount) rows.push(['Reserved', heldWords(batchOf(draft.id))]);
+    if (freeGrams(batch, order) < batch.amount) rows.push(['Reserved', heldWords(batch)]); // Not draft.amount, which it may no longer have
     if (order) rows.push([buyerName(order), `${progressOf(order).toLowerCase()}, ${daysLeft(order)}`]);
     if (ended) rows.push(['Order', 'has ended']);
     const rowH = min(30 * m.k, (info.h - batchH - 4) / rows.length);
