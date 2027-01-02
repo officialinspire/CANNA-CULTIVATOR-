@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = '8526a55d17';
+const VERSION = '4651283cd0';
 const PACK = {
     'assets/audio/achievement.mp3': ['ef1bcb5c6fefbd98f79a2132d35a271ed6c511f7f2f4c9b4400aee41c21b1a65', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
@@ -36,7 +36,7 @@ const PACK = {
     'assets/audio/tab.mp3': ['704440e65e20976f319cb264393d81b070be535c7da0a4d0a5a1c69c7112bdb2', 854],
     'assets/audio/water.mp3': ['16663c1e24b2b8bc673a59b8212157b7fbe6ff6c67229625d000cfd833ca1d72', 9030],
     'assets/canna-art/achievements/canna-achievements-atlas.webp': ['204c7cfbd014249f7641e225051bac7b7f75ea69a8880c15c814eb484ba10563', 356772],
-    'assets/canna-art/manifest.json': ['0c822e4bd78395cea377ce9ed8ae2970618ed47b33e586af399ef9faa2a5363b', 9376],
+    'assets/canna-art/manifest.json': ['4c730307bd3cd939a8b59320202715f879b66b767dc5e1cfb3b02f470ddd2329', 9543],
     'assets/canna-art/menu/canna-menu-farm.webp': ['55ac49c06ff612781495a08aacbe4b9471bd45dbcf4c808092efa9a14a860602', 184718],
     'assets/canna-art/plant/canna-plant-fx-atlas.webp': ['75d68bc7fef97f439f642aef6b0b4eab61329bc19655a7a958080b05182d1488', 171562],
     'assets/canna-art/story/black-spruce-prologue.webp': ['f192cf6e0fb1a455f9f1d280da04b21c2507cf21e74062d3b79b2d30adbfe43a', 396534],
@@ -140,6 +140,7 @@ const PACK = {
     'assets/canna-art/strains/white-widow-card.webp': ['d1c2e7430d5e912bec7e07fb2792c87d85004af585df1ed58f9f5a0c065ddc5c', 35598],
     'assets/canna-art/strains/zkittlez-badge.webp': ['449df7a0c5cd74f005441c203e5e1408095a98a226c51b5200f8465ba7b8abda', 7228],
     'assets/canna-art/strains/zkittlez-card.webp': ['05108fbaf631766fe8e5a2a472294980a9fed60e29f5cf2ab84c6ece2e9d9ae8', 36328],
+    'assets/canna-art/ui/rustic-surface-atlas.webp': ['10d5f3ec4601a618871a31a58ea2f24d763eabafb0365d3baf0bf38dc926f490', 168346],
     'assets/fonts/caprasimo.woff2': ['b1969861df075a84958e7085a04de23f57a2fb6872be63d15dfaad0963c181e5', 20888],
     'assets/fonts/figtree.woff2': ['4ba7d3d096695818fe0686be4f1e82c6b05134e18a22260336130335027462dd', 20156],
     'assets/icons/apple-touch-icon.png': ['9c6e3210379d5bb595cd9bf064ae19c4a30864b49b2f6f7930cf1b6be5998b69', 28915],
@@ -155,11 +156,11 @@ const PACK = {
     'assets/music/in-game-menus.mp3': ['077ca72a0c58012d05a968c38c25ba127e1d737c0a5763f3906e12a60f08b458', 4795230],
     'assets/music/main-menu.mp3': ['5c6b74b6e94ce9156e40348e9e6da7b47a9ede2fae5e59fd9f3eeb0a5ecf9e5f', 2133552],
     'assets/music/rain.mp3': ['2ba396efdd4b84a3bdd79e1d9d6d5303248cd559a3acd10c5db04c40ddecadda', 3229749],
-    'index.html': ['cfc8fedeb96a03e3105651173cc7495d6411e766e969d90377c708cbc51669c5', 3969],
-    'index.js': ['9becf68ab9b778391e6634a0132c9cb8f410ff1ba74d3bf02fd7e5aa3b34b7a2', 751739],
+    'index.html': ['b3b10b809a637d1cfd2a3838220114b61c6edf13b3a31dd872e6c9362c39d93c', 3969],
+    'index.js': ['d7fded2f2a5c12a85ac51298b58f7abf8b9bfb7933faedee05d5c8d43158f6ce', 765513],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
-    'manifest.webmanifest': ['53dcd66a4d891e6199429405f278708caa41d6b960ffeb8a51501bd514126781', 856],
-    'styles.css': ['c16bde91d91695ba584dc31a812b778c40f0788ef807b2368a00fff0b1cef3b4', 5897]
+    'manifest.webmanifest': ['b6e42b2d95284b3404a1058d2d6203290fb5e62a0cfced6cd716793a490bbd3a', 856],
+    'styles.css': ['4696d9edd0aa93ecd5184ca3287460434098d7cf9f16c1232afe0c9360191c8e', 5881]
 };
 // PACK END
 

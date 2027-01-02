@@ -6,6 +6,11 @@
     "height": 1080,
     "focusX": 0.675
   },
+  "ui": {
+    "atlas": "ui/rustic-surface-atlas.webp",
+    "cell": 512,
+    "materials": { "walnut": [0, 0], "spruce": [1, 0], "kraft": [0, 1], "board": [1, 1] }
+  },
   "story": {
     "earl": "story/earl-cornbread.webp",
     "warehouse": "story/third-wave-warehouse.webp",
