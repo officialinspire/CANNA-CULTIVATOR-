@@ -371,7 +371,7 @@ She says little, and lets the player look: the folder card has **Carton seal**, 
 
 | Picture | Speaker | Line |
 |---|---|---|
-| reveal 1 | *Narrator* | Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come. |
+| reveal 1 | *Narrator* | Earl kept an evening free. At sundown a dark wagon rolled up the lane, and there was no sound but the gravel. |
 | reveal 1 | Farmhand | Is that the buyer? |
 | reveal 2 | Mrs. Gray | Mr. Mercer. You still leave the door open. |
 | reveal 2 | Earl | Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely. |
@@ -399,7 +399,7 @@ She says little, and lets the player look: the folder card has **Carton seal**, 
 
 ### Epilogue
 
-Three pictures of its own, in `epilogue-cards.webp`: the wagon leaving under load, the warehouse at dawn with its lamps out, and a new order clipped over a full board. “That’s the first time I ever heard it” answers “nobody had heard it come”.
+Three pictures of its own, in `epilogue-cards.webp`: the wagon leaving under load, the warehouse at dawn with its lamps out, and a new order clipped over a full board. “That’s the first time I ever heard the engine” looks back to her first evening, when there was no sound but the gravel.
 
 | Picture | Speaker | Line |
 |---|---|---|
@@ -408,7 +408,7 @@ Three pictures of its own, in `epilogue-cards.webp`: the wagon leaving under loa
 | reveal 4 | Mrs. Gray | Talking, since noon. He kept very good notes. |
 | reveal 4 | Mrs. Gray | His warehouse goes dark tonight. So do two offices that never read a thing they signed. The rest of Third Wave will take me longer. |
 | epilogue 1 | *Narrator* | She left at sundown, with the wagon a good deal lower on its springs. |
-| epilogue 1 | Earl | That’s the first time I ever heard it. |
+| epilogue 1 | Earl | That’s the first time I ever heard the engine. |
 | epilogue 2 | *Narrator* | Friday came up cold behind the rail yard. No van, no violet light. All of the lamps were out. |
 | epilogue 3 | *Narrator* | The barn board filled up. Nobody in town has asked for a half-price box since, and somebody had clipped a new order over the last one. |
 | epilogue 3 | Earl | A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it. |

@@ -288,7 +288,7 @@ Apart from June's large orders, a market order is for 40g to 120g. *One batch* m
   - Beside it is every job you have: how much is delivered, what is left, how much in stock fits, what is reserved, the days left, and what is wrong with the closest batch when there is not enough. Press one to open the Market for that buyer
 - **Collection**: all 37 strains, and a secret one once you have found it, filtered by discovered, undiscovered or FROST+ documented. Tap an undiscovered strain to pin it as your goal
 - **Tracked Strain**: every step from what you have to the pinned strain. It shows the next strain to breed, the plants and seeds you have for each parent, whether they can breed now, and what is missing. It follows the same rules as the Genetics Lab, and a button takes you to the Lab or the Seed Store when that is the next move
-- **Indoor Goal**: how to grow a batch that Lamplight Co. will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
+- **Indoor Goal**: how to grow a batch that Nina will buy, step by step. It shows your best indoor plant, what is holding its quality back, and which upgrade would help next
 - **Recent Activity**: your last 30 crosses, buyers turning loyal, first FROST+ harvests, the indoor goal, filled market orders, farm mishaps and anything that fell from the sky
 - The pin and the activity are part of your save, so they work offline. An older save keeps the discoveries it can prove; its past activity was never recorded, so that list starts empty
 
@@ -402,7 +402,7 @@ If the game is open in two tabs, only the tab that saved last keeps saving. The 
 
 The game installs as an app and then opens without a connection. Choose **Install** on the title screen where the browser offers it. On iPhone and iPad tap **Share**, then **Add to Home Screen**; on a Mac in Safari choose **File → Add to Dock**. Apple gives an installed app storage of its own, so export your save first and import it there.
 
-The first visit downloads the whole game in the background, about 44 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
+The first visit downloads the whole game in the background, about 45 MB, most of it music. A message says **Offline ready** once every file has arrived and been checked, and **Settings → Save data** shows it at any time.
 
 Pictures and sounds come first and the long music last. If the download is cut off, it goes on from where it stopped, by itself or with **Retry download** in Save data. If the device runs out of room, the game says how much it needs. A file the browser has cleared is fetched again, and used only if it matches this version.
 

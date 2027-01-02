@@ -9324,7 +9324,7 @@ const SCENES = {
     ],
     // Third Wave is a made-up network. It is a name on paperwork and never a people: nobody in here says otherwise.
     gray: [
-        { ...card('reveal', 0, null, 'Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come.'), beats: [['gravel', 100], ['cardoor', 1350]], hold: 1200 },
+        { ...card('reveal', 0, null, 'Earl kept an evening free. At sundown a dark wagon rolled up the lane, and there was no sound but the gravel.'), beats: [['gravel', 100], ['cardoor', 1350]], hold: 1200 },
         card('reveal', 0, 'hand', 'Is that the buyer?', 'startled'),
         card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.', 'excited'),
         card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
@@ -9350,7 +9350,7 @@ const SCENES = {
         card('reveal', 3, 'gray', 'Talking, since noon. He kept very good notes.', 'bored'),
         card('reveal', 3, 'gray', 'His warehouse goes dark tonight. So do two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
         { ...card('epilogue', 0, null, 'She left at sundown, with the wagon a good deal lower on its springs.'), beats: [['gravel', 300]], hold: 900 },
-        card('epilogue', 0, 'earl', 'That’s the first time I ever heard it.', 'bored'),
+        card('epilogue', 0, 'earl', 'That’s the first time I ever heard the engine.', 'bored'),
         { ...card('epilogue', 1, null, 'Friday came up cold behind the rail yard. No van, no violet light. All of the lamps were out.'), hold: 700 },
         { ...card('epilogue', 2, null, 'The barn board filled up. Nobody in town has asked for a half-price box since, and somebody had clipped a new order over the last one.'), hold: 700 },
         card('epilogue', 2, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
@@ -9444,7 +9444,8 @@ const TOUR = [
         inStore: () => ['Supplies, seeds and upgrades are along the top. Market is where we get paid. Open it and sell that harvest.'],
         lines: () => ['You’ve still got a harvest to sell. Press Store, open Market, and sell it.'],
         otherwise: 'Nothing to sell just now. When there is, it goes through the Market tab in the Store.' },
-    { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant'],
+    { id: 'plant', does: 'plant', can: () => plants.length < trayCount() && player.inventory.seeds.length > 0, aim: () => ['plant', 'escape'], // Out of the Store first
+        inStore: () => ['That’s how we get paid. Now press Back. There’s an empty tray out there doing nothing.'],
         lines: () => ['An empty tray is a chair nobody’s sitting in. Press Plant and choose a seed.'],
         otherwise: 'When a tray is free and you’ve got a seed, press Plant. An empty tray earns nothing.' },
     { id: 'bye', lines: () => ['That’s the tour. Nobody’s grading your handwriting. I’ll holler when something’s worth hollering about, and you can hear this again from Story in the Pause menu.'] }
