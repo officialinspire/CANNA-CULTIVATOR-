@@ -166,7 +166,7 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 - **Milestones, under Story in the pause menu,** turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
 #### The campaign: Black Spruce Hollow
-Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash, seeds or anything else.
+Story is told in chapters, by full-screen scenes with a picture, whoever is speaking, and **Next** and **Skip**. The game waits while a scene plays. Skipping one counts the same as sitting through it: nothing is lost, and a scene never gives cash. When Mrs. Gray opens her folder you can look at the carton seal, the invoice and the van photo, or go straight on, seeds or anything else.
 
 Two bars close over the game, the picture comes up between them, and at the end they open on the same spot: the same plant selected, or the same Store tab. In a wide window the picture takes the whole width. It only changes, with a short crossfade, when the story moves somewhere else; another speaker or expression leaves it still. With reduced motion on, scenes and pictures change at once.
 

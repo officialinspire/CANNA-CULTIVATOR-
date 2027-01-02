@@ -20,7 +20,7 @@ Every clip here was made for this game by `make-clips.py`, from noise and sine w
 | `vent.mp3` (loop) | Story: inside the Third Wave warehouse, a big wall fan |
 | `crickets.mp3` (loop) | Story: the cow pasture at night, until the cow looks up |
 | `impact.mp3` | Story: the meteor comes down past the fence |
-| `gravel.mp3` | Story: Mrs. Gray's wagon rolls to a stop in the lane |
+| `gravel.mp3` | Story: Mrs. Gray's wagon rolls to a stop in the lane, and leaves it in the epilogue |
 | `cardoor.mp3` | Story: its door is shut |
 | `dossier.mp3` | Story: her folder lands on the table |
 | `ice.mp3` | A frost begins |

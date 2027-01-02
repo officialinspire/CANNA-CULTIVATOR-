@@ -41,7 +41,9 @@
       "prologue": { "image": "story/black-spruce-prologue.webp", "columns": 2, "rows": 2 },
       "carton": { "image": "story/half-price-box-cards.webp", "columns": 2, "rows": 2 },
       "meteor": { "image": "story/meteor-night-cards.webp", "columns": 2, "rows": 2 },
-      "reveal": { "image": "story/third-wave-reveal-cards.webp", "columns": 2, "rows": 2 }
+      "reveal": { "image": "story/third-wave-reveal-cards.webp", "columns": 2, "rows": 2 },
+      "epilogue": { "image": "story/epilogue-cards.webp", "columns": 2, "rows": 2 },
+      "evidence": { "image": "story/evidence-cards.webp", "columns": 3, "rows": 1 }
     },
     "menu": "story/black-spruce-story-menu.webp",
     "icons": {

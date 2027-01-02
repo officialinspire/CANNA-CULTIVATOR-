@@ -79,11 +79,11 @@ These are in the game, in `SCENES` in `index.js`. Change both together.
 
 Earl blames people he has not met. He is wrong every time and somebody says so, and he has to sit with it. What settles who is behind the boxes is the mark on them and three people who saw the man, never where anybody is from. The prologue and the empty hooks are played straight: no jokes on the cards about the camp or about losing the farm.
 
-Chapter 7 stays locked. Nobody in these scenes knows who is paying for the lamps.
+Nobody in the first six scenes knows who is paying for the lamps. Mrs. Gray does, in Who Pays for the Lamps.
 
 ### Score cues
 
-Each scene names the cue it wants, as `cue` in `STORY_TALKS`. `sceneCue()` gives it while the scene is up, a replay included. The cards that follow an answer keep the cue of the scene they belong to. No music is tied to them yet: a scene still has the music of the screen it opens over. Keep these ids as they are, whatever they end up playing.
+Each scene names the cue it wants, as `cue` in `STORY_TALKS`. `sceneCue()` gives it while the scene is up, a replay included. The cards that follow an answer keep the cue of the scene they belong to. `MUSIC` has the track for each. Keep these ids as they are, whatever they play.
 
 | Cue | Scene |
 |---|---|
@@ -167,8 +167,10 @@ A later visit to the Market, after 2 sales.
 | carton 3 | Nina | Same mark, see? There’s a van, every Friday. He wants the whole shelf, cash up front, or he drives on. |
 | carton 3 | Farmhand | Did he say who he was? |
 | carton 3 | Nina | He said “Friday.” |
-| carton 3 | Nina | I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty. |
-| carton 3 | Earl | No. I’d have taken it too. |
+| carton 3 | Nina | The June frost took out my grower. I had bare shelves, two people on payroll, and a landlord who doesn’t accept weather. |
+| carton 3 | Nina | So I took it. My lab tests everything I sell. I didn’t send them that, because I already knew. That’s the part I’m not proud of. |
+| carton 3 | Earl | Rent’s due whether or not my plants are pretty. I’d have taken it too. |
+| carton 3 | Nina | You’d have haggled. |
 
 ### 4. Same Box Twice: Trent
 
@@ -215,7 +217,7 @@ In the field, once all three accounts are in. Ends in an answer: “It’s one m
 
 ### 6. Back at the Gate
 
-After a quality sale, a whole order and a rare strain.
+After a quality sale, a whole order and a rare strain. Earl apologizes to Mrs. Lin to her face, and gets no joke in until she has let him off. She has no portrait yet: the rooster off her boxes stands for her.
 
 | Picture | Speaker | Line |
 |---|---|---|
@@ -223,8 +225,13 @@ After a quality sale, a whole order and a rare strain.
 | warehouse 1 | Crew member | Any lower, boss, and we’re paying them. |
 | warehouse 1 | Qiao | ...Then water something. |
 | prologue 2 | Earl | Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks. |
-| prologue 2 | Earl | Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology. |
-| prologue 4 | Earl | One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps. |
+| epilogue 4 | *Narrator* | That left one call to make. Main Street, after the lunch rush. Earl had a jar in one hand and his hat in the other. |
+| epilogue 4, him in front | Earl | Mrs. Lin, when those white boxes turned up I said they were yours. I didn’t ask anybody. I just said it, out loud, in a shop. |
+| epilogue 4 | Mrs. Lin | I heard. Marty is not a quiet man. |
+| epilogue 4, him in front | Earl | It was wrong, and it was rotten, and you’ve never been anything but good to me. I’m sorry. |
+| epilogue 4 | Mrs. Lin | All right, Earl. Next time, look for the rooster. Now sit. How is the knee? |
+| prologue 2 | Earl | She kept the jar and sent me home with soup. I’m not sure I came out ahead on the apology. |
+| evidence 3 | Earl | One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps. |
 
 ## The Plugs
 
@@ -360,23 +367,31 @@ Mrs. Gray is the returning CIA contact. Third Wave is a fictional international 
 
 ### Mrs. Gray
 
+She says little, and lets the player look: the folder card has **Carton seal**, **Invoice** and **Van photo** to press, in any order or not at all. The seal ties the three boxes together, the invoice has Qiao signing for what Third Wave paid, and the photo has him beside its van. The card after it says what that comes to, so **Next** and **Skip** lose nothing. Once she has gone, Earl and the farmhand are played straight. Nobody explains what the open door is for.
+
 | Picture | Speaker | Line |
 |---|---|---|
-| reveal 1 | Narrator | Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come. |
+| reveal 1 | *Narrator* | Earl kept an evening free. At sundown there was a dark wagon in the lane, and nobody had heard it come. |
 | reveal 1 | Farmhand | Is that the buyer? |
 | reveal 2 | Mrs. Gray | Mr. Mercer. You still leave the door open. |
 | reveal 2 | Earl | Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely. |
 | portrait | Mrs. Gray | I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later. |
-| reveal 3 | Mrs. Gray | Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network. |
-| reveal 3 | Mrs. Gray | It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page. |
-| reveal 3 | Mrs. Gray | He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry. |
+| reveal 3 | Mrs. Gray | Qiao Ren rents a warehouse. Somebody else pays for it. Don’t take my word. Look. |
+| Carton seal: carton 2 | *Narrator* | Three green waves in a ring, stamped inside the lid. The same as on Marty’s box, and Nina’s, and Trent’s. |
+| Invoice: evidence 1 | Mrs. Gray | Boxes, lamps, rent and the van. He signed for all of it, and Third Wave paid for all of it. He never had to turn a profit. |
+| Van photo: evidence 2 | Mrs. Gray | Friday, ten past five in the morning. That’s him, that’s his clipboard, and that’s their name on the van. |
+| reveal 3 | Mrs. Gray | None of it is his money. Third Wave is an international terrorist network. It washes cash through fronts like him, and your town was the laundry. |
 | reveal 4 | Farmhand | So every half-price box... |
 | reveal 4 | Mrs. Gray | Helped pay for something worse. Yes. |
 | portrait | Nina | I signed for those boxes. |
 | reveal 4 | Mrs. Gray | You also told these two about Fridays, Ms. Pike. That’s how we found the van. |
 | reveal 4 | Earl | And here I’d been thinking the man was just bad at math. |
-| reveal 4 | Mrs. Gray | The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again. |
-| reveal 4 | Mrs. Gray | So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market. |
+| reveal 4 | Mrs. Gray | The warehouse is my job. Yours is an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market. |
+| prologue 3 | *Narrator* | She went out the way she came in. For a while nobody touched the coffee. |
+| evidence 3 | Farmhand | She said you knew. About the CIA. |
+| evidence 3 | Earl | I knew. I liked it better when she was lonely. I figured that made two of us. |
+| evidence 3 | Farmhand | You want me to get the door? It’s cold out. |
+| evidence 3 | Earl | I know it is. Leave it a minute. |
 
 | When | Speaker | Line |
 |---|---|---|
@@ -384,13 +399,17 @@ Mrs. Gray is the returning CIA contact. Third Wave is a fictional international 
 
 ### Epilogue
 
+Three pictures of its own, in `epilogue-cards.webp`: the wagon leaving under load, the warehouse at dawn with its lamps out, and a new order clipped over a full board. “That’s the first time I ever heard it” answers “nobody had heard it come”.
+
 | Picture | Speaker | Line |
 |---|---|---|
-| reveal 1 | Narrator | The wagon was in the lane again at sundown. It left a good deal lower on its springs. |
 | reveal 2 | Mrs. Gray | It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work. |
-| reveal 3 | Mrs. Gray | The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer. |
 | reveal 4 | Farmhand | And Qiao? |
-| reveal 4 | Mrs. Gray | Talking. He kept very good notes. |
-| prologue 2 | Narrator | The hooks by the barn door filled up. Nobody in town has asked for a half-price box since. |
-| prologue 2 | Earl | A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it. |
-| prologue 2 | Earl | All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board. |
+| reveal 4 | Mrs. Gray | Talking, since noon. He kept very good notes. |
+| reveal 4 | Mrs. Gray | His warehouse goes dark tonight. So do two offices that never read a thing they signed. The rest of Third Wave will take me longer. |
+| epilogue 1 | *Narrator* | She left at sundown, with the wagon a good deal lower on its springs. |
+| epilogue 1 | Earl | That’s the first time I ever heard it. |
+| epilogue 2 | *Narrator* | Friday came up cold behind the rail yard. No van, no violet light. All of the lamps were out. |
+| epilogue 3 | *Narrator* | The barn board filled up. Nobody in town has asked for a half-price box since, and somebody had clipped a new order over the last one. |
+| epilogue 3 | Earl | A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it. |
+| epilogue 3 | Earl | All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board. |

@@ -7319,7 +7319,7 @@ function stopSceneSound(voice, ends = 0.05) {
 // Called every frame
 function updateSceneSounds() {
     const open = gameState === 'scene' && !document.hidden ? scene : null;
-    const { bed, beats = [] } = open ? open.cards[open.at] : {};
+    const { bed, beats = [] } = open ? shownCard(open) : {};
     const since = open ? millis() - open.shownAt : 0;
     for (let voice of sceneVoices) {
         const level = sceneSoundLevel(voice.name);
@@ -9165,6 +9165,7 @@ const CAST = {
     gray: { name: 'Mrs. Gray', title: 'Mrs. Gray', mark: 'G', fifth: 'concerned' },
     hand: { name: 'You', title: 'You, the farmhand', mark: 'You', fifth: 'startled' },
     june: { name: 'Grandma June', title: 'Grandma June, Frost Cellar', mark: 'J', fifth: 'unimpressed' },
+    lin: { name: 'Mrs. Lin', title: 'Mrs. Lin, Main Street', mark: 'ML' }, // No picture of her yet: the rooster off her boxes stands for her
     kid: { name: 'Kid at the gate', title: 'Kid at the gate, “41”', mark: '?', fifth: 'caught' }
 };
 const castArt = {}; // By who: { whole, face }, once loaded
@@ -9197,7 +9198,8 @@ const STORY_MILESTONES = [ // stat: of player.achievements, which has counted th
 
 // --- The campaign: Black Spruce Hollow ---
 // CUTSCENES: full-screen scenes, a card at a time. A card is { art: [picture, cell], by, text, mood }. by is
-// of CAST, or null for the narrator. mood: as for says(). Without art, whoever speaks is the picture. Keep a card under
+// of CAST, or null for the narrator. mood: as for says(). Without art, whoever speaks is the picture. frame, whole, stand: see
+// drawScenePicture(). inspect: pieces of evidence to look at, each a card with a name. Keep a card under
 // about 170 characters: it has to fit beside its picture in a short window.
 // Earl blames people he has not met. He is wrong each time, somebody says so, and what settles who it
 // was is the mark on the boxes and three people who saw the man. Keep it that way round.
@@ -9205,6 +9207,13 @@ const card = (art, cell, by, text, mood = 'normal') => ({ art: art && [art, cell
 const WHAT_WINS = [
     card('carton', 3, 'earl', 'He’s cheap. That’s the whole of the deal, and I ain’t going to race him down to it.', 'angry'),
     card('prologue', 3, 'earl', 'We win folks back three ways: quality, whole orders filled, and a strain he hasn’t got. I wrote it down under Milestones. Story, in the Pause menu.')
+];
+// What Mrs. Gray lays on the table. Each can be looked at, in any order or not at all: the card after it says
+// what it comes to. Together they tie the man, the boxes and the van to Third Wave.
+const EVIDENCE = [
+    { name: 'Carton seal', whole: true, frame: [0.26, 0, 0.48, 0.48], ...card('carton', 1, null, 'Three green waves in a ring, stamped inside the lid. The same as on Marty’s box, and Nina’s, and Trent’s.') },
+    { name: 'Invoice', whole: true, ...card('evidence', 0, 'gray', 'Boxes, lamps, rent and the van. He signed for all of it, and Third Wave paid for all of it. He never had to turn a profit.') },
+    { name: 'Van photo', whole: true, ...card('evidence', 1, 'gray', 'Friday, ten past five in the morning. That’s him, that’s his clipboard, and that’s their name on the van.') }
 ];
 const SCENES = {
     prologue: [
@@ -9249,8 +9258,10 @@ const SCENES = {
         card('carton', 2, 'nina', 'Same mark, see? There’s a van, every Friday. He wants the whole shelf, cash up front, or he drives on.'),
         card('carton', 2, 'hand', 'Did he say who he was?'),
         card('carton', 2, 'nina', 'He said “Friday.”', 'bored'),
-        card('carton', 2, 'nina', 'I took it. I’m not proud of it. Rent’s due on the first, whether or not your plants are pretty.', 'reluctant'),
-        card('carton', 2, 'earl', 'No. I’d have taken it too.', 'bored')
+        card('carton', 2, 'nina', 'The June frost took out my grower. I had bare shelves, two people on payroll, and a landlord who doesn’t accept weather.', 'reluctant'),
+        card('carton', 2, 'nina', 'So I took it. My lab tests everything I sell. I didn’t send them that, because I already knew. That’s the part I’m not proud of.', 'reluctant'),
+        card('carton', 2, 'earl', 'Rent’s due whether or not my plants are pretty. I’d have taken it too.', 'bored'),
+        card('carton', 2, 'nina', 'You’d have haggled.', 'bored')
     ],
     trent: [
         card(null, 0, 'trent', 'Half price, right? So I ran it. Then I ran it again. At that number he loses money on every single box.', 'confused'),
@@ -9282,8 +9293,14 @@ const SCENES = {
         { ...card('warehouse', 0, 'lamps', 'Any lower, boss, and we’re paying them.', 'alarmed'), bed: 'vent' },
         { ...card('warehouse', 0, 'qiao', '...Then water something.', 'bored'), bed: 'vent' },
         card('prologue', 1, 'earl', 'Hear that? No, me neither. Nobody’s asked me about his price all week. I had to go and buy hooks.', 'excited'),
-        card('prologue', 1, 'earl', 'Took Mrs. Lin a jar, by way of sorry. She gave me soup. I’m not sure I came out ahead on the apology.'),
-        card('prologue', 3, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
+        // He says it to her face, and does not get a joke in until she has let him off
+        card('epilogue', 3, null, 'That left one call to make. Main Street, after the lunch rush. Earl had a jar in one hand and his hat in the other.'),
+        { ...card('epilogue', 3, 'earl', 'Mrs. Lin, when those white boxes turned up I said they were yours. I didn’t ask anybody. I just said it, out loud, in a shop.', 'bored'), stand: true },
+        card('epilogue', 3, 'lin', 'I heard. Marty is not a quiet man.'),
+        { ...card('epilogue', 3, 'earl', 'It was wrong, and it was rotten, and you’ve never been anything but good to me. I’m sorry.', 'bored'), stand: true },
+        card('epilogue', 3, 'lin', 'All right, Earl. Next time, look for the rooster. Now sit. How is the knee?'),
+        card('prologue', 1, 'earl', 'She kept the jar and sent me home with soup. I’m not sure I came out ahead on the apology.'),
+        card('evidence', 2, 'earl', 'One thing bothers me. A man who sells at half price ought to be broke by now. Somebody’s paying for all those lamps.', 'bored')
     ],
     // Earl is out there on account of Sunny's question. The stone comes down by a seed he put in himself.
     meteorNight: [
@@ -9310,26 +9327,32 @@ const SCENES = {
         card('reveal', 1, 'gray', 'Mr. Mercer. You still leave the door open.', 'excited'),
         card('reveal', 1, 'earl', 'Mrs. Gray. She used to come by every fall for one jar, and ask me who else was buying. I figured she was lonely.'),
         card(null, 0, 'gray', 'I’m with the CIA. He knew that. I’m telling you, so that nobody has to act surprised later.'),
-        { ...card('reveal', 2, 'gray', 'Qiao Ren rents one warehouse. The money behind it isn’t his. It’s Third Wave’s, and Third Wave is an international terrorist network.'), beats: [['dossier', 120]], hold: 500 },
-        card('reveal', 2, 'gray', 'It works through front companies, and through officials who are paid not to read what they sign. Three green waves on every page.', 'angry'),
-        card('reveal', 2, 'gray', 'He never had to turn a profit. Dirty money went into those boxes and came out as sales. Your town was the laundry.', 'angry'),
+        { ...card('reveal', 2, 'gray', 'Qiao Ren rents a warehouse. Somebody else pays for it. Don’t take my word. Look.'), beats: [['dossier', 120]], hold: 500, whole: true, inspect: EVIDENCE },
+        card('reveal', 2, 'gray', 'None of it is his money. Third Wave is an international terrorist network. It washes cash through fronts like him, and your town was the laundry.', 'angry'),
         card('reveal', 3, 'hand', 'So every half-price box...', 'startled'),
         card('reveal', 3, 'gray', 'Helped pay for something worse. Yes.', 'concerned'),
         card(null, 0, 'nina', 'I signed for those boxes.', 'reluctant'),
         card('reveal', 3, 'gray', 'You also told these two about Fridays, Ms. Pike. That’s how we found the van.', 'excited'),
         card('reveal', 3, 'earl', 'And here I’d been thinking the man was just bad at math.', 'bored'),
-        card('reveal', 3, 'gray', 'The warehouse is my job. But I can’t make a town buy from you, and once he’s gone somebody will try the same trick again.'),
-        card('reveal', 3, 'gray', 'So I have an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.')
+        card('reveal', 3, 'gray', 'The warehouse is my job. Yours is an order. Top grade, all of it, on time. Show me Black Spruce Hollow can hold its market.'),
+        // She has gone. Played straight: nobody explains what the door is for
+        card('prologue', 2, null, 'She went out the way she came in. For a while nobody touched the coffee.'),
+        card('evidence', 2, 'hand', 'She said you knew. About the CIA.'),
+        card('evidence', 2, 'earl', 'I knew. I liked it better when she was lonely. I figured that made two of us.', 'bored'),
+        card('evidence', 2, 'hand', 'You want me to get the door? It’s cold out.'),
+        card('evidence', 2, 'earl', 'I know it is. Leave it a minute.', 'bored')
     ],
     epilogue: [
-        card('reveal', 0, null, 'The wagon was in the lane again at sundown. It left a good deal lower on its springs.'),
         card('reveal', 1, 'gray', 'It’s all there, and it’s all what the label says. You’d be surprised how rare that is in my work.', 'excited'),
-        card('reveal', 2, 'gray', 'The warehouse went dark this morning. So did two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
         card('reveal', 3, 'hand', 'And Qiao?'),
-        card('reveal', 3, 'gray', 'Talking. He kept very good notes.', 'bored'),
-        card('prologue', 1, null, 'The hooks by the barn door filled up. Nobody in town has asked for a half-price box since.'),
-        card('prologue', 1, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
-        card('prologue', 1, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
+        card('reveal', 3, 'gray', 'Talking, since noon. He kept very good notes.', 'bored'),
+        card('reveal', 3, 'gray', 'His warehouse goes dark tonight. So do two offices that never read a thing they signed. The rest of Third Wave will take me longer.'),
+        { ...card('epilogue', 0, null, 'She left at sundown, with the wagon a good deal lower on its springs.'), beats: [['gravel', 300]], hold: 900 },
+        card('epilogue', 0, 'earl', 'That’s the first time I ever heard it.', 'bored'),
+        { ...card('epilogue', 1, null, 'Friday came up cold behind the rail yard. No van, no violet light. All of the lamps were out.'), hold: 700 },
+        { ...card('epilogue', 2, null, 'The barn board filled up. Nobody in town has asked for a half-price box since, and somebody had clipped a new order over the last one.'), hold: 700 },
+        card('epilogue', 2, 'earl', 'A man with a form asked me once what I wanted, and I said a door I could open. Turns out I also wanted folks to come in through it.'),
+        card('epilogue', 2, 'earl', 'All right, that’s enough of that. The trays don’t care who won, and there’s an order on the board.')
     ]
 };
 
@@ -9663,13 +9686,14 @@ const SCENE_QUIET_MS = 700; // In the field a scene waits for hands to be still 
 const PICTURE_MIN = 0.7; // At least this much of a picture's height is on show, however wide the window
 // Where a wide window cuts a picture: 0 keeps its top, 1 its bottom. By picture and cell
 const PICTURE_FOCUS = { 'prologue,1': 0.05, 'prologue,3': 0.1, 'carton,0': 0.55, 'carton,1': 0.3, 'reveal,0': 0.7, 'reveal,2': 0.4, 'reveal,3': 0.5,
-    'meteor,0': 0.3, 'meteor,1': 0.1, 'meteor,2': 0.4, 'meteor,3': 0.35 };
+    'epilogue,0': 0.75, 'epilogue,1': 0.3, 'epilogue,2': 0.45, 'epilogue,3': 0.3, 'evidence,2': 0.1, 'meteor,0': 0.3, 'meteor,1': 0.1, 'meteor,2': 0.4, 'meteor,3': 0.35 };
 const sceneArt = {}; // By name: { img, columns, rows }, once loaded
 const storyIcons = {};
 let storyMenuArt = null;
 // { talk, replay, cue, cards, at, asking, back: the screen it was opened over, focus: what the keyboard was on there,
 // openedAt, dark: it starts with the bars closed, shownAt, before: the card it faded from,
-// beat: how many of the card's beats have been, rushed: Next was pressed before its words were up }
+// beat: how many of the card's beats have been, rushed: Next was pressed before its words were up,
+// page: of its words, pageAt: when that was turned, exhibit: which of its evidence is on show, or null, seen: those that have been }
 let scene = null;
 let sceneExit = null; // { scene, at } while the bars open again over the game
 let lastScene = null; // { run, at: gameTime } of the last one that was not a replay
@@ -9686,7 +9710,14 @@ function openingScene() {
 }
 
 // Milliseconds since the card's words were due. Below zero its picture still has the room to itself.
-const wordsSince = ({ cards, at, shownAt, rushed }) => millis() - shownAt - (rushed ? 0 : cards[at].hold || 0);
+const wordsSince = shown => millis() - shown.shownAt - (shown.rushed ? 0 : shownCard(shown).hold || 0);
+
+// Nothing has to be looked at: Next goes on, and Skip ends the scene, whatever has been
+function lookAt(exhibit) {
+    if (exhibit === scene.exhibit) return;
+    playButtonSFX('tab');
+    Object.assign(scene, freshCard(), { exhibit, seen: [...new Set([...scene.seen, exhibit])] });
+}
 
 // Nobody is in the middle of something: a scene may take the field over
 const handsStill = () => performance.now() - lastInputAt > SCENE_QUIET_MS && !earlyPress && fadeLeft <= 0;
@@ -9695,7 +9726,7 @@ function openScene(talk, replay = false) {
     const dark = !!sceneExit || (!replay && talk === openingScene()); // One scene after another, or a game's first picture
     delete musicSpot[talk.cue]; // Its score begins again
     scene = { talk, replay, cue: talk.cue, cards: talk.cards, at: 0, asking: !!talk.ask, back: gameState, focus: focusState === gameState ? focusId : null,
-        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null, beat: 0, rushed: false };
+        openedAt: millis(), dark, shownAt: millis() + (dark ? 0 : SCENE_BARS_MS), before: null, beat: 0, rushed: false, page: 0, pageAt: 0, exhibit: null, seen: [] };
     sceneExit = null;
     gameState = 'scene';
     focusId = 'scene-next';
@@ -9704,9 +9735,14 @@ function openScene(talk, replay = false) {
     guardRepeats({ all: true }, REPEAT_LIMIT_MS); // It opens by itself, so a press may already be on its way
 }
 
+// What is on show: the card, or the piece of its evidence that is being looked at
+const shownCard = ({ cards, at, exhibit }) => exhibit === null ? cards[at] : cards[at].inspect[exhibit];
+const freshCard = () => ({ before: shownCard(scene), shownAt: millis(), beat: 0, rushed: false, page: 0, pageAt: 0 });
+
 function turnCard(cards = scene.cards, at = scene.at + 1) {
-    Object.assign(scene, { before: scene.cards[scene.at], cards, at, shownAt: millis(), beat: 0, rushed: false });
-    focusId = scene.asking && at === cards.length - 1 ? 'scene-push' : 'scene-next';
+    Object.assign(scene, freshCard(), { cards, at, exhibit: null, seen: [] });
+    const long = scenePages(cards[at], sceneLayout(scene.asking && at === cards.length - 1).words).pages.length > 1;
+    focusId = scene.asking && at === cards.length - 1 && !long ? 'scene-push' : 'scene-next';
     focusState = gameState;
 }
 
@@ -9737,21 +9773,30 @@ function closeScene() {
 
 // A card's picture, filling box. What does not fit is cut away, see PICTURE_FOCUS
 // since: milliseconds it has been on show, for one with a streak: the meteor crosses its sky, once
-function drawScenePicture({ art, by, mood, streak }, box, since = null, corner = min(10, box.w * 0.04)) {
+// stand: whoever speaks is in front of it. frame: [x, y, w, h], the part of the cell to show. whole: none of it may be cut away, as with something to read
+function drawScenePicture({ art, by, mood, streak, frame = [0, 0, 1, 1], whole, stand }, box, since = null, corner = min(10, box.w * 0.04)) {
     const from = art && sceneArt[art[0]];
     const ctx = drawingContext;
+    if (whole) {
+        const w = min(box.w, box.h * 16 / 9), h = w * 9 / 16;
+        box = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+    }
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.w, box.h, corner);
     ctx.clip();
     if (from) {
-        const w = from.img.naturalWidth / from.columns, h = from.img.naturalHeight / from.rows;
+        const cellW = from.img.naturalWidth / from.columns, cellH = from.img.naturalHeight / from.rows;
+        const w = cellW * frame[2], h = cellH * frame[3];
         const edge = 3; // Clear of the lines between cells
         const s = max(box.w / (w - edge * 2), box.h / (h - edge * 2));
         const wide = box.w / s, tall = box.h / s;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(from.img, art[1] % from.columns * w + (w - wide) / 2, floor(art[1] / from.columns) * h + edge + (h - edge * 2 - tall) * (PICTURE_FOCUS[art.join()] ?? 0.15),
+        ctx.drawImage(from.img, (art[1] % from.columns + frame[0]) * cellW + (w - wide) / 2,
+            (floor(art[1] / from.columns) + frame[1]) * cellH + edge + (h - edge * 2 - tall) * (frame[3] < 1 ? 0.5 : PICTURE_FOCUS[art.join()] ?? 0.15),
             wide, tall, box.x, box.y, box.w, box.h);
+        const size = min(box.h * 1.05, box.w * 0.52); // Cut off by the lower edge, not standing on it
+        if (stand) drawPerson(by, { x: box.x, y: box.y + box.h - size * 0.94, w: size, h: size }, false, mood, since === null ? null : 'picture');
         if (streak && since !== null && meteorArt) {
             const along = reducedMotion.matches ? 0.5 : max(0, since) / 2200;
             const long = box.w * 0.3, s = long / 512;
@@ -9780,20 +9825,20 @@ function sceneLayout(choosing = false) {
     if (m.portrait) {
         const room = f.y - m.gap - m.pad;
         const w = min(width, room * 0.52 * 16 / 9), h = w * 9 / 16;
-        const textW = min(width - m.pad * 2, 620 * m.k), textH = min(room - h - m.gap * 2, 230 * m.k);
+        const textW = min(width - m.pad * 2, 620 * m.k), textH = min(room - h - m.gap * 2 - 6 * m.k, 136 * m.k);
         const pic = { x: (width - w) / 2, y: m.pad + (room - h - m.gap * 2 - textH) / 2, w, h };
         const skipW = f.w * (choosing ? 0.2 : 0.3);
         return { pic, words: { x: (width - textW) / 2, y: pic.y + h + m.gap * 2, w: textW, h: textH }, skip: { x: f.x, y: f.y, w: skipW, h: f.h },
             go: choosing ? { x: f.x + skipW + m.gap, y: f.y, w: f.w - skipW - m.gap, h: f.h } : { x: f.x + f.w * 0.54, y: f.y, w: f.w * 0.46, h: f.h },
             count: { x: f.x + f.w * 0.42, y: f.y + f.h / 2, w: f.w * 0.18 } };
     }
-    const wordsH = constrain(height * 0.23, 76, 96 * m.k);
+    const wordsH = constrain(height * 0.2, 74, 86 * m.k);
     const under = height - wordsH - m.pad * 1.5;
     const room = under - m.pad;
     const w = min(width, room * 16 / 9 / PICTURE_MIN), h = min(room, w * 9 / 16);
     const pic = { x: (width - w) / 2, y: m.pad + (room - h) / 2, w, h };
     const row = min(width - m.pad * 3, 1000 * m.k), x = (width - row) / 2;
-    const goW = choosing ? min(row * 0.45, 400 * m.k) : 132 * m.k;
+    const goW = choosing ? min(row * 0.45, 400 * m.k) : 112 * m.k;
     const go = { x: x + row - goW, y: height - m.pad - m.btn, w: goW, h: m.btn };
     const skipW = 84 * m.k;
     return { pic, words: { x, y: height - m.pad * 0.75 - wordsH, w: row - goW - m.pad * 2, h: wordsH }, go,
@@ -9815,45 +9860,63 @@ function drawSceneBars(shut, { pic } = sceneLayout()) {
 function drawSceneCard(shown, seen = 1) {
     const { cards, at, before, shownAt, asking } = shown;
     const m = metrics();
-    const now = cards[at];
+    const now = shownCard(shown);
     const { pic, words, count } = sceneLayout(asking && at === cards.length - 1);
     const since = millis() - shownAt;
     const fresh = before && !reducedMotion.matches ? constrain(since / SCENE_TURN_MS, 0, 1) : 1;
-    const place = c => c.art ? c.art.join() : c.by;
-    if (before && fresh < 1 && place(before) !== place(now)) {
-        drawingContext.globalAlpha = seen;
-        drawScenePicture(before, pic, null, 0);
+    const look = c => [c.art ? c.art.join() : c.by, c.frame, c.stand].join();
+    const area = c => c.whole ? exhibitArea(pic) : pic; // Above the row of evidence
+    if (before && fresh < 1 && look(before) !== look(now)) {
+        drawingContext.globalAlpha = seen * (area(before) === pic && area(now) === pic ? 1 : 1 - fresh);
+        drawScenePicture(before, area(before), null, 0);
         drawingContext.globalAlpha = seen * fresh;
     } else drawingContext.globalAlpha = seen;
-    drawScenePicture(now, pic, since, 0);
+    drawScenePicture(now, area(now), since, 0);
 
+    // The panel stays while the cards turn, and waits with the words for a picture that is held
     const held = now.hold ? reducedMotion.matches ? Number(wordsSince(shown) >= 0) : constrain(wordsSince(shown) / SCENE_TURN_MS, 0, 1) : 1;
-    let box = words;
+    const { pages, room, face } = scenePages(now, words);
+    const page = min(shown.page, pages.length - 1);
+    const turned = shown.pageAt && !reducedMotion.matches ? constrain((millis() - shown.pageAt) / SCENE_TURN_MS, 0, 1) : 1;
+    drawingContext.globalAlpha = seen * held;
+    drawSpeechPanel(words);
     if (now.by) {
-        const face = min(54 * m.k, words.h * (m.portrait ? 0.3 : 0.68)), nameH = m.portrait ? face : min(23 * m.k, words.h * 0.26);
-        const x = words.x + face + 9 * m.k, w = words.w - face - 9 * m.k;
         drawingContext.globalAlpha = held * (before && before.by === now.by ? seen : seen * fresh); // Only the expression changes
-        drawPerson(now.by, { x: words.x, y: words.y, w: face, h: face }, true, now.mood, 'card');
-        textFont(TITLE_FONT);
-        textStyle(NORMAL);
-        textAlign(LEFT, CENTER);
-        fill(...UI.brass);
-        fitText(CAST[now.by].title, x, words.y + nameH / 2, w, 19 * m.k, 11);
-        box = m.portrait ? { ...words, y: words.y + nameH + 6 * m.k, h: words.h - nameH - 6 * m.k } : { x, y: words.y + nameH, w, h: words.h - nameH };
+        drawPerson(now.by, face, true, now.mood, 'card');
+        drawSpeakerTag(CAST[now.by].title, room.x - 2 * m.k, words.y, room.w, 12.5 * m.k);
     }
-    drawingContext.globalAlpha = seen * fresh * held;
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    fill(...(now.by ? UI.ink : UI.soft));
-    fitParagraph(now.text, box, (m.portrait ? 18 : 17) * m.k, 11, LEFT, TOP);
+    drawingContext.globalAlpha = seen * held * fresh * turned;
+    drawSpeechWords(pages[page], room, 17 * m.k, SCENE_LEAST * m.k, !now.by);
+    if (pages.length > 1) { // One dot for each page
+        drawingContext.globalAlpha = seen * held;
+        pages.forEach((words_, i) => {
+            fill(...(i === page ? SPEECH.ink : SPEECH.edge), i === page ? 255 : 110);
+            circle(words.x + words.w - (8 + (pages.length - 1 - i) * 9) * m.k, words.y + words.h - 7 * m.k, 5 * m.k);
+        });
+    }
     if (!asking || at < cards.length - 1) {
         drawingContext.globalAlpha = seen;
+        textFont(UI_FONT);
+        textStyle(NORMAL);
         textAlign(CENTER, CENTER);
         fill(...UI.soft);
         fitText(`${at + 1} / ${cards.length}`, count.x, count.y, count.w, 14 * m.k);
     }
     drawingContext.globalAlpha = 1;
 }
+
+const SCENE_LEAST = 14; // As SPEECH_LEAST, for the words of a scene
+function scenePages({ by, text: said }, words) {
+    const { k } = metrics();
+    const size = by ? min(58 * k, words.h - 10 * k) : 0;
+    const face = { x: words.x + 6 * k, y: words.y + (words.h - size) / 2, w: size, h: size };
+    const left = by ? size + 6 * k : 0;
+    const room = speechRoom({ ...words, x: words.x + left, w: words.w - left }, !!by);
+    return { face, room, pages: speechPages(said, room, SCENE_LEAST * k) };
+}
+
+const exhibitRow = pic => ({ x: pic.x + metrics().pad, y: pic.y + pic.h - metrics().btn - metrics().gap, w: pic.w - metrics().pad * 2, h: metrics().btn });
+const exhibitArea = pic => ({ ...pic, h: exhibitRow(pic).y - metrics().gap / 2 - pic.y });
 
 // The screen a scene opens over, as it stood. None of it moves or can be pressed
 const BEHIND_SCENE = { growing: () => drawGrowingScreen(), shop: () => drawShop(), story: () => drawStoryScreen() };
@@ -9876,7 +9939,11 @@ function drawSceneScreen() {
     background(...UI.bg);
     buttons = [];
     const { cards, at, asking, replay, talk, dark, openedAt } = scene;
-    const last = at === cards.length - 1, choose = asking && last;
+    const last = at === cards.length - 1;
+    const { pic, words: panel } = sceneLayout(asking && last);
+    const pages = scenePages(shownCard(scene), panel).pages.length;
+    scene.page = min(scene.page, pages - 1);
+    const read = scene.page === pages - 1, choose = asking && last && read;
     const since = reducedMotion.matches ? Infinity : millis() - openedAt + (dark ? SCENE_BARS_MS : 0);
     const shut = eased(since / SCENE_BARS_MS);
     if (shut < 1) {
@@ -9888,7 +9955,7 @@ function drawSceneScreen() {
         drawSceneCard(scene, constrain((since - SCENE_BARS_MS) / SCENE_RISE_MS, 0, 1));
     }
 
-    const { skip, go } = sceneLayout(choose);
+    const { skip, go } = sceneLayout(asking && last);
     const slide = (1 - shut) * (height - go.y + 4); // The controls come in with the bars
     const quit = () => {
         playButtonSFX('close');
@@ -9900,15 +9967,27 @@ function drawSceneScreen() {
         const w = (go.w - m.gap) / 2;
         buttons.push(...matchButtons(talk.ask.map((label, i) => new Button(go.x + i * (w + m.gap), go.y + slide, w, go.h, label, () => answerScene(i === 0), 'primary', i ? 'scene-agree' : 'scene-push'))));
     } else {
-        buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last ? 'Done' : 'Next', () => {
+        buttons.push(new Button(go.x, go.y + slide, go.w, go.h, last && read ? 'Done' : 'Next', () => {
             if (wordsSince(scene) < 0) { // Too soon to have read it: this brings up the words
                 scene.rushed = true;
                 return;
             }
-            if (last) return quit();
+            if (last && read) return quit();
             playButtonSFX('tab');
-            turnCard();
+            if (read) return turnCard();
+            Object.assign(scene, { page: scene.page + 1, pageAt: millis() });
+            if (asking && last && scene.page === pages - 1) focusId = 'scene-push'; // The answers take its place
         }, 'primary', 'scene-next'));
+    }
+    const { inspect } = cards[at];
+    if (inspect) {
+        const row = exhibitRow(pic), w = min(190 * m.k, (row.w - m.gap * (inspect.length - 1)) / inspect.length);
+        const left = row.x + (row.w - w * inspect.length - m.gap * (inspect.length - 1)) / 2;
+        buttons.push(...matchButtons(inspect.map(({ name }, i) => {
+            const btn = new Button(left + i * (w + m.gap), row.y + slide, w, row.h, name, () => lookAt(i), 'secondary', 'scene-look-' + i);
+            btn.selected = scene.exhibit === i;
+            return btn;
+        })));
     }
     if (shut < 1) { // Only for show until they are in place
         for (let btn of buttons) btn.display();
@@ -9977,6 +10056,91 @@ function leaveTalk() {
     storyLine = storyPart = 0;
 }
 
+// --- Speech ---
+// Everybody is heard the same way, in the field, in a dialog and in a scene: what is said stands on an
+// ivory panel, with a wooden tag on its upper edge for who says it. Where they stand beside it, it has a
+// short tail towards them. A line that would have to be set too small is turned over in pages.
+const SPEECH = { paper: [250, 242, 222], edge: [134, 102, 64], ink: [46, 29, 15], soft: [88, 62, 38] };
+const SPEECH_LEAST = 13; // The smallest a line is set in a speech panel, before it is given another page
+
+// tail: { side: 'left' or 'top', at: how far along that side, size } or null
+function drawSpeechPanel(r, tail = null) {
+    const ctx = drawingContext, corner = min(10, r.h / 3);
+    const points = tail && (tail.side === 'left' ? [[r.x + 2, tail.at - tail.size * 0.55], [r.x - tail.size, tail.at], [r.x + 2, tail.at + tail.size * 0.55]]
+        : [[tail.at - tail.size * 0.55, r.y + 2], [tail.at, r.y - tail.size], [tail.at + tail.size * 0.55, r.y + 2]]);
+    const flag = () => {
+        ctx.beginPath();
+        points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    };
+    push();
+    fill(...SPEECH.paper);
+    stroke(...SPEECH.edge);
+    strokeWeight(1.5);
+    strokeJoin(ROUND);
+    if (tail) {
+        flag();
+        ctx.fill();
+        ctx.stroke();
+    }
+    rect(r.x, r.y, r.w, r.h, corner);
+    noStroke();
+    const alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * 0.45; // Clean paper: what is written matters more than the grain
+    drawSurface(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, corner, SPEECH.paper, 'kraft');
+    ctx.globalAlpha = alpha;
+    if (tail) { // Nothing between the tail and the panel
+        fill(...SPEECH.paper);
+        flag();
+        ctx.fill();
+    }
+    pop();
+}
+
+// Its left edge at x, or its middle with centred. Returns its width.
+function drawSpeakerTag(label, x, y, maxW, size, centred = false) {
+    push();
+    textFont(UI_FONT);
+    textStyle(BOLD);
+    textSize(size);
+    const w = min(maxW, wordsWidth(label) + size * 1.3), h = size * 1.45, left = centred ? x - w / 2 : x;
+    noStroke();
+    drawSurface(left, y - h / 2, w, h, 4, UI.walnut, 'walnut');
+    noFill();
+    stroke(...UI.brass);
+    strokeWeight(1);
+    rect(left, y - h / 2, w, h, 4);
+    noStroke();
+    fill(...UI.brass);
+    textAlign(CENTER, CENTER);
+    fitText(label, left + w / 2, y + 0.5, w - size * 0.7, size, 7);
+    pop();
+    return w;
+}
+
+// The part of a panel its words have, under a tag or not
+function speechRoom(r, tagged = true) {
+    const { k } = metrics(), top = (tagged ? 11 : 6) * k;
+    return { x: r.x + 10 * k, y: r.y + top, w: r.w - 20 * k, h: r.h - top - 5 * k };
+}
+
+function speechPages(words, room, least = SPEECH_LEAST * metrics().k) {
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    const pages = stripParts(words, room, least);
+    pop();
+    return pages;
+}
+
+function drawSpeechWords(words, room, size, least = SPEECH_LEAST * metrics().k, narrated = false) {
+    push();
+    textFont(UI_FONT);
+    textStyle(NORMAL);
+    fill(...(narrated ? SPEECH.soft : SPEECH.ink));
+    fitParagraph(words, room, size, least, LEFT);
+    pop();
+}
+
 // --- The strip ---
 // What is on it: { key, lines, count, waits, tour }, or null. It makes way for what happens in the field.
 function storyStrip() {
@@ -10029,22 +10193,30 @@ function drawStoryStrip(r, inHeader = false) {
     storyLine = min(storyLine, lines.length - 1);
     const slim = r.h < 60 * m.k;
     const inset = (slim ? 3 : 6) * m.k;
-    const face = min(r.h - inset * 2, 76 * m.k, r.w * 0.17);
     const { by, text: whole, mood } = spoken(lines[storyLine]);
-    const count = (waits ? 0 : 1) + (tour ? 1 : 0); // Of buttons
+    const name = tour ? `${CAST[by].name} • ${tour}` : CAST[by].name;
+    const tagSize = (slim ? 9 : 11) * m.k;
+    const side = slim ? 62 * m.k : min(r.h - inset * 2, 76 * m.k, r.w * 0.17); // What the speaker has
+    const face = min(side, r.h - inset * 2);
     const bw = 58 * m.k, gap = 5 * m.k;
     const bh = min(m.btn, slim ? r.h : r.h - 8);
     const stacked = m.portrait && r.h >= m.btn * 2 + gap + 8;
-    const colW = stacked ? bw : bw * count + gap * (count - 1);
-    const colH = stacked ? bh * count + gap * (count - 1) : bh;
-    const x = r.x + inset + face + 8 * m.k, w = r.x + r.w - inset - colW - 8 * m.k - x;
-    const nameH = (slim ? 11 : 16) * m.k;
-    const room = { x, y: r.y + inset + nameH, w, h: r.h - inset * 2 - nameH };
-    push();
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    const parts = inHeader ? stripParts(whole, room, (slim ? 10.5 : 11) * m.k) : [whole];
-    pop();
+    const over = slim ? 0 : 6 * m.k; // The tag stands this far over the panel
+    const place = count => {
+        const colW = count === 0 ? 0 : stacked ? bw : bw * count + gap * (count - 1);
+        const x = r.x + inset + side + 9 * m.k;
+        const bubble = { x, y: r.y + inset + over, w: r.x + r.w - inset - colW - (count ? 7 * m.k : 0) - x, h: r.h - inset * 2 - over };
+        return { bubble, room: speechRoom(bubble, !slim), colW, count, colH: stacked ? bh * count + gap * (count - 1) : bh };
+    };
+    const least = (slim ? 11.5 : SPEECH_LEAST) * m.k;
+    let at = place((waits ? 0 : 1) + (tour ? 1 : 0));
+    let parts = speechPages(whole, at.room, least);
+    const turns = waits && parts.length > 1; // Nothing to go on to yet, but there is more to read
+    if (turns) {
+        at = place(at.count + 1);
+        parts = speechPages(whole, at.room, least);
+    }
+    const { bubble, room, colW, colH } = at;
     storyPart = min(storyPart, parts.length - 1);
     const words = parts[storyPart];
     const more = storyPart < parts.length - 1 || storyLine < lines.length - 1;
@@ -10053,10 +10225,27 @@ function drawStoryStrip(r, inHeader = false) {
     const fresh = reducedMotion.matches ? 1 : min(1, (millis() - storyShownAt.at) / 300);
 
     push();
-    drawBoard(r, 'walnut', fresh < 1 ? 'ink' : 'brass');
-    drawPerson(by, { x: r.x + inset, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
+    noStroke();
+    fill(0, 0, 0, 90);
+    rect(r.x, r.y + 3, r.w, r.h, 10);
+    drawSurface(r.x, r.y, r.w, r.h, 10, UI.walnut, 'walnut');
+    noFill();
+    stroke(...(fresh < 1 ? UI.brass : UI.edge)); // It lights up for a moment when there is something new
+    strokeWeight(fresh < 1 ? 2 : 1.5);
+    rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 9);
+    noStroke();
+    const mouth = r.y + r.h * 0.56;
+    drawSpeechPanel(bubble, { side: 'left', at: mouth, size: 9 * m.k });
+    drawPerson(by, { x: r.x + inset + (side - face) / 2, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
+    if (slim) drawSpeakerTag(name, r.x + inset + side / 2, r.y + r.h - inset - tagSize * 0.6, side + 4 * m.k, tagSize, true);
+    else drawSpeakerTag(name, bubble.x + 8 * m.k, bubble.y + 2 * m.k, bubble.w - 16 * m.k, tagSize);
+    drawSpeechWords(words, room, 15 * m.k, least);
 
     const controls = [
+        ...(turns ? [['story-more', 'More', 'secondary', () => {
+            playButtonSFX('tab');
+            storyPart = (storyPart + 1) % parts.length;
+        }]] : []),
         ...(waits ? [] : [['story-next', more ? 'Next' : tour ? 'Next' : 'Got it', 'primary', () => {
             playButtonSFX();
             if (storyPart < parts.length - 1) storyPart++;
@@ -10075,14 +10264,6 @@ function drawStoryStrip(r, inHeader = false) {
         r.y + (r.h - colH) / 2 + (stacked ? i * (bh + gap) : 0), bw, bh, label, action, look, id));
     buttons.unshift(...made); // First for the keyboard
 
-    textFont(UI_FONT);
-    textStyle(BOLD);
-    textAlign(LEFT, CENTER);
-    fill(...UI.brass);
-    fitText(tour ? `${CAST[by].name} • ${tour}` : CAST[by].name, x, r.y + inset + nameH / 2, w, (slim ? 11 : 12.5) * m.k);
-    textStyle(NORMAL);
-    fill(...UI.ink);
-    fitParagraph(words, room, 15 * m.k, inHeader ? 10.5 * m.k : 10, LEFT);
     pop();
 }
 
@@ -10101,7 +10282,7 @@ function markStoryTarget() {
 // --- The dialog ---
 // It is a modal, so the game waits behind it and nothing else can be pressed
 function openStoryDialog(talk, done) {
-    openModal({ title: 'Earl', text: '', story: { talk, lines: linesOf(talk), line: 0, asking: !!talk.ask, done } });
+    openModal({ title: 'Earl', text: '', story: { talk, lines: linesOf(talk), line: 0, page: 0, asking: !!talk.ask, done } });
     focusId = talk.ask && linesOf(talk).length === 1 ? 'story-push' : 'modal-cancel';
 }
 
@@ -10110,7 +10291,7 @@ function answerEarl(pushed) {
     player.story.choices[talk.id] = pushed ? 'push' : 'agree';
     if (pushed && !talk.plain) reachMilestone('challenge');
     playButtonSFX();
-    Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, asking: false });
+    Object.assign(modal.story, { lines: pushed ? talk.push : talk.agree, line: 0, page: 0, asking: false });
     focusId = 'modal-cancel';
 }
 
@@ -10123,27 +10304,28 @@ function drawStoryDialog() {
     const foot = area.y + area.h - btnH;
     const room = { x: area.x, y: area.y, w: area.w, h: area.h - btnH - m.gap };
     const { by, text: said, mood } = spoken(story.lines[story.line]);
-    const art = m.portrait ? { ...room, h: room.h * 0.48 } : { ...room, w: min(room.h, room.w * 0.36) };
+    const art = m.portrait ? { ...room, h: room.h * 0.5 } : { ...room, w: min(room.h, room.w * 0.36) };
+    const over = 10 * m.k, beside = 14 * m.k;
+    const bubble = m.portrait ? { ...room, y: room.y + art.h + beside, h: room.h - art.h - beside }
+        : { x: room.x + art.w + beside, y: room.y + over, w: room.w - art.w - beside, h: room.h - over };
+    const text = speechRoom(bubble), pages = speechPages(said, text, 14 * m.k);
+    story.page = min(story.page, pages.length - 1);
+    const read = story.page === pages.length - 1;
+    drawSpeechPanel(bubble, m.portrait ? { side: 'top', at: bubble.x + bubble.w * 0.68, size: 12 * m.k } : { side: 'left', at: bubble.y + bubble.h * 0.42, size: 12 * m.k });
     drawPerson(by, art, false, mood, 'dialog');
-    const words = m.portrait ? { ...room, y: room.y + art.h + m.gap, h: room.h - art.h - m.gap } : { ...room, x: room.x + art.w + m.pad * 1.5, w: room.w - art.w - m.pad * 1.5 };
-    const nameH = 26 * m.k;
-    textFont(TITLE_FONT);
-    textAlign(LEFT, CENTER);
-    fill(...UI.brass);
-    fitText(CAST[by].title, words.x, words.y + nameH / 2, words.w, 20 * m.k, 11);
-    textFont(UI_FONT);
-    textStyle(NORMAL);
-    fill(...UI.ink);
-    fitParagraph(said, { ...words, y: words.y + nameH, h: words.h - nameH }, 17 * m.k, 11, LEFT);
+    drawSpeakerTag(CAST[by].title, bubble.x + 10 * m.k, bubble.y, bubble.w - 20 * m.k, 13 * m.k);
+    drawSpeechWords(pages[story.page], text, 17 * m.k, 14 * m.k);
 
     const half = (area.w - m.gap) / 2;
-    buttons = story.asking && last ? [
+    buttons = story.asking && last && read ? [
         new Button(area.x, foot, half, btnH, story.talk.ask[0], () => answerEarl(true), 'primary', 'story-push'),
         new Button(area.x + half + m.gap, foot, half, btnH, story.talk.ask[1], () => answerEarl(false), 'primary', 'story-agree')
-    ] : [new Button(area.x + area.w - half, foot, half, btnH, last ? 'Got it' : 'Next', () => {
-        if (!last) {
+    ] : [new Button(area.x + area.w - half, foot, half, btnH, last && read ? 'Got it' : 'Next', () => {
+        if (!last || !read) {
             playButtonSFX();
-            story.line++;
+            if (read) Object.assign(story, { line: story.line + 1, page: 0 });
+            else story.page++;
+            if (story.asking && story.line === story.lines.length - 1) focusId = 'story-push'; // Or the same button again, if there is more
             return;
         }
         closeModal(modal.opener, 'close');
@@ -10189,6 +10371,7 @@ function loadStoryArt({ earl, warehouse, people, scenes, menu, icons, expression
     });
     for (const name in scenes) load(scenes[name].image, (cut, s, img) => {
         sceneArt[name] = { img, columns: scenes[name].columns, rows: scenes[name].rows };
+        if (name === 'epilogue') castArt.lin = { whole: cut(s * 0.7125, s * 0.3 * 0.9375, s * 0.125, s * 0.125, 272, 0.12), face: cut(s * 0.7125, s * 0.3 * 0.9375, s * 0.125, s * 0.125, 192, 0.12) };
         // The farmhand has no portrait, and is taken from the evening the hooks were empty
         if (name === 'prologue') castArt.hand = { whole: cut(s * 0.828, s * 0.306, s * 0.17, s * 0.17, 272, 0.06), face: cut(s * 0.83, s * 0.31, s * 0.135, s * 0.135, 192, 0.06) };
     });
