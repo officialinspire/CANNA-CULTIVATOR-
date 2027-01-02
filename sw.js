@@ -6,7 +6,7 @@
 // game. The list below is written by tools/build-pack.mjs; run that after changing any game file.
 
 // PACK START
-const VERSION = '999468a903';
+const VERSION = '846df31047';
 const PACK = {
     'assets/audio/achievement.mp3': ['9c0633b81642b409f08c9c04a77a8bc40f87a4b876b9deac71e661dee285b4df', 15717],
     'assets/audio/blizzard.mp3': ['cd143731e3c9b337a8f7bc10b49dba385a1c1f85877a97b540352462a9f4bf64', 132537],
@@ -179,7 +179,7 @@ const PACK = {
     'assets/music/story/scene-third-wave.mp3': ['d8c0f601008b42f4f0543eed8c3095691c565816e408cc6218969ef266462c8c', 1475027],
     'assets/music/story/scene-trent-arithmetic.mp3': ['2a4adeb48227729c7d76e1979ed213867c24c198be4b83515ec2203cecc20b8c', 1366397],
     'index.html': ['b3b10b809a637d1cfd2a3838220114b61c6edf13b3a31dd872e6c9362c39d93c', 3969],
-    'index.js': ['d323dc7cc5b34c6f8ffacd40b690f0b6b8cef417a0ef9b73b72b4fda92bdfb6c', 812489],
+    'index.js': ['e90fdcf610bfb2da79959e061e36d359c3d42dab40c47efc38203b98ff5c5fec', 812660],
     'inspiresoftwareintro.mp4': ['8a6ce01dde56350a8e13aa09b194a4205ca13e1e826d34e71381896a20cbcb88', 278774],
     'manifest.webmanifest': ['b6e42b2d95284b3404a1058d2d6203290fb5e62a0cfced6cd716793a490bbd3a', 856],
     'styles.css': ['4696d9edd0aa93ecd5184ca3287460434098d7cf9f16c1232afe0c9360191c8e', 5881]

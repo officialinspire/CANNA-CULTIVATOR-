@@ -10179,12 +10179,13 @@ function stripParts(words, box, size) {
     const fits = str => wrapWords(str, box.w).length * size * 1.25 <= box.h;
     if (fits(words)) return [words];
     const parts = [''];
+    const open = part => /[.?!”]$/.test(part) ? part : part + '…'; // There is more of this sentence
     for (let piece of words.split(/(?<=[.?!”]) /).flatMap(sentence => fits(sentence) ? [sentence] : sentence.split(' '))) {
         const last = parts[parts.length - 1], next = last ? `${last} ${piece}` : piece;
-        if (last && !fits(next)) parts.push(piece);
+        if (last && !fits(open(next))) parts.push(piece);
         else parts[parts.length - 1] = next;
     }
-    return parts;
+    return parts.map((part, i) => i < parts.length - 1 ? open(part) : part);
 }
 
 // inHeader: it stands in for the title of a menu, see drawHeader()
@@ -10198,8 +10199,8 @@ function drawStoryStrip(r, inHeader = false) {
     const inset = (slim ? 3 : 6) * m.k;
     const { by, text: whole, mood } = spoken(lines[storyLine]);
     const name = tour ? `${CAST[by].name} • ${tour}` : CAST[by].name;
-    const tagSize = (slim ? 9 : 11) * m.k;
-    const side = slim ? 62 * m.k : min(r.h - inset * 2, 76 * m.k, r.w * 0.17); // What the speaker has
+    const tagSize = (slim ? 10 : 11) * m.k;
+    const side = slim ? 70 * m.k : min(r.h - inset * 2, 76 * m.k, r.w * 0.17); // What the speaker has
     const face = min(side, r.h - inset * 2);
     const bw = 58 * m.k, gap = 5 * m.k;
     const bh = min(m.btn, slim ? r.h : r.h - 8);
@@ -10240,7 +10241,7 @@ function drawStoryStrip(r, inHeader = false) {
     const mouth = r.y + r.h * 0.56;
     drawSpeechPanel(bubble, { side: 'left', at: mouth, size: 9 * m.k });
     drawPerson(by, { x: r.x + inset + (side - face) / 2, y: r.y + (r.h - face) / 2, w: face, h: face }, true, mood, 'strip');
-    if (slim) drawSpeakerTag(name, r.x + inset + side / 2, r.y + r.h - inset - tagSize * 0.6, side + 4 * m.k, tagSize, true);
+    if (slim) drawSpeakerTag(name, r.x + inset + side / 2, r.y + r.h - inset - tagSize * 0.6, side + 6 * m.k, tagSize, true);
     else drawSpeakerTag(name, bubble.x + 8 * m.k, bubble.y + 2 * m.k, bubble.w - 16 * m.k, tagSize);
     drawSpeechWords(words, room, 15 * m.k, least);
 
