@@ -161,6 +161,7 @@ Rarely, a red and black ladybug lands on one of your plants. A **Ladybug Guard**
 **New game** asks how you want to play. The farm and its rules are the same either way.
 - **Story**: Earl "Cornbread" Mercer, who runs a fictional crew on a backwoods Michigan farm, takes you round it: picking a plant, water, N, P and K, pests and spray, when to harvest, indoors against outdoors, the Store, and replanting. Each step is done with the real controls, ends when it has really happened, and rings the one control it is about. After that he speaks up now and then: about equipment when you can first buy it, the Genetics Lab, what goes on in the field, and himself. Some of what he suspects is wrong, and you can tell him so
 - **Free Grow**: no tour and no talk. Games from before Story was added carry on as Free Grow
+- **Talk never stops the work.** Tips, buyers' banter and reactions are on a strip: over the plants in the field and the barn, and in place of the title in the Store, the Genetics Lab and at trimming. Everything else on the screen can still be used. Walk away from a buyer halfway, and they start again on your next visit. Only a question for you has a dialog of its own. Whoever is talking shows it on their face: each of the 13 has five expressions
 - **Milestones, under Story in the pause menu,** turns Earl on or off, and takes, skips or replays the tour. A replay uses the plants you have and arranges nothing, so it cannot cost or earn you anything by itself
 
 #### The campaign: Black Spruce Hollow

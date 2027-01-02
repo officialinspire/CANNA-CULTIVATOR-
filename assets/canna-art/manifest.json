@@ -44,6 +44,26 @@
       "columns": 2,
       "cell": 256,
       "frames": ["handshake", "clipboard", "gauge", "carton", "meteor", "folder"]
+    },
+    "expressions": {
+      "columns": 3,
+      "rows": 2,
+      "cell": 512,
+      "sheets": {
+        "earl": "story/expressions/earl.webp",
+        "qiao": "story/expressions/qiao.webp",
+        "lamps": "story/expressions/lamps.webp",
+        "boxes": "story/expressions/boxes.webp",
+        "sunny": "story/expressions/sunny.webp",
+        "darnell": "story/expressions/darnell.webp",
+        "marty": "story/expressions/marty.webp",
+        "nina": "story/expressions/nina.webp",
+        "trent": "story/expressions/trent.webp",
+        "gray": "story/expressions/mrs-gray.webp",
+        "hand": "story/expressions/hand.webp",
+        "june": "story/expressions/june.webp",
+        "kid": "story/expressions/kid.webp"
+      }
     }
   },
   "visitors": {
